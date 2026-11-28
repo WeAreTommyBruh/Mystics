@@ -890,6 +890,7 @@ void cycle_look(int step = 1) {
 // --- the quick menu ---
 
 void apply_display_settings();
+void update_display_aspect();
 
 void toggle_fullscreen() {
     if (pcsettings::player_mode()) {
@@ -929,6 +930,7 @@ void player_values(quickmenu::Values &v) {
     v.resolution = pcsettings::resolution_name(s.resolution);
     v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless" : "Full screen";
     v.widescreen = s.widescreen;
+    v.fill = s.fill;
     v.vsync = s.vsync;
     v.volume = s.volume;
     v.anti_blur = s.anti_blur;
@@ -943,6 +945,21 @@ void player_values(quickmenu::Values &v) {
             v.controller = name ? name : "connected";
             break;
         }
+}
+
+// The shape the picture is shown at in 16:9 mode (ps2/video.hpp): the window's own with "Fill window" (the game's widescreen patch
+// and the 16:9 UI follow it, so a window wider than 16:9 has no black sides), else 16:9. Called whenever the window changes size.
+void update_display_aspect() {
+    if (!pcsettings::standalone().on) return;
+    const pcsettings::Settings &s = pcsettings::current();
+    float shape = 16.0f / 9.0f;
+    int w = 0, h = 0;
+    if (s.widescreen && s.fill && g_window) SDL_GetWindowSizeInPixels(g_window, &w, &h);
+    if (w > 0 && h > 0) shape = static_cast<float>(w) / static_cast<float>(h);
+    if (std::fabs(shape - ps2::display_aspect()) > 0.001f) {
+        ps2::set_display_aspect(shape);
+        std::fprintf(stderr, "[settings] picture shape %.3f (%s)\n", static_cast<double>(ps2::display_aspect()), s.widescreen && s.fill ? "the window's" : "16:9");
+    }
 }
 
 // The window's size for the chosen resolution and picture shape in a window, or the screen's mode in full screen. Borderless covers the
@@ -1003,8 +1020,18 @@ void player_command(quickmenu::Command c, int step) {
         break;
     }
     case Command::aspect:
-        s.widescreen = !s.widescreen;
-        ps2::g_options.widescreen = s.widescreen;  // the picture's shape at once; the game's own patches follow at the next vertical blank (--aspect-flag)
+        // 4:3 -> 16:9 -> Fill window -> 4:3 (left goes the other way)
+        if (step >= 0) {
+            if (!s.widescreen) s.widescreen = true, s.fill = false;
+            else if (!s.fill) s.fill = true;
+            else s.widescreen = false;
+        } else {
+            if (!s.widescreen) s.widescreen = true, s.fill = true;
+            else if (s.fill) s.fill = false;
+            else s.widescreen = false;
+        }
+        ps2::g_options.widescreen = s.widescreen;
+        update_display_aspect();  // the picture's shape at once; the game's own patches follow at the next vertical blank (--aspect-flag)
         if (s.display == pcsettings::kWindowed) apply_display_settings();
         break;
     case Command::display_mode:
@@ -1510,6 +1537,7 @@ void poll() {
             else if (e.key.keysym.scancode == SDL_SCANCODE_F8) ps2::quick_request(ps2::QuickKey::load);
             else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
         }
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) update_display_aspect();
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(g_window, &w, &h);
@@ -1552,7 +1580,7 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
     if (w != g_tex_w || h != g_tex_h) {
         if (g_texture) SDL_DestroyTexture(g_texture);
         g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));
-        SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (ps2::g_options.widescreen ? 9 : 3) / (ps2::g_options.widescreen ? 16 : 4));
+        SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(static_cast<float>(w) / (ps2::g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f)));
         g_tex_w = w;
         g_tex_h = h;
     }
@@ -2098,7 +2126,10 @@ bool open_window(bool fullscreen) {
     }
     SDL_ShowWindow(g_window);
     SDL_RaiseWindow(g_window);
-    if (pcsettings::standalone().on) apply_display_settings();  // the window size or full screen mode of the player's settings
+    if (pcsettings::standalone().on) {
+        apply_display_settings();  // the window size or full screen mode of the player's settings
+        update_display_aspect();
+    }
     // PS2_SPEEDUP=2..4: start with the speed-up on at that speed (for measuring it; the player uses F3 / R3)
     if (const int speed = std::atoi(ps2::os::env("PS2_SPEEDUP").c_str()); speed >= 2 && speed <= 4) g_speedup.store(speed, std::memory_order_relaxed);
 #ifdef _WIN32

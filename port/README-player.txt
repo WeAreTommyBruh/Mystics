@@ -16,8 +16,10 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
                   can show). The game is drawn at up to 4x its own resolution (896 real
                   lines, as the game draws half-height frames); higher settings show that
                   picture scaled to the screen.
-  Aspect ratio    16:9 (true widescreen: more of the scene, nothing stretched; text, windows
-                  and menus keep their own shape in the middle of the screen) or 4:3
+  Aspect ratio    Fill window (default: the picture takes your window's or screen's own
+                  shape, no black sides), 16:9, or 4:3. In the first two the 3D view widens
+                  (more of the scene, nothing stretched) and text, windows, menus and the HUD
+                  keep their own shape; bars that run out at the screen's edge stay there.
   Display         Windowed, Borderless or Full screen (F11 switches windowed/borderless)
   VSync           On or Off
   Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from

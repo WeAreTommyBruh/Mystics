@@ -4,6 +4,7 @@
 #include "ps2/disc_bundle.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 #include "ps2/ee_live.hpp"
 #include "ps2/vu_live.hpp"
 #include "switch_file.hpp"
@@ -872,6 +873,8 @@ int main(int argc, char **argv) {
 #ifdef PS2_WINDOW
     if (use_self_bundle && !window && ps2::g_options.max_frames == 0) window = true;  // a double-click plays
 #endif
+    // PS2_DISPLAY_ASPECT=<width/height>: the shape a 16:9 picture is shown at (ps2/video.hpp), without a window of that shape (for tests)
+    if (const double shape = std::atof(ps2::os::env("PS2_DISPLAY_ASPECT").c_str()); shape > 1.0) ps2::set_display_aspect(static_cast<float>(shape));
     std::sort(ps2::g_options.frame_capture_frames.begin(), ps2::g_options.frame_capture_frames.end());
     ps2::g_options.frame_capture_frames.erase(
         std::unique(ps2::g_options.frame_capture_frames.begin(), ps2::g_options.frame_capture_frames.end()),

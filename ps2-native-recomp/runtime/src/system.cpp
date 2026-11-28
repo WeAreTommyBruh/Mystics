@@ -307,7 +307,19 @@ void vblank() {
     ++g_frames;
     if (g_options.aspect_flag) {
         const std::uint16_t wide = g_options.widescreen ? 1u : 0u;
-        std::memcpy(g_ram + (g_options.aspect_flag & 0x01FFFFFEu), &wide, sizeof wide);
+        const std::uint32_t at = g_options.aspect_flag & 0x01FFFFFEu;
+        std::memcpy(g_ram + at, &wide, sizeof wide);
+        // The halfwords after the flag: the upper halves of three floats a toggle's LUI can load (eerecomp --toggles, IMM_ADDRESS), so a
+        // game's widescreen patch follows the shape the picture is shown at (display_aspect: 16/9, or the window's own shape): +2 the
+        // 3D's horizontal scale (4/3) / shape, +4 and +6 the left and right edges of the view, -/+ 320 * shape * 3/4 (a 640-wide picture).
+        const float shape = display_aspect();
+        const float values[3] = {(4.0f / 3.0f) / shape, -320.0f * shape * 0.75f, 320.0f * shape * 0.75f};
+        for (int k = 0; k < 3; ++k) {
+            std::uint32_t bits;
+            std::memcpy(&bits, &values[k], sizeof bits);
+            const std::uint16_t high = static_cast<std::uint16_t>((bits + 0x8000u) >> 16);  // rounded: the LUI loads only this half
+            std::memcpy(g_ram + at + 2 + 2 * k, &high, sizeof high);
+        }
     }
     crash::test_poll(crash::Thread::Game);
     // Offline EE cache preparation: capture only explicitly requested frames.
@@ -515,6 +527,11 @@ std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxe
 namespace {
 std::atomic<int> g_anti_blur{-1};  // -1: not read from PS2_ANTI_BLUR yet
 }
+namespace {
+std::atomic<float> g_display_aspect{16.0f / 9.0f};
+}
+void set_display_aspect(float aspect) { g_display_aspect.store(std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f), std::memory_order_relaxed); }
+float display_aspect() { return g_display_aspect.load(std::memory_order_relaxed); }
 void set_anti_blur(bool on) { g_anti_blur.store(on ? 1 : 0, std::memory_order_relaxed); }
 bool anti_blur() {
     int on = g_anti_blur.load(std::memory_order_relaxed);

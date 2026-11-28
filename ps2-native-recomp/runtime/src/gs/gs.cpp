@@ -26,6 +26,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
+#include <unordered_map>
 #include <vector>
 
 namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
@@ -801,14 +803,75 @@ static bool frame_blend(const State &s) {
 }
 
 // 16:9 without a stretched UI (PS2_WIDE_UI=1, with --widescreen). A game's widescreen patch widens the 3D view, but its 2D (text,
-// windows, menus, HUD) is still laid out for a 4:3 picture, so the 16:9 display stretches it by 4/3. Such a primitive is drawn 3/4
-// as wide about the middle of the frame buffer, which shows it at its own shape in the middle 4:3 of the screen. Taken as 2D: no fog
-// (FGE), and every vertex at one depth that is either small (0xFF at most: Legaia 2 layers its 2D at 0, 1, 2 ...) or the farthest
-// (0xFFFFFF): flat on the screen, as Legaia 2 draws all its 2D (its 3D, fog or not, has a depth per vertex, in the thousands), drawn
-// into a display buffer (not a texture the game draws for later). One primitive over the whole picture width stays as it is (a
-// full-screen fade), unless it is a textured picture over the whole height too (a 4:3 full-screen picture: a logo screen, a
-// menu's background), which is drawn 4:3 between black sides. A bar drawn as a strip of narrow triangles is moved with the rest
-// (each triangle is judged alone), so Legaia 2's top and bottom bars sit 4:3 in the middle. The frame blend (anti-blur) never is.
+// windows, menus, HUD) is still laid out for a 4:3 picture, so the 16:9 display stretches it by 4/3. The 2D is drawn 3/4 as wide
+// instead (wide_ui_scale: (4/3) / the picture's shape), which shows it at its own shape.
+//
+// What is 2D, from draw traces of Legaia 2 (village dialogue, world-map menu, field HUD, save list): no fog (FGE), one depth for the
+// whole primitive, whatever its value (windows 0, bars 1, menu panels 2, digits 0xFFFFFE, text 0xFFFFFF), and a flat texture
+// (Q = 1 on every vertex, or FST) or none. The 3D has fog or a depth per vertex, and Q far below 1 (perspective). Only primitives
+// drawn into a display buffer count, not those into a texture the game draws for later.
+//
+// Where the 2D goes, element by element, not primitive by primitive (which pulled panels and their digits apart): a run is the 2D
+// drawn with one set of registers in a row (a panel's background strip, its frame, a line of text); at the end of each picture the
+// runs that overlap are joined into elements, and each run's element decides where that run goes in the next picture:
+//   - a run over the whole width stays as it is (the world map's bars, a banner across the screen, a full-screen fade);
+//   - an element no wider than half the picture that touches one side keeps that side (Legaia 2's "Skill GET" bar runs out at the
+//     right edge); a wider one goes to the middle (the save list's cursor hand pokes out past the left edge);
+//   - any other element moves toward the middle, as one piece.
+// A run is known again by its registers and where it starts; one never seen in the last picture moves toward the middle. A single
+// textured primitive over the whole picture without blending (a logo screen) is drawn 4:3 between black sides.
+namespace wideui {
+struct Run {
+    std::uint64_t key;
+    int x0, x1, y0, y1;  // in pixels of the frame buffer
+    int width;           // the frame buffer's width in pixels
+};
+std::vector<Run> g_runs;                              // this picture's
+std::unordered_map<std::uint64_t, std::int8_t> g_anchor;  // last picture's: -1 left side, 0 middle, 1 right side, 2 as it is
+std::uint32_t g_run_generation = ~0u;
+int g_run = -1;
+std::int8_t g_run_anchor = 0;
+
+// The end of a picture (each vertical blank, on the thread that draws): join the runs into elements and choose where each goes.
+void frame_end() {
+    g_anchor.clear();
+    const std::size_t n = g_runs.size();
+    std::vector<int> parent(n);
+    for (std::size_t i = 0; i < n; ++i) parent[i] = static_cast<int>(i);
+    const auto find = [&](int i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
+    const auto full = [](const Run &r) { return (r.x1 - r.x0) * 10 >= r.width * 9; };
+    for (std::size_t i = 0; i < n; ++i) {
+        if (full(g_runs[i])) continue;
+        for (std::size_t j = i + 1; j < n; ++j)
+            if (!full(g_runs[j]) && g_runs[i].x0 <= g_runs[j].x1 && g_runs[j].x0 <= g_runs[i].x1 && g_runs[i].y0 <= g_runs[j].y1 && g_runs[j].y0 <= g_runs[i].y1)
+                parent[find(static_cast<int>(j))] = find(static_cast<int>(i));
+    }
+    std::vector<int> lo(n, 1 << 30), hi(n, -(1 << 30));
+    for (std::size_t i = 0; i < n; ++i) {
+        const int r = find(static_cast<int>(i));
+        lo[r] = std::min(lo[r], g_runs[i].x0), hi[r] = std::max(hi[r], g_runs[i].x1);
+    }
+    // PS2_WIDE_UI_LOG=<frame>: the runs of that picture, the element each joined and where it goes (to see why a screen looks wrong)
+    static const std::uint64_t log_frame = std::strtoull(os::env("PS2_WIDE_UI_LOG").c_str(), nullptr, 10);
+    const bool log = log_frame && trace::g_frame == log_frame;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Run &run = g_runs[i];
+        const int r = find(static_cast<int>(i));
+        // only a narrow element keeps its side (a bar that runs out at the edge); a wide one that merely reaches it (the save list,
+        // whose cursor hand pokes out past the left edge) goes to the middle like the rest
+        const bool narrow = (hi[r] - lo[r]) * 2 <= run.width;
+        const bool left = narrow && lo[r] <= 4, right = narrow && hi[r] >= run.width - 4;
+        g_anchor[run.key] = full(run) ? 2 : left && !right ? -1 : right && !left ? 1 : 0;
+        if (log)
+            std::fprintf(stderr, "[wide-ui] run %zu x %d-%d y %d-%d element %d (x %d-%d): %s\n", i, run.x0, run.x1, run.y0, run.y1, r, lo[r], hi[r],
+                         full(run) ? "as it is" : left && !right ? "left side" : right && !left ? "right side" : "middle");
+    }
+    g_runs.clear();
+    g_run_generation = ~0u;
+    g_run = -1;
+}
+}  // namespace wideui
+
 std::atomic<std::uint32_t> g_shown_page[2] = {~0u, ~0u};  // the last two different DISPFB pages (2048 words): the display buffers
 static void note_shown_page(std::uint64_t dispfb) {
     const std::uint32_t page = static_cast<std::uint32_t>(dispfb) & 0x1FFu;
@@ -816,43 +879,82 @@ static void note_shown_page(std::uint64_t dispfb) {
     g_shown_page[1].store(g_shown_page[0].load(std::memory_order_relaxed), std::memory_order_relaxed);
     g_shown_page[0].store(page, std::memory_order_relaxed);
 }
+static float wide_ui_scale() { return (4.0f / 3.0f) / ps2::display_aspect(); }
 static bool wide_ui_on() {
     static const bool on = os::env("PS2_WIDE_UI") == "1";  // read on first use, after switches.txt and a standalone game's settings
     return on;
 }
 std::uint64_t g_wide_ui_moved = 0;
-static bool wide_ui_squeeze(const State &s, int needed, Vertex *out) {
+static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64_t &scissor) {
     std::uint64_t attr = s.prim;
     if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
     if (attr & 0x20u) return false;  // FGE: the 3D world
     const Context &c = s.ctx[(attr >> 9) & 1u];
     const std::uint32_t page = static_cast<std::uint32_t>(c.frame) & 0x1FFu;
     if (page != g_shown_page[0].load(std::memory_order_relaxed) && page != g_shown_page[1].load(std::memory_order_relaxed)) return false;
-    const std::uint32_t z = s.queue[0].z;
-    if (z > 0xFFu && z < 0xFFFFFFu) return false;  // Legaia 2 layers its 2D at depths 0, 1, 2 ... (bars 1, windows 2) or at the farthest
     for (int i = 1; i < needed; ++i)
-        if (s.queue[i].z != z) return false;
+        if (s.queue[i].z != s.queue[0].z) return false;
+    if ((attr & 0x10u) && !(attr & 0x100u))  // textured with S, T, Q: flat only when Q is 1 everywhere (no perspective)
+        for (int i = 0; i < needed; ++i)
+            if (s.queue[i].q != 1.0f) return false;
     if ((attr & 7u) == 6u && frame_blend(s)) return false;
     const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu);
-    const int sx0 = static_cast<int>(c.scissor & 0x7FFu), sx1 = static_cast<int>((c.scissor >> 16) & 0x7FFu);
     const int sy0 = static_cast<int>((c.scissor >> 32) & 0x7FFu), sy1 = static_cast<int>((c.scissor >> 48) & 0x7FFu);
+    // the picture's width and middle come from the frame buffer, not from the scissor: Legaia 2's menus set the scissor to the window
+    // they draw, and that window must still move with its text
+    const int fw = static_cast<int>((c.frame >> 16) & 0x3Fu) * 64 * 16, sh = (sy1 - sy0 + 1) * 16;
+    if (fw <= 0 || sh <= 0) return false;
     int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
     for (int i = 0; i < needed; ++i) {
         x0 = std::min(x0, static_cast<int>(s.queue[i].x)), x1 = std::max(x1, static_cast<int>(s.queue[i].x));
         y0 = std::min(y0, static_cast<int>(s.queue[i].y)), y1 = std::max(y1, static_cast<int>(s.queue[i].y));
     }
-    // the picture's width and middle come from the frame buffer (its width in pixels), not from the scissor: a game that sets the
-    // scissor to a window while it draws that window (Legaia 2's menus) must still have the window move with its text
-    (void)sx0, (void)sx1;
-    const int fw = static_cast<int>((c.frame >> 16) & 0x3Fu) * 64 * 16, sh = (sy1 - sy0 + 1) * 16;
-    if (fw <= 0 || sh <= 0) return false;
-    if ((x1 - x0) * 10 >= fw * 9 && (!(attr & 0x10u) || (y1 - y0) * 10 < sh * 9)) return false;
-    const int centre = ofx + fw / 2;
+    // the run this primitive belongs to: a new one when registers other than a vertex's were written since the last 2D primitive
+    using namespace wideui;
+    if (g_setup_generation != g_run_generation || g_run < 0) {
+        g_run_generation = g_setup_generation;
+        // where it starts, in 16-pixel steps (the GS counts 16 to a pixel): a bar that bobs by a pixel (Skill GET) is the same run
+        const std::uint64_t key = (c.tex0 * 0x9E3779B97F4A7C15ull) ^ (attr << 40) ^ (static_cast<std::uint64_t>(((x0 - ofx) >> 8) & 0xFFFu) << 20) ^
+                                  static_cast<std::uint64_t>(((y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) >> 8) & 0xFFFFFu);
+        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16});
+        g_run = static_cast<int>(g_runs.size()) - 1;
+        const auto known = g_anchor.find(key);
+        g_run_anchor = known == g_anchor.end() ? 0 : known->second;
+    }
+    Run &run = g_runs[static_cast<std::size_t>(g_run)];
+    const int ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    run.x0 = std::min(run.x0, (x0 - ofx) / 16), run.x1 = std::max(run.x1, (x1 - ofx) / 16);
+    run.y0 = std::min(run.y0, (y0 - ofy) / 16), run.y1 = std::max(run.y1, (y1 - ofy) / 16);
+    if (g_run_anchor == 2) return false;
+    if ((x1 - x0) * 10 >= fw * 9 && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
+    const float scale = wide_ui_scale();
+    const int edge = g_run_anchor < 0 ? ofx : g_run_anchor > 0 ? ofx + fw : ofx + fw / 2;
     for (int i = 0; i < needed; ++i) {
         out[i] = s.queue[i];
-        out[i].x = static_cast<std::uint32_t>(std::clamp(centre + (static_cast<int>(s.queue[i].x) - centre) * 3 / 4, 0, 0xFFFF));
+        out[i].x = static_cast<std::uint32_t>(std::clamp(edge + static_cast<int>(std::lround((static_cast<int>(s.queue[i].x) - edge) * scale)), 0, 0xFFFF));
     }
-    if (!g_wide_ui_moved++) std::fprintf(stderr, "[gs] 16:9 UI: 2D drawn 3/4 as wide in the middle of the picture (PS2_WIDE_UI)\n");
+    // A sprite cut from a font or icon texture, drawn narrower than it was made: a bilinear read at its sides reached into the next
+    // glyph (a dot after Legaia 2's HUD digits). Its horizontal texture range is pulled in by half a texel each side: U in 12.4 (FST),
+    // or S, which counts the texture's width (TEX0 TW) as 1 (Legaia 2's digits are S, T, Q = 1).
+    if ((attr & 7u) == 6u && (attr & 0x10u) && needed == 2) {
+        if (attr & 0x100u) {
+            Vertex &a = out[0].u <= out[1].u ? out[0] : out[1], &b = out[0].u <= out[1].u ? out[1] : out[0];
+            if (b.u - a.u > 16) a.u += 8, b.u -= 8;  // 12.4: 8 is half a texel
+        } else {
+            const float half = 0.5f / static_cast<float>(1u << ((c.tex0 >> 26) & 0xFu));
+            Vertex &a = out[0].s <= out[1].s ? out[0] : out[1], &b = out[0].s <= out[1].s ? out[1] : out[0];
+            if (b.s - a.s > 4.0f * half) a.s += half, b.s -= half;
+        }
+    }
+    // the scissor moves with it: Legaia 2 sets it to the panel it draws, and the panel's digits must not be cut off where it was
+    const int edge_px = (edge - ofx) / 16;
+    // rounded outward exactly (rounded to the nearest, the last digit of a panel was cut off at some window shapes; a pixel more showed
+    // a sliver of what the game keeps clipped at the panel's edge)
+    const int sx0 = static_cast<int>(c.scissor & 0x7FFu), sx1 = static_cast<int>((c.scissor >> 16) & 0x7FFu);
+    const int nx0 = std::clamp(edge_px + static_cast<int>(std::floor((sx0 - edge_px) * scale)), 0, 2047);
+    const int nx1 = std::clamp(edge_px + static_cast<int>(std::ceil((sx1 + 1 - edge_px) * scale)) - 1, nx0, 2047);
+    scissor = (c.scissor & ~0x07FF07FFull) | static_cast<std::uint64_t>(nx0) | (static_cast<std::uint64_t>(nx1) << 16);
+    if (!g_wide_ui_moved++) std::fprintf(stderr, "[gs] 16:9 UI: 2D drawn %.3f as wide, element by element (PS2_WIDE_UI)\n", scale);
     return true;
 }
 
@@ -870,12 +972,27 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out) {
     if (draw) {
         if (!trace::any() || trace::draw(s, needed)) {
             Vertex squeezed[3];
-            const Vertex *v = s.queue;
-            if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed)) [[unlikely]] v = squeezed;
-            if (cpu_raster()) raster::draw(s, v, needed);
+            std::uint64_t scissor = 0;
+            if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed, scissor)) [[unlikely]] {
+                // drawn with the moved scissor; the drawing caches its setup by g_setup_generation, so the change is announced before and
+                // after (and the 16:9 UI's own run tracking is told these are not the game's register writes)
+                Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
+                const std::uint64_t game_scissor = c.scissor;
+                c.scissor = scissor;
+                ++g_setup_generation;
+                if (cpu_raster()) raster::draw(s, squeezed, needed);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, v, needed);
+                if (gpu_on()) gpu::draw(s, squeezed, needed);
 #endif
+                c.scissor = game_scissor;
+                ++g_setup_generation;
+                wideui::g_run_generation = g_setup_generation;
+            } else {
+                if (cpu_raster()) raster::draw(s, s.queue, needed);
+#ifdef PS2_GPU
+                if (gpu_on()) gpu::draw(s, s.queue, needed);
+#endif
+            }
         }
         ++g_primitives;
     }
@@ -1781,6 +1898,7 @@ void vblank(bool start) {
         if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
         else {
             trace::frame_start(frame_count());
+            wideui::frame_end();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
@@ -2000,6 +2118,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank:
             trace::frame_start(h.arg0);
+            wideui::frame_end();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif

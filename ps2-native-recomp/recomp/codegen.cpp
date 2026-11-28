@@ -310,7 +310,10 @@ private:
         const Insn alt = decode(t.word, i.pc);
         if (flow(alt.op) != Flow::None || alt.op == Invalid) throw std::runtime_error(std::format("toggle at {:08X}: the other version is not a plain instruction", i.pc));
         line(std::format("if (ld16({}) == {}u) {{", hex(t.cond_addr), t.value));
-        simple(alt);
+        if (t.imm_addr && alt.op == Lui && alt.rt())
+            line(std::format("c.r[{}].sd[0] = static_cast<std::int32_t>(static_cast<std::uint32_t>(ld16({})) << 16);", alt.rt(), hex(t.imm_addr)));
+        else
+            simple(alt);
         line("} else {");
         simple(i);
         line("}");

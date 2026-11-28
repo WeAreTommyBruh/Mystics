@@ -45,6 +45,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   2.9x (1x resolution) and 2.6x (3x resolution) on the RX 5600 XT. Only every Nth picture is shown and the sound is cut short while
   it is on. R3 is held back from the game in the standalone game (Legaia 2 does not appear to use it). Not yet measured in a real
   window.
-- 16:9 UI (GAME_PATCHES W4) is a rule about how the game draws, not a list of screens: a screen that draws its 2D differently
-  (battle HUD, shops, the main menu: not yet checked) could be left stretched or, in the worst case, a 3D effect drawn flat could be
-  moved toward the middle. A full-screen fade drawn as a strip of triangles would only darken the middle 4:3.
+- Widescreen UI (GAME_PATCHES W4) is a rule about how the game draws 2D, checked on the dialogue, menus, field HUD and save list.
+  The battle HUD was not checked headless (no save state in a battle); a screen that draws its 2D another way could still look off.
+  The world map's top and bottom bars are drawn in 80-pixel pieces, so they sit 4:3 wide in the middle like the rest of the UI.
+- Fill window: the shape follows the window's pixel size. Very wide windows (over 32:9) are shown at 32:9.

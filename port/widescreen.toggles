@@ -1,6 +1,9 @@
-# Legaia 2 (SLUS-20414) 16:9 Hor+ widescreen, switched at run time (see GAME_PATCHES.md W1).
-# ADDRESS  WORD(16:9)  COND_ADDRESS  VALUE   -- the runner's --aspect-flag 10000 writes 1 there in 16:9
-0010FEF0 3C013F40 00010000 1
-0010FF7C 3C013F40 00010000 1
-00156E14 3C01C3D5 00010000 1
-00156E2C 3C0143D5 00010000 1
+# Legaia 2 (SLUS-20414) Hor+ widescreen, switched at run time (see GAME_PATCHES.md W1).
+# ADDRESS  WORD(16:9)  COND_ADDRESS  VALUE  IMM_ADDRESS
+# The runner's --aspect-flag 10000 writes 1 at 0x10000 when widescreen is on, and after it the upper halves of the values for the
+# shape the picture is shown at (16:9 or the window's own shape): 0x10002 the X scale, 0x10004 / 0x10006 the view's left / right
+# edges. WORD is the 16:9 value of each, kept for reference.
+0010FEF0 3C013F40 00010000 1 00010002
+0010FF7C 3C013F40 00010000 1 00010002
+00156E14 3C01C3D5 00010000 1 00010004
+00156E2C 3C0143D5 00010000 1 00010006

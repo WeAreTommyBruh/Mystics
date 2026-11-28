@@ -106,11 +106,11 @@ Start: `dist/Legaia2-linux/Legaia2` (or `--dev` for the framework's quick menu, 
 | Setting | Values | Applied | Persisted |
 |---|---|---|---|
 | Resolution | 640×480, 1280×720, 1920×1080, 2560×1440, 3840×2160 (only those ≤ desktop) | live: internal scale 2/3/4/4/4× (from render_lines = 224, GAME_PATCHES W3) + window size or fullscreen mode | settings.ini |
-| Aspect ratio | 16:9 / 4:3 | live: display shape + game's widescreen toggles | settings.ini |
+| Aspect ratio | Fill window (default) / 16:9 / 4:3 | live: display shape + game's widescreen values (GAME_PATCHES.md W5) | settings.ini |
 | Display | Windowed / Borderless / Full screen (F11: windowed↔borderless) | live | settings.ini |
 | VSync | On / Off | live (`set_vsync`: Fifo vs Mailbox/Immediate) | settings.ini |
 | Anti-blur | On (default) / Off | live (`ps2::set_anti_blur`; GAME_PATCHES.md W2) | settings.ini |
-| 16:9 UI | on with 16:9 (standalone.ini `wide_ui = 1`) | live with the aspect ratio (GAME_PATCHES.md W4) | standalone.ini |
+| Widescreen UI | on with 16:9 / Fill window (standalone.ini `wide_ui = 1`), element by element | live (GAME_PATCHES.md W4) | standalone.ini |
 | Speed-up | 2x / 3x / 4x, toggled with F3 or R3 | live | settings.ini |
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
 | Filtering | Crisp, Soft, Sharp (± smooth edges) — the output filter | live | settings.ini |

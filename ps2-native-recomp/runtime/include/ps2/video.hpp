@@ -15,4 +15,8 @@ std::uint32_t video_scale();
 // the game's state and save states are the same either way; changes at once. PS2_ANTI_BLUR=1 turns it on at the start.
 void set_anti_blur(bool on);
 bool anti_blur();
+// The shape (width / height) the picture is shown at in 16:9 mode (--widescreen): 16/9 unless a window of another shape asks for its own
+// (a standalone game fills its window). The game's own widescreen patches and the 16:9 UI (PS2_WIDE_UI) follow it. Changes at once.
+void set_display_aspect(float aspect);
+float display_aspect();
 }

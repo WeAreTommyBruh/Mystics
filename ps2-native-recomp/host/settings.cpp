@@ -124,7 +124,10 @@ void load_settings() {
             for (int i = 0; i < kResolutionCount; ++i)
                 if (value == std::to_string(kResolutions[i].width) + "x" + std::to_string(kResolutions[i].height)) g_settings.resolution = i;
         }
-        else if (name == "aspect") g_settings.widescreen = value != "4:3";
+        else if (name == "aspect") {
+            g_settings.widescreen = value != "4:3";
+            g_settings.fill = value == "fill";
+        }
         else if (name == "display") {
             for (int i = 0; i < kDisplayModeCount; ++i)
                 if (value == display_mode_name(i)) g_settings.display = i;
@@ -207,7 +210,7 @@ bool save() {
     text << "# " << g_standalone.title << " settings, written by the game's settings menu (F1, or Select + Start on a controller)\n"
          << "disc = " << s.disc << "\n"
          << "resolution = " << kResolutions[s.resolution].width << "x" << kResolutions[s.resolution].height << "\n"
-         << "aspect = " << (s.widescreen ? "16:9" : "4:3") << "\n"
+         << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : "16:9") << "\n"
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"

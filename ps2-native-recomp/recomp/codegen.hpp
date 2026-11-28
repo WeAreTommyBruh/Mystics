@@ -20,6 +20,7 @@ struct Toggle {
     std::uint32_t word{};
     std::uint32_t cond_addr{};
     std::uint16_t value{};
+    std::uint32_t imm_addr{};  // non-zero, and `word` a LUI: its immediate is read from this EE halfword when it runs (an aspect ratio)
 };
 
 struct CodegenOptions {

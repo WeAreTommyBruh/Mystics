@@ -180,7 +180,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     switch (c) {
     case Command::resume: return {"Return to game", ""};
     case Command::resolution: return {"Resolution", v.resolution};
-    case Command::aspect: return {"Aspect ratio", v.widescreen ? "16:9" : "4:3"};
+    case Command::aspect: return {"Aspect ratio", !v.widescreen ? "4:3" : v.fill ? "Fill window" : "16:9"};
     case Command::display_mode: return {"Display", v.display_mode};
     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
     case Command::renderer: return {"Renderer", v.renderer};

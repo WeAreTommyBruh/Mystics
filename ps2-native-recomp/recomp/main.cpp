@@ -106,7 +106,8 @@ std::vector<Snr2Module> read_overlays(const std::string &dir) {
     return overlays;
 }
 
-// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE, all hex; '#' starts a comment.
+// One switched instruction per line: ADDRESS WORD COND_ADDRESS VALUE [IMM_ADDRESS], all hex; '#' starts a comment. With IMM_ADDRESS,
+// WORD is a LUI whose immediate is read from that EE halfword each time it runs (a value the runner keeps up to date).
 std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     std::ifstream in(ps2::os::path(path));
     if (!in) throw std::runtime_error("cannot read " + path);
@@ -114,9 +115,10 @@ std::map<std::uint32_t, Toggle> read_toggles(const std::string &path) {
     for (std::string text; std::getline(in, text);) {
         text = text.substr(0, text.find('#'));
         std::istringstream fields(text);
-        std::uint32_t address, word, cond, value;
+        std::uint32_t address, word, cond, value, imm = 0;
         if (!(fields >> std::hex >> address >> word >> cond >> value)) continue;
-        toggles[address] = {word, cond, static_cast<std::uint16_t>(value)};
+        fields >> std::hex >> imm;
+        toggles[address] = {word, cond, static_cast<std::uint16_t>(value), imm};
     }
     return toggles;
 }

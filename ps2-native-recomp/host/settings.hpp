@@ -37,6 +37,7 @@ struct Settings {
     std::string disc;        // the disc image last used
     int resolution = 1;      // index into kResolutions
     bool widescreen = true;  // 16:9 (the game's widescreen patches on) or 4:3
+    bool fill = true;        // with widescreen: the picture takes the window's own shape (the 3D view widens to it), not exactly 16:9
     int display = kWindowed;
     bool vsync = true;
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft

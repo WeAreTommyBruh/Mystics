@@ -38,7 +38,7 @@ struct Values {
     std::string key_note;
     // the settings menu (player layout)
     std::string resolution, display_mode, controller, renderer;  // renderer: the setting, with a note when it waits for the next start
-    bool widescreen = false, vsync = false, anti_blur = false;
+    bool widescreen = false, fill = false, vsync = false, anti_blur = false;
     int volume = 10;
     int speedup = 4;
 };
