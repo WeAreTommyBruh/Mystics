@@ -28,6 +28,7 @@
 *.jpg
 *.jpeg
 *.gif
+!/legaia2_collage*.png
 *.webp
 *.bmp
 *.mp4
