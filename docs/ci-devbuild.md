@@ -59,16 +59,20 @@ repeat builds fast.
 ## This machine's runner
 
 Registered as `legaia2-devbox` (labels `self-hosted`, `legaia2`), installed in
-`/home/tommy/actions-runner-mystics/`, started by hand in the background (not a systemd service,
-so it does **not** start again on its own after a reboot or logout from this shell session):
+`/home/tommy/actions-runner-mystics/`, and run by a **systemd user service** (no `sudo` needed):
+`~/.config/systemd/user/actions-runner-mystics.service`. It restarts the runner 15 s after it
+stops for any reason, and lingering is on for the account (`loginctl enable-linger tommy`), so
+it also starts at boot without anyone logging in — after a crash or reboot the next push to
+`main` is picked up by itself.
 
 ```bash
-cd /home/tommy/actions-runner-mystics
-./run.sh &            # start it (listens until stopped)
+systemctl --user status actions-runner-mystics          # is it running?
+journalctl --user -u actions-runner-mystics -f          # its log
+systemctl --user restart actions-runner-mystics         # restart it
+systemctl --user disable --now actions-runner-mystics   # stop it and keep it stopped
 ```
 
-To stop it: find its `Runner.Listener` process (`pgrep -af Runner.Listener`) and `kill` it, or
-just close the terminal/session it's listening in. To remove it from the repo entirely:
-`./config.sh remove --token <a new registration token from Settings > Actions > Runners>`.
-To make it survive reboots, install it as a service instead (`sudo ./svc.sh install && sudo
-./svc.sh start`), which needs `sudo` on this machine.
+Jobs get the `PATH` and environment the runner saved when it was configured (`.path` and `.env`
+in its folder), which hold the clang/cmake/ninja toolchain the build uses. To remove the runner
+from the repo entirely: stop the service, then `./config.sh remove --token <a new token from
+Settings > Actions > Runners>`.
