@@ -55,7 +55,7 @@ jobs:
           for d in Legaia2-*/; do
             name="${d%/}"
             # never the player's own save/settings/log folder, and never their disc image
-            zip -r -q "../${name}.zip" "$name" -x "${name}/userdata/*" -x "${name}/disc/*"
+            zip -r -q "${name}.zip" "$name" -x "${name}/userdata/*" -x "${name}/disc/*"
           done
 
       - name: Publish the devbuild-latest release

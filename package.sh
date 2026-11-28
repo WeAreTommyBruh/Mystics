@@ -32,7 +32,9 @@ cp "$ROOT/port/standalone.ini" "$out/"
 cp "$R/LICENSE" "$out/LICENSES/ps2-native-recomp-MIT.txt"
 cp "$R/runtime/src/ipu/NOTICE" "$out/LICENSES/mpeg-vlc-tables-NOTICE.txt" 2> /dev/null || true
 cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$out/LICENSES/SDL2-zlib.txt" 2> /dev/null || true
-for f in "$R"/third_party/wgpu-native/LICENSE*; do [ -f "$f" ] && cp "$f" "$out/LICENSES/wgpu-native-$(basename "$f").txt"; done
+# wgpu-native's release archive carries no license file: its texts (and those of the webgpu.h headers compiled into the
+# program) are kept in port/licenses/, taken from the wgpu-native v29.0.1.1 and webgpu-headers repositories
+cp "$ROOT"/port/licenses/*.txt "$out/LICENSES/"
 cp "$ROOT/port/README-player.txt" "$out/README.txt"
 [ -f "$out/disc/PUT_YOUR_ISO_HERE.txt" ] || printf 'Put the disc image (.iso) of your own Legaia 2: Duel Saga (USA, SLUS-20414) here.\n' > "$out/disc/PUT_YOUR_ISO_HERE.txt"
 echo "standalone game folder: $out"

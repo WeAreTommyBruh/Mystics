@@ -18,6 +18,9 @@
 /ps2-native-recomp/generated/
 /ps2-native-recomp/build/
 
+# Packaged builds (the devbuild workflow zips dist/ into these): a built game is the game's code.
+*.zip
+
 # Pictures/recordings taken from a running game.
 /screenshots/
 *.ppm
