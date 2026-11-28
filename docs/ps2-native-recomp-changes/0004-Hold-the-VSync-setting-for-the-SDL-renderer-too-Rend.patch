@@ -1,0 +1,34 @@
+From be4ed85d5823e0318b02cbb305b8063eabfa5ac5 Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 17:47:10 +0000
+Subject: [PATCH 4/6] Hold the VSync setting for the SDL renderer too (Renderer
+ = Software)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/host/window.cpp b/host/window.cpp
+index 388f632..913ff4b 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -179,7 +179,9 @@ void refresh_title() {
+ }
+ 
+ bool create_renderer() {
+-    g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED);
++    // a standalone game's VSync setting holds for the SDL renderer too (Renderer = Software); the developer's runs keep it off
++    const Uint32 vsync = pcsettings::standalone().on && pcsettings::current().vsync ? SDL_RENDERER_PRESENTVSYNC : 0u;
++    g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED | vsync);
+     if (!g_renderer) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
+     if (!g_renderer) {
+         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
+@@ -957,6 +959,7 @@ void apply_vsync() {
+ #ifdef PS2_GPU
+     if (g_gpu_present) ps2::gs::gpu::set_vsync(pcsettings::current().vsync);
+ #endif
++    if (g_renderer) SDL_RenderSetVSync(g_renderer, pcsettings::current().vsync ? 1 : 0);
+ }
+ 
+ // left/right (step -1/1) or Enter (1) on an entry of the settings menu; every change is used at once and written to settings.ini
+-- 
+2.47.3
+

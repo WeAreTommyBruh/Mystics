@@ -1,0 +1,330 @@
+#include "settings.hpp"
+
+#include "keymap.hpp"
+#include "ps2/os.hpp"
+
+#include <SDL.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace fs = std::filesystem;
+
+namespace pcsettings {
+namespace {
+
+Standalone g_standalone;
+Settings g_settings;
+std::vector<std::string> g_args;
+std::vector<char *> g_argv;
+
+std::string trim(const std::string &text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
+}
+
+// name = value lines; '#' and ';' start a comment line
+std::vector<std::pair<std::string, std::string>> read_ini(const fs::path &path) {
+    std::vector<std::pair<std::string, std::string>> lines;
+    std::ifstream in(path);
+    for (std::string line; std::getline(in, line);) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
+        const auto equals = line.find('=');
+        if (equals == std::string::npos) continue;
+        lines.emplace_back(trim(line.substr(0, equals)), trim(line.substr(equals + 1)));
+    }
+    return lines;
+}
+
+bool writable_dir(const fs::path &dir) {
+    std::error_code error;
+    fs::create_directories(dir, error);
+    if (!fs::is_directory(dir, error)) return false;
+    const fs::path probe = dir / ".write-test";
+    {
+        std::ofstream out(probe);
+        if (!out) return false;
+    }
+    fs::remove(probe, error);
+    return true;
+}
+
+// The file SYSTEM.CNF of an ISO 9660 image (a DVD image, 2048-byte sectors), or nothing when it is not one. Reads the root directory
+// from the primary volume descriptor at sector 16.
+std::string system_cnf(const fs::path &image) {
+    std::ifstream in(image, std::ios::binary);
+    if (!in) return {};
+    const auto read = [&](std::uint64_t offset, std::size_t size) {
+        std::string data(size, '\0');
+        in.seekg(static_cast<std::streamoff>(offset));
+        in.read(data.data(), static_cast<std::streamsize>(size));
+        if (in.gcount() != static_cast<std::streamsize>(size)) data.clear();
+        in.clear();
+        return data;
+    };
+    const auto u32 = [](const std::string &d, std::size_t at) {
+        return static_cast<std::uint32_t>(static_cast<unsigned char>(d[at])) | static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 1])) << 8 |
+               static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 2])) << 16 | static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 3])) << 24;
+    };
+    const std::string pvd = read(16 * 2048, 2048);
+    if (pvd.size() != 2048 || pvd[0] != 1 || pvd.compare(1, 5, "CD001") != 0) return {};
+    const std::uint32_t root = u32(pvd, 156 + 2), root_size = std::min<std::uint32_t>(u32(pvd, 156 + 10), 64 * 2048);
+    const std::string dir = read(static_cast<std::uint64_t>(root) * 2048, root_size);
+    for (std::size_t at = 0; at + 33 < dir.size();) {
+        const std::size_t length = static_cast<unsigned char>(dir[at]);
+        if (length == 0) {  // the rest of this sector is empty: the next record starts in the next sector
+            at = (at / 2048 + 1) * 2048;
+            continue;
+        }
+        const std::size_t name_length = static_cast<unsigned char>(dir[at + 32]);
+        if (at + 33 + name_length > dir.size()) break;
+        std::string name = dir.substr(at + 33, name_length);
+        name = name.substr(0, name.find(';'));
+        if (name == "SYSTEM.CNF") return read(static_cast<std::uint64_t>(u32(dir, at + 2)) * 2048, std::min<std::uint32_t>(u32(dir, at + 10), 4096));
+        at += length;
+    }
+    return {};
+}
+
+bool is_the_game(const fs::path &image) {
+    std::error_code error;
+    if (!fs::is_regular_file(image, error)) return false;
+    const std::string cnf = system_cnf(image);
+    return !cnf.empty() && cnf.find("BOOT2") != std::string::npos && cnf.find(g_standalone.serial) != std::string::npos;
+}
+
+// The disc image: the one the settings remember, else one in the program's folder or its disc/ folder
+std::string find_disc() {
+    if (!g_settings.disc.empty() && is_the_game(ps2::os::path(g_settings.disc))) return g_settings.disc;
+    std::error_code error;
+    for (const fs::path dir : {ps2::os::path(g_standalone.base_dir) / "disc", ps2::os::path(g_standalone.base_dir)}) {
+        if (!fs::is_directory(dir, error)) continue;
+        for (const fs::directory_entry &entry : fs::directory_iterator(dir, error)) {
+            std::string ending = ps2::os::utf8(entry.path().extension());
+            std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ending == ".iso" && is_the_game(entry.path())) return ps2::os::utf8(entry.path());
+        }
+    }
+    return {};
+}
+
+void load_settings() {
+    for (const auto &[name, value] : read_ini(ps2::os::path(g_standalone.settings_path))) {
+        const int number = std::atoi(value.c_str());
+        if (name == "disc") g_settings.disc = value;
+        else if (name == "resolution") {
+            for (int i = 0; i < kResolutionCount; ++i)
+                if (value == std::to_string(kResolutions[i].width) + "x" + std::to_string(kResolutions[i].height)) g_settings.resolution = i;
+        }
+        else if (name == "aspect") g_settings.widescreen = value != "4:3";
+        else if (name == "display") {
+            for (int i = 0; i < kDisplayModeCount; ++i)
+                if (value == display_mode_name(i)) g_settings.display = i;
+        }
+        else if (name == "vsync") g_settings.vsync = value != "off";
+        else if (name == "filter") {
+            for (int i = 0; i < keymap::kLookCount; ++i)
+                if (value == keymap::look_word(i)) g_settings.look = i;
+        }
+        else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
+        else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
+        else if (name == "anti_blur") g_settings.anti_blur = value != "off";
+        else if (name == "renderer") {
+            for (int i = 0; i < kRendererCount; ++i)
+                if (value == renderer_word(i)) g_settings.renderer = i;
+        }
+    }
+}
+
+bool fail(const std::string &message) {
+    std::fprintf(stderr, "[standalone] %s\n", message.c_str());
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, g_standalone.title.c_str(), message.c_str(), nullptr);
+    return false;
+}
+
+}  // namespace
+
+Standalone &standalone() { return g_standalone; }
+Settings &current() { return g_settings; }
+
+const char *display_mode_name(int mode) {
+    static const char *const kNames[kDisplayModeCount] = {"windowed", "borderless", "fullscreen"};
+    return kNames[std::clamp(mode, 0, kDisplayModeCount - 1)];
+}
+
+const char *renderer_word(int renderer) {
+    static const char *const kWords[kRendererCount] = {"auto", "vulkan", "opengl", "software", "d3d12"};
+    return kWords[std::clamp(renderer, 0, kRendererCount - 1)];
+}
+
+const char *renderer_label(int renderer) {
+    static const char *const kLabels[kRendererCount] = {"Auto", "Vulkan", "OpenGL", "Software", "Direct3D 12"};
+    return kLabels[std::clamp(renderer, 0, kRendererCount - 1)];
+}
+
+std::vector<int> offered_renderers() {
+    std::vector<int> offered{kRendererAuto, kRendererVulkan, kRendererOpenGL, kRendererSoftware};
+#ifdef _WIN32
+    offered.insert(offered.begin() + 1, kRendererD3D12);
+#endif
+    return offered;
+}
+
+std::string resolution_name(int index) {
+    const Resolution &r = kResolutions[std::clamp(index, 0, kResolutionCount - 1)];
+    return std::to_string(r.width) + " x " + std::to_string(r.height);
+}
+
+int scale_for(int index) {
+    const int height = kResolutions[std::clamp(index, 0, kResolutionCount - 1)].height, lines = g_standalone.render_lines;
+    int scale = std::max(1, height / lines);
+    if (scale * lines * 10 < height * 9) ++scale;
+    return std::min(scale, 4);
+}
+
+std::vector<int> offered_resolutions() {
+    std::vector<int> offered;
+    SDL_DisplayMode desktop{};
+    const bool known = SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetDesktopDisplayMode(0, &desktop) == 0 && desktop.w > 0;
+    for (int i = 0; i < kResolutionCount; ++i)
+        if (!known || (kResolutions[i].width <= desktop.w && kResolutions[i].height <= desktop.h) || i == g_settings.resolution) offered.push_back(i);
+    return offered;
+}
+
+bool save() {
+    if (g_standalone.settings_path.empty()) return false;
+    const Settings &s = g_settings;
+    std::ostringstream text;
+    text << "# " << g_standalone.title << " settings, written by the game's settings menu (F1, or Select + Start on a controller)\n"
+         << "disc = " << s.disc << "\n"
+         << "resolution = " << kResolutions[s.resolution].width << "x" << kResolutions[s.resolution].height << "\n"
+         << "aspect = " << (s.widescreen ? "16:9" : "4:3") << "\n"
+         << "display = " << display_mode_name(s.display) << "\n"
+         << "vsync = " << (s.vsync ? "on" : "off") << "\n"
+         << "filter = " << keymap::look_word(s.look) << "\n"
+         << "text = " << s.sharp_2d << "\n"
+         << "volume = " << s.volume << "\n"
+         << "renderer = " << renderer_word(s.renderer) << "\n"
+         << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n";
+    const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!(out << text.str()) || !out.flush()) return false;
+    }
+    std::error_code error;
+    fs::rename(temporary, path, error);
+    if (error) std::fprintf(stderr, "[settings] cannot write %s: %s\n", g_standalone.settings_path.c_str(), error.message().c_str());
+    return !error;
+}
+
+bool prepare(int &argc, char **&argv) {
+    std::string base;
+    if (char *path = SDL_GetBasePath()) {
+        base = path;
+        SDL_free(path);
+    }
+    if (base.empty()) return true;
+    const fs::path base_dir = ps2::os::path(base);
+    std::error_code error;
+    if (!fs::is_regular_file(base_dir / "standalone.ini", error)) return true;
+    // a developer's start (an ELF of its own, a --disc) is left alone
+    std::vector<std::string> passed;
+    std::string dropped;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--disc") return true;
+        if (a == "--dev") g_standalone.dev = true;
+        else if (i == 1 && !a.empty() && a[0] != '-') {
+            std::string ending = ps2::os::utf8(ps2::os::path(a).extension());
+            std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ending != ".iso") return true;
+            dropped = a;  // a disc image dropped on the program
+        }
+        else passed.push_back(a);
+    }
+    for (const auto &[name, value] : read_ini(base_dir / "standalone.ini")) {
+        if (name == "title") g_standalone.title = value;
+        else if (name == "serial") g_standalone.serial = value;
+        else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+        else if (name == "memcard") g_standalone.memcard = value;
+        else if (name == "render_lines") g_standalone.render_lines = std::clamp(std::atoi(value.c_str()), 112, 1024);
+    }
+    if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
+    if (g_standalone.serial.empty()) return fail("standalone.ini names no serial: the program does not know which game it is.");
+    g_standalone.on = true;
+    g_standalone.base_dir = ps2::os::utf8(base_dir.lexically_normal());
+    fs::path user = base_dir / "userdata";
+    if (!writable_dir(user)) {
+        char *pref = SDL_GetPrefPath(nullptr, g_standalone.title.c_str());
+        if (!pref) return fail("No folder can be written for the settings and saves.");
+        user = ps2::os::path(pref);
+        SDL_free(pref);
+    }
+    fs::create_directories(user / "saves", error);
+    g_standalone.user_dir = ps2::os::utf8(user.lexically_normal());
+    g_standalone.settings_path = ps2::os::utf8(user / "settings.ini");
+    load_settings();
+
+    if (!dropped.empty()) {
+        if (!is_the_game(ps2::os::path(dropped))) return fail("This disc image is not " + g_standalone.title + " (" + g_standalone.serial + "):\n" + dropped);
+        g_settings.disc = ps2::os::utf8(fs::absolute(ps2::os::path(dropped), error));
+    } else {
+        g_settings.disc = find_disc();
+    }
+    if (g_settings.disc.empty())
+        return fail(g_standalone.title + " needs a disc image of your own copy of the game (" + g_standalone.serial + ", .iso).\n\n"
+                    "Put it in this folder:\n" + ps2::os::utf8(base_dir / "disc") + "\n\nor drop the .iso file onto the program.");
+    save();
+    std::fprintf(stderr, "[standalone] %s from %s; settings and saves in %s%s\n", g_standalone.title.c_str(), g_settings.disc.c_str(),
+                 g_standalone.user_dir.c_str(), g_standalone.dev ? " (--dev: developer menu and keys)" : "");
+
+    // what the window and the graphics read when they start
+    const Settings &s = g_settings;
+    ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
+    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(scale_for(s.resolution)));
+    if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
+    if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
+    if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
+    if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
+    if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
+    // the renderer, unless the developer's switches already choose one
+    g_settings.renderer_now = s.renderer;
+    if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty()) {
+        switch (s.renderer) {
+        case kRendererVulkan: ps2::os::set_env("PS2_GPU_BACKEND", "vulkan"); break;
+        case kRendererOpenGL: ps2::os::set_env("PS2_GPU_BACKEND", "gl"); break;
+        case kRendererD3D12: ps2::os::set_env("PS2_GPU_BACKEND", "dx12"); break;
+        case kRendererSoftware:
+            ps2::os::set_env("PS2_GS", "cpu");          // the C++ GS, no graphics API (runtime/src/gs/gs.cpp)
+            ps2::os::set_env("PS2_SDL_RENDERER", "1");  // the picture through SDL's own renderer
+            break;
+        default: break;
+        }
+    }
+
+    g_args = {argv[0], "--disc", s.disc, "--window", "--game-dir", g_standalone.user_dir, "--quick-dir", g_standalone.user_dir,
+              "--memcard", ps2::os::utf8(user / "saves" / ps2::os::path(g_standalone.memcard))};
+    if (g_standalone.aspect_flag) {
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "%x", g_standalone.aspect_flag);
+        g_args.insert(g_args.end(), {"--aspect-flag", hex});
+    }
+    if (s.widescreen) g_args.push_back("--widescreen");
+    g_args.insert(g_args.end(), passed.begin(), passed.end());
+    g_argv.clear();
+    for (std::string &a : g_args) g_argv.push_back(a.data());
+    g_argv.push_back(nullptr);
+    argc = static_cast<int>(g_args.size());
+    argv = g_argv.data();
+    return true;
+}
+
+}  // namespace pcsettings

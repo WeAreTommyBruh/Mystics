@@ -1,0 +1,57 @@
+Legaia 2: Duel Saga - native PC version (USA, SLUS-20414)
+==========================================================
+
+A native PC program made from your own copy of the PlayStation 2 game by static
+recompilation (PS2-Native-Recomp). It contains no game data: you need your own disc.
+
+Starting
+--------
+1. Make a disc image (.iso) of your own Legaia 2: Duel Saga (USA) disc.
+2. Put it in the disc/ folder next to this program (or drop it onto the program once).
+3. Start Legaia2. The game starts directly at its own boot screens.
+
+Settings (F1, or hold Select and press Start / Guide on a controller)
+------------------------------------------------------------------
+  Resolution      640x480, 1280x720, 1920x1080, 2560x1440, 3840x2160 (those your screen
+                  can show). The game is drawn at up to 4x its own resolution (896 real
+                  lines, as the game draws half-height frames); higher settings show that
+                  picture scaled to the screen.
+  Aspect ratio    16:9 (true widescreen: more of the scene, nothing stretched) or 4:3
+  Display         Windowed, Borderless or Full screen (F11 switches windowed/borderless)
+  VSync           On or Off
+  Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from
+                  the next start. Software draws on the CPU at the original resolution
+                  only (no upscaling) and is slower; OpenGL uses the GPU your desktop runs on.
+  Anti-blur       On: removes the blur the game adds for TVs (it blends the previous frame
+                  over each new one), for a sharper picture without ghosting. Off: as on PS2.
+  Filtering       how the picture is smoothed onto your screen
+  Text and menus  sharpness of 2D art at higher resolutions (used from the next start)
+  Volume
+  Keyboard and mouse controls   change any key
+Every change is used at once and kept in userdata/settings.ini.
+
+Controls
+--------
+A game controller works as it is (Xbox, PlayStation and any controller SDL knows), and can
+be plugged in while the game runs. Keyboard: see "Keyboard and mouse controls" in the
+settings menu (also kept in userdata/keys.ini).
+
+Saving
+------
+The game saves to its own memory card file, userdata/saves/legaia2.ps2, from the game's
+own save points and menus, as on the console.
+
+Files
+-----
+  userdata/        settings, keys, the memory card, logs (made on the first start; if this
+                   folder cannot be written, the system's folder for program data is used)
+
+Not for sharing
+---------------
+This program contains code translated from the game's own program. Keep it for yourself,
+with your own disc; do not share it or upload it.
+
+Licences: see LICENSES/. Built with PS2-Native-Recomp (MIT), SDL2 (zlib), wgpu-native.
+PlayStation and PS2 are trademarks of Sony Interactive Entertainment. Legaia 2: Duel Saga
+is a trademark of Sony Interactive Entertainment Inc. This program is not affiliated with
+or endorsed by Sony or any game publisher.

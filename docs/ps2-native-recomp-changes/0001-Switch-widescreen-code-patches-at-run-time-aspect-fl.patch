@@ -1,0 +1,104 @@
+From 2471b20b32a56c513748d5ead1e28e253307c99a Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 17:16:38 +0000
+Subject: [PATCH 1/6] Switch widescreen code patches at run time: --aspect-flag
+ and port.sh --toggles
+
+The runner writes 1 (16:9) or 0 (4:3) to an EE RAM halfword at every vertical
+blank, and port.sh passes a hand-written toggle list to eerecomp, so patched
+instructions are translated in both versions and picked by that flag.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/host/main.cpp b/host/main.cpp
+index 0d483d7..0512cf3 100644
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -115,7 +115,7 @@ int usage() {
+                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
+                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
+-                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--patches file]\n"
++                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--aspect-flag hexaddr] [--patches file]\n"
+                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
+     return 2;
+ }
+@@ -815,6 +815,7 @@ int main(int argc, char **argv) {
+         else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
+         else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
+         else if (a == "--widescreen") ps2::g_options.widescreen = true;
++        else if (a == "--aspect-flag" && i + 1 < argc) ps2::g_options.aspect_flag = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 16));
+         else if (a == "--language" && i + 1 < argc) {
+             // the language the console is set to, which multi-language discs (Urban Reign PAL: en fr de es it) show their text in
+             ps2::g_options.language = language_number(argv[++i]);
+diff --git a/runtime/include/ps2/system.hpp b/runtime/include/ps2/system.hpp
+index 611b0de..8460139 100644
+--- a/runtime/include/ps2/system.hpp
++++ b/runtime/include/ps2/system.hpp
+@@ -43,6 +43,9 @@ struct Options {
+     bool trace_threads = false;
+     bool pal = true;
+     bool widescreen = false;
++    // --aspect-flag ADDR: an EE RAM halfword the runtime sets to 1 (16:9) or 0 (4:3) at every vertical blank, for widescreen
++    // code patches translated as toggles on it (eerecomp --toggles), so the picture shape can change while the game runs
++    std::uint32_t aspect_flag = 0;
+     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
+     bool rate_forced = false;
+     std::uint64_t max_frames = 0;
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index d4c52a8..6a5fef7 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -305,6 +305,10 @@ void path1_vblank_hand_on();
+ 
+ void vblank() {
+     ++g_frames;
++    if (g_options.aspect_flag) {
++        const std::uint16_t wide = g_options.widescreen ? 1u : 0u;
++        std::memcpy(g_ram + (g_options.aspect_flag & 0x01FFFFFEu), &wide, sizeof wide);
++    }
+     crash::test_poll(crash::Thread::Game);
+     // Offline EE cache preparation: capture only explicitly requested frames.
+     // Disabled for normal runs; the filenames retain the frame and address so
+diff --git a/scripts/port.sh b/scripts/port.sh
+index a5cce95..aff7916 100755
+--- a/scripts/port.sh
++++ b/scripts/port.sh
+@@ -33,6 +33,9 @@ options:
+   --widescreen       tell the game the TV is 16:9 and show the picture that
+                      shape; the exploring runs and the line to play with get it
+                      too, and a patch section made for a 16:9 screen turns it on
++  --toggles FILE     instructions switched at run time, one per line:
++                     ADDRESS WORD COND_ADDRESS VALUE (hex); the translation
++                     runs WORD while the halfword at COND_ADDRESS is VALUE
+ EOF
+ }
+ 
+@@ -42,7 +45,7 @@ name="$1"; source_path="$2"; shift 2
+ if ! [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$name" == .* ]]; then
+   echo "game name '$name': use letters, digits, . _ and - only, not starting with a dot" >&2; exit 2
+ fi
+-frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=(); wide=()
++frames=3600; rounds=8; explore=1; web=1; presses=(); pnach=(); wide=(); toggle_file=
+ while [ $# -gt 0 ]; do
+   case "$1" in
+     --frames) frames="$2"; shift ;;
+@@ -53,6 +56,7 @@ while [ $# -gt 0 ]; do
+     --pnach) [ -f "$2" ] || { echo "$2: no such file" >&2; exit 1; }; pnach+=("$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"); shift ;;
+     --pnach-section) pnach=(--section "$2" "${pnach[@]}"); shift ;;
+     --widescreen) wide=(--widescreen) ;;
++    --toggles) [ -f "$2" ] || { echo "$2: no such file" >&2; exit 1; }; toggle_file="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift ;;
+     -h|--help) usage; exit 0 ;;
+     *) echo "unknown option $1" >&2; exit 2 ;;
+   esac
+@@ -182,6 +186,7 @@ if [ ${#pnach[@]} -gt 0 ]; then
+   patches=(--patches "$game/patches.txt")
+ fi
+ echo "${elf#$ROOT/}"
++[ -z "$toggle_file" ] || cat "$toggle_file" >> "$game/toggles.txt"
+ toggles=()
+ [ ! -f "$game/toggles.txt" ] || toggles=(--toggles "$game/toggles.txt")  # instructions a patch switches at run time (pnach.py)
+ modules=()
+-- 
+2.47.3
+

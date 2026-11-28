@@ -1,0 +1,254 @@
+From ecc54e252a6ae26c188bd0c3fdc92517b4072bd2 Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 17:57:42 +0000
+Subject: [PATCH 5/6] Anti-blur: leave out a game's full-screen frame blend
+
+A textured sprite over the whole frame that blends another buffer of the
+frame's size in with a fixed alpha (Cv = Cd + (Cs - Cd) * FIX) is the
+anti-flicker pass many games end their frames with; Legaia 2 blends the
+previous frame at 0x32 with bilinear filtering. PS2_ANTI_BLUR=1 or the
+standalone settings menu (Anti-blur, on by default, live) leaves it out.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+index 52b8e94..ee857c6 100644
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -113,10 +113,10 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,
+ // the program's key for the same thing, shown dim at the right end of the entry
+ constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
+ // the player layout (Menu::set_player): the settings of a standalone game
+-constexpr int kPlayerEntries = 11;
+-constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,   Command::resolution, Command::aspect,   Command::display_mode,
+-                                                     Command::vsync,    Command::renderer,   Command::look,     Command::sharp_2d,
+-                                                     Command::volume,   Command::change_keys, Command::quit};
++constexpr int kPlayerEntries = 12;
++constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,   Command::resolution, Command::aspect,    Command::display_mode,
++                                                     Command::vsync,    Command::renderer,   Command::anti_blur, Command::look,
++                                                     Command::sharp_2d, Command::volume,     Command::change_keys, Command::quit};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+ 
+@@ -183,6 +183,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
+     case Command::display_mode: return {"Display", v.display_mode};
+     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
+     case Command::renderer: return {"Renderer", v.renderer};
++    case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
+     case Command::look: return {"Filtering", v.look};
+     case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
+     case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
+@@ -297,7 +298,8 @@ Command Menu::side() const {
+     const Command c = command(selected_);
+     switch (c) {
+     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
+-    case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer: return c;
++    case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer:
++    case Command::anti_blur: return c;
+     default: return Command::none;
+     }
+ }
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+index 276b77c..754dfa3 100644
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -18,7 +18,7 @@ enum class Command {
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
+     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
+-    resolution, aspect, display_mode, vsync, volume, renderer
++    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur
+ };
+ 
+ // What the entries show; the window fills it in before each drawing.
+@@ -38,7 +38,7 @@ struct Values {
+     std::string key_note;
+     // the settings menu (player layout)
+     std::string resolution, display_mode, controller, renderer;  // renderer: the setting, with a note when it waits for the next start
+-    bool widescreen = false, vsync = false;
++    bool widescreen = false, vsync = false, anti_blur = false;
+     int volume = 10;
+ };
+ 
+diff --git a/host/settings.cpp b/host/settings.cpp
+index 63a2969..0344d44 100644
+--- a/host/settings.cpp
++++ b/host/settings.cpp
+@@ -136,6 +136,7 @@ void load_settings() {
+         }
+         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
+         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
++        else if (name == "anti_blur") g_settings.anti_blur = value != "off";
+         else if (name == "renderer") {
+             for (int i = 0; i < kRendererCount; ++i)
+                 if (value == renderer_word(i)) g_settings.renderer = i;
+@@ -204,7 +205,8 @@ bool save() {
+          << "filter = " << keymap::look_word(s.look) << "\n"
+          << "text = " << s.sharp_2d << "\n"
+          << "volume = " << s.volume << "\n"
+-         << "renderer = " << renderer_word(s.renderer) << "\n";
++         << "renderer = " << renderer_word(s.renderer) << "\n"
++         << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n";
+     const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
+     {
+         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+@@ -284,6 +286,7 @@ bool prepare(int &argc, char **&argv) {
+     if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
+     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
+     if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
++    if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
+     // the renderer, unless the developer's switches already choose one
+     g_settings.renderer_now = s.renderer;
+     if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty()) {
+diff --git a/host/settings.hpp b/host/settings.hpp
+index a79762f..d627a32 100644
+--- a/host/settings.hpp
++++ b/host/settings.hpp
+@@ -40,6 +40,7 @@ struct Settings {
+     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
+     int volume = 10;         // 0 to 10
+     int renderer = kRendererAuto;
++    bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
+     int renderer_now = kRendererAuto;  // the one this run started with (not written)
+ };
+ 
+diff --git a/host/window.cpp b/host/window.cpp
+index 913ff4b..fc97d6c 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -912,6 +912,7 @@ void player_values(quickmenu::Values &v) {
+     v.widescreen = s.widescreen;
+     v.vsync = s.vsync;
+     v.volume = s.volume;
++    v.anti_blur = s.anti_blur;
+     v.renderer = pcsettings::renderer_label(s.renderer);
+     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
+     v.sharp_next = g_sharp_next;
+@@ -1005,6 +1006,10 @@ void player_command(quickmenu::Command c, int step) {
+         s.sharp_2d = g_sharp_next;
+         break;
+     case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
++    case Command::anti_blur:
++        s.anti_blur = !s.anti_blur;
++        ps2::set_anti_blur(s.anti_blur);  // the next frame the game draws
++        break;
+     case Command::renderer: {
+         // the graphics device is opened when the game starts: the choice is written now and used from the next start
+         const std::vector<int> offered = pcsettings::offered_renderers();
+@@ -1205,7 +1210,8 @@ bool capture_event(const SDL_Event &e) {
+ void menu_command(quickmenu::Command c, int step) {
+     using quickmenu::Command;
+     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
+-                            c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer)) {
++                            c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer ||
++                            c == Command::anti_blur)) {
+         player_command(c, step);
+         menu_paint();
+         return;
+@@ -1259,7 +1265,7 @@ void menu_command(quickmenu::Command c, int step) {
+         show_key_card("Keys in the quick menu");
+         break;
+     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
+-    case Command::renderer:
++    case Command::renderer: case Command::anti_blur:
+         break;  // the settings menu's (player_command)
+     case Command::quit:
+         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+diff --git a/runtime/include/ps2/video.hpp b/runtime/include/ps2/video.hpp
+index 6f9cdb4..27c9105 100644
+--- a/runtime/include/ps2/video.hpp
++++ b/runtime/include/ps2/video.hpp
+@@ -10,4 +10,9 @@ void set_video_options(std::uint32_t options);
+ std::uint32_t video_options();
+ void set_video_scale(std::uint32_t scale);
+ std::uint32_t video_scale();
++// Anti-blur: the GS leaves out the draws games make to soften their picture for a TV (gs.cpp, frame_blend): a full-screen sprite that
++// blends another whole frame (usually the one shown before) over the new one with a fixed alpha. Display-only, like the options above:
++// the game's state and save states are the same either way; changes at once. PS2_ANTI_BLUR=1 turns it on at the start.
++void set_anti_blur(bool on);
++bool anti_blur();
+ }
+diff --git a/runtime/src/gs/gs.cpp b/runtime/src/gs/gs.cpp
+index 4736c37..19c9439 100644
+--- a/runtime/src/gs/gs.cpp
++++ b/runtime/src/gs/gs.cpp
+@@ -9,6 +9,7 @@
+ #include "gpu/gpu.hpp"
+ #endif
+ 
++#include "ps2/video.hpp"
+ #include "ps2/hitch.hpp"
+ #include "ps2/memory.hpp"
+ #include "ps2/os.hpp"
+@@ -773,12 +774,43 @@ void transfer(const State &s, std::uint64_t dir) {
+ 
+ }
+ 
++// Anti-blur (ps2/video.hpp): is this sprite a game's frame blend, the full-screen pass that softens the picture for a TV? Legaia 2
++// ends every frame with one: a sprite over the whole frame, textured from the other display buffer (the frame shown before), drawn
++// with Cv = (Cs - Cd) * FIX / 128 + Cd, FIX 0x32, and bilinear filtering with the texture 0.6 pixels larger than the frame. Only that
++// shape is taken: blending ALPHA A=Cs B=Cd C=FIX D=Cd, a texture that is another buffer of the frame's own width and format, and a
++// sprite over at least 9/10 of the scissor in both directions. Fades and screen flashes are untextured or come from a buffer of
++// another size, so they still draw.
++std::uint64_t g_blends_skipped = 0;
++static bool frame_blend(const State &s) {
++    std::uint64_t attr = s.prim;
++    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
++    if (!(attr & 0x10u) || !(attr & 0x40u)) return false;  // TME and ABE
++    const Context &c = s.ctx[(attr >> 9) & 1u];
++    if ((c.alpha & 0xFFu) != 0x64u) return false;  // A=0 (Cs) B=1 (Cd) C=2 (FIX) D=1 (Cd)
++    const std::uint32_t tbp = static_cast<std::uint32_t>(c.tex0) & 0x3FFFu, tbw = static_cast<std::uint32_t>(c.tex0 >> 14) & 0x3Fu,
++                        tpsm = static_cast<std::uint32_t>(c.tex0 >> 20) & 0x3Fu;
++    const std::uint32_t fbp = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u, fbw = static_cast<std::uint32_t>(c.frame >> 16) & 0x3Fu,
++                        fpsm = static_cast<std::uint32_t>(c.frame >> 24) & 0x3Fu;
++    if (tbp == fbp || tbw != fbw || tpsm != fpsm || fbw == 0) return false;
++    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
++    const int x0 = std::min(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx, x1 = std::max(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx;
++    const int y0 = std::min(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy, y1 = std::max(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy;
++    const int sw = (static_cast<int>((c.scissor >> 16) & 0x7FFu) - static_cast<int>(c.scissor & 0x7FFu) + 1) * 16;
++    const int sh = (static_cast<int>((c.scissor >> 48) & 0x7FFu) - static_cast<int>((c.scissor >> 32) & 0x7FFu) + 1) * 16;
++    return sw > 0 && sh > 0 && (x1 - x0) * 10 >= sw * 9 && (y1 - y0) * 10 >= sh * 9;
++}
++
+ // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
+ [[gnu::always_inline]] static inline void kick(bool draw) {
+     State &s = g_state;
+     const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
+     const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
+     if (s.count < needed) return;
++    if (draw && prim == 6 && ps2::anti_blur() && frame_blend(s)) [[unlikely]] {
++        if (!g_blends_skipped++) std::fprintf(stderr, "[gs] anti-blur: leaving out the game's full-screen frame blend (fixed alpha 0x%02X)\n",
++                                              static_cast<unsigned>((s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u].alpha >> 32) & 0xFFu));
++        draw = false;
++    }
+     if (draw) {
+         if (!trace::any() || trace::draw(s, needed)) {
+             if (cpu_raster()) raster::draw(s, s.queue, needed);
+diff --git a/runtime/src/system.cpp b/runtime/src/system.cpp
+index 6a5fef7..9d6e1b6 100644
+--- a/runtime/src/system.cpp
++++ b/runtime/src/system.cpp
+@@ -512,6 +512,20 @@ void set_video_options(std::uint32_t options) { g_video_options.store(options, s
+ std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+ void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
+ std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
++namespace {
++std::atomic<int> g_anti_blur{-1};  // -1: not read from PS2_ANTI_BLUR yet
++}
++void set_anti_blur(bool on) { g_anti_blur.store(on ? 1 : 0, std::memory_order_relaxed); }
++bool anti_blur() {
++    int on = g_anti_blur.load(std::memory_order_relaxed);
++    if (on < 0) {  // read on first use, so switches.txt and a standalone game's settings can set it
++        on = os::env("PS2_ANTI_BLUR") == "1" ? 1 : 0;
++        int unset = -1;
++        g_anti_blur.compare_exchange_strong(unset, on, std::memory_order_relaxed);
++        on = g_anti_blur.load(std::memory_order_relaxed);
++    }
++    return on == 1;
++}
+ 
+ namespace {
+ 
+-- 
+2.47.3
+

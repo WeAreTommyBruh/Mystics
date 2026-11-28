@@ -1,0 +1,127 @@
+# Legaia 2: Duel Saga (USA, SLUS-20414) — Native PC Recompilation: Progress Tracker
+
+Status legend: **DONE** = implemented and tested (test named) · **PARTIAL** · **TODO** · **BLOCKED**
+
+Nothing is marked DONE without a test run that showed it. Headless runs mean `ps2run` with no window,
+scripted pad input and a saved frame every N frames; the frames were inspected by eye.
+
+## Environment
+
+| Item | Value |
+|---|---|
+| Host | Debian 13, Linux 6.12, 8 cores, 21 GB RAM, AMD RX 5600/5700 (Navi 10) + Vega iGPU, Vulkan |
+| Framework | exoteric33/ps2-native-recomp, cloned 2026-11-28 (HEAD `5ebcc59`) |
+| Compiler | clang 22.1.8 via `deps/bin/clang++` (`--no-default-config`, system libstdc++ 14 for `<format>`) |
+| SDL2 | 2.32.10 built from source into `deps/sdl2` (X11, Wayland, PulseAudio, PipeWire, ALSA, HIDAPI) |
+| Disc | `Legaia 2 - Duel Saga (USA).iso`, BOOT2 `cdrom0:\SLUS_204.14;1`, PCSX2 CRC `F2EEC598` |
+
+## Executable analysis (SLUS_204.14)
+
+- ELF32 MIPS (R5900), entry `0x00100008`, one LOAD segment `0x100000`–`0x63489C`.
+- `.text` 0x1F02F4 bytes at `0x100000`; `.vutext` 0x6800 at `0x2F0300`; `.data`, `.rodata`, `.sdata`, `.bss`
+  (0x18FE1C); 11 `.DVP.overlay` sections (VU microcode overlays, linked at 0).
+- Disc layout: `FS.BIN`/`FS1.BIN`/`FS2.BIN` (+`FS.DIR`) game archives, `MOVIE.PSS` (FMV, IPU),
+  `IOPRP250.IMG` (IOP reboot image, 15 modules), `IRX.PAC` (packed IRX drivers, loaded from EE buffers),
+  `SYSTEM.PAC`, `NOWLOAD.DAT`.
+- IOP modules seen at runtime: sio2man, padman, Sound_Device_Library (libsd), mcman, mcserv, `sndn2_driver`
+  (game sound driver, RPC server `0x736E646E` "sndn").
+- Uses VU1 heavily (3M microprogram starts in 3,600 frames), GIF PATH1/2/3, IPU for FMV.
+- No self-modifying EE code windows were detected by `windows.py`.
+
+## Workflow milestones
+
+| # | Milestone | Status | Evidence |
+|---|---|---|---|
+| 1 | Set up PS2-Native-Recomp | DONE | translator tools built; `build.sh` automates setup |
+| 2 | Analyse USA executable | DONE | see above |
+| 3 | Generate recompiled code | DONE | 125 units, `generated/legaia2`; exploring round 1 found 0 missing entry points |
+| 4 | Build native runtime | DONE | `ps2-native-recomp/build/native-legaia2/ps2run` |
+| 5 | Reach boot sequence | DONE | headless run 1: SCEI "Presents" at frame 300 |
+| 6 | Render title screen | DONE | headless run 1: title with NEW GAME/CONTINUE at frame 600 |
+| 7 | Reach main menu / New Game | DONE | headless run 1: New Game starts the in-engine opening (frames 1200–3600) |
+| 8 | Load a playable area | DONE | headless runs 2–3: Lang in his room at frame 9600, stick input moves him (camera follows through the house); save state `states/lang_room.state` |
+| 9 | Missing runtime functionality | TODO | none found yet |
+| 10 | Stable exploration and combat | TODO | |
+| 11 | Remove PS2-Native-Recomp frontend/menu | PARTIAL | standalone mode: no arguments, disc auto-found, game boots directly; dev menu/keys/title stats only with `--dev` (tested headless with SDL dummy video). Not yet seen in a real window |
+| 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) implemented, persisted in `userdata/settings.ini`; load/save tested; menu look verified by offline render; live changes not yet tested in a window |
+| 13 | 16:9 + resolution scaling | PARTIAL | runtime-switchable Hor+ 16:9 works in the field (GAME_PATCHES.md W1); scaling not tested; see KNOWN_ISSUES B1 for 4K |
+| 14 | Full playthrough | TODO | |
+| 15 | Optimisation | TODO | |
+| 16 | Standalone build | PARTIAL | `package.sh` → `dist/Legaia2-linux/` (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES, README); Windows not built yet |
+
+## Feature verification (Step 8)
+
+| Feature | Status | Notes |
+|---|---|---|
+| Boot/logos | DONE | headless |
+| Title screen | DONE | headless |
+| FMV (MOVIE.PSS) | PARTIAL | intro/attract movie plays when idling at the title (headless, ~frame 3000–5400, IPU decoded 142M qwords, CG frames correct); story FMVs and audio sync not checked |
+| Audio | PARTIAL | sound driver loaded and served 3,586 RPC calls; not listened to yet |
+| Exploration | PARTIAL | house → map transition → village; cutscenes, dialogue portraits, name entry, free control in the village square (headless, scripted) |
+| Battle | NOT TESTED | |
+| Save/Load (memory card) | PARTIAL | loading tested: a PCSX2 card (3 Legaia 2 saves) imported, title offers Continue, save list shows party/level/gold, "Load Successful" → world map (Demiurge Tower). Saving not tested yet |
+| Widescreen | PARTIAL | field view tested in 16:9 and 4:3 from one binary; other scenes not yet |
+| Controllers | NOT TESTED | hot-plug handled by the framework (SDL device events); no controller test yet |
+| Full story | NOT TESTED | |
+
+## Test log
+
+- 2026-11-28 run 1 (`port.sh` exploring round, 3,600 frames, Start@300 then Cross every 300):
+  no crash, no untranslated code, 3,492 pictures in 3,600 refreshes, 30.5M GS primitives.
+- 2026-11-28 run 2 (14,400 frames, Cross every 90): through the opening, dialogue choices render; player control
+  in Lang's room by frame 9,600. No crash, no misses.
+- 2026-11-28 run 3: same input to 9,600, state saved; stick down/left/right moves Lang, camera follows.
+- 2026-11-28 widescreen A/B from the saved state with the toggle build: Hor+ 16:9 correct in the field.
+
+- 2026-11-28 standalone tests (SDL_VIDEODRIVER=dummy, real GPU): no disc → message naming `disc/`; ISO in `disc/` found and
+  verified by SYSTEM.CNF; boots with generated arguments; `userdata/` gets settings.ini, keys.ini, saves/legaia2.ps2, logs/.
+  Edited settings.ini (4:3, 1920x1080, VSync off, Sharp) read back correctly (no --widescreen, PS2_SCALE=3, PS2_LOOK=sharp).
+  `--dev` keeps the developer menu. Settings menu drawn offline over a game frame (`menu_render` harness) and inspected.
+
+- 2026-11-28 renderer test (scratch copy of the standalone program, SDL dummy video, 700 frames each): Vulkan on RX 5600 XT
+  12 s, OpenGL (wgpu GL backend, Mesa GL 4.6) 14 s, Software (C++ GS) 20 s; identical primitive counts and pacing. Headless
+  captures of the title (frame 650) and 3D opening (frame 1300): OpenGL and Software pictures match Vulkan's.
+
+- 2026-11-28 story runs from saved states: house → village (map transition), village raid cutscene, dialogue with portraits,
+  name entry screen (renders correctly; Start = OK), free control in the village square at ~frame 17,700. No crash, no misses.
+  States: `states/lang_room.state` (9,600), `states/village.state` (14,100).
+- 2026-11-28 FMV: idle at the title → MOVIE.PSS intro plays (IPU 142M qwords decoded, CG frames correct). An earlier run that
+  looked frozen at the movie's start was only very slow while three test runs shared the CPU (backtrace: EE→DMA→VIF→VU
+  interpreter, not a loop; the clean rerun ran through).
+
+- 2026-11-28 anti-blur: draw trace of frame 9620 found the game's last draw is a full-screen frame blend (previous display
+  buffer at FIX 0x32 ≈ 39 %, bilinear, UV 640.6×224.6). With PS2_ANTI_BLUR=1 it is skipped: village frame 14130 visibly
+  sharper (62 % of pixels differ), UI/text/fades intact; boot, memory-card message, title fade-in, opening checked.
+
+- 2026-11-28 memory card import: the user's PCSX2 card (`~/.config/PCSX2/memcards/card_export.ps2`, BASLUS-20414 +
+  BESLES-50891) installed as `dist/Legaia2-linux/userdata/saves/legaia2.ps2`. It had one page (page 1, outside the 340-byte
+  superblock mcman reads) whose ECC was for a blank page while 8 bytes were written there, which the runtime's card check rejects;
+  the installed copy has that page's ECC recomputed (2 bytes differ, `mcformat.py check`: fine). The original was not changed.
+  Tested on a copy: Continue → slot 1 → 3 saves listed → Yes → "Load Successful" → world map. State `states/worldmap_lv99.state`.
+
+## Standalone game and PC settings
+
+Start: `dist/Legaia2-linux/Legaia2` (or `--dev` for the framework's quick menu, F2/F5/F8/F9 and speed in the title).
+
+| Setting | Values | Applied | Persisted |
+|---|---|---|---|
+| Resolution | 640×480, 1280×720, 1920×1080, 2560×1440, 3840×2160 (only those ≤ desktop) | live: internal scale 2/3/4/4/4× (from render_lines = 224, GAME_PATCHES W3) + window size or fullscreen mode | settings.ini |
+| Aspect ratio | 16:9 / 4:3 | live: display shape + game's widescreen toggles | settings.ini |
+| Display | Windowed / Borderless / Full screen (F11: windowed↔borderless) | live | settings.ini |
+| VSync | On / Off | live (`set_vsync`: Fifo vs Mailbox/Immediate) | settings.ini |
+| Anti-blur | On (default) / Off | live (`ps2::set_anti_blur`; GAME_PATCHES.md W2) | settings.ini |
+| Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
+| Filtering | Crisp, Soft, Sharp (± smooth edges) — the output filter | live | settings.ini |
+| Text and menus | Soft / Sharp / Sharpest (2D upscale filter) | next start | settings.ini |
+| Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
+| Keyboard and mouse controls | rebinding page | live | keys.ini |
+| FPS | not offered: the game's own frame pacing is kept (see KNOWN_ISSUES) | | |
+
+## Framework changes
+
+`ps2-native-recomp/` is vendored in this repo (not a submodule/fork); see
+[docs/ps2-native-recomp-changes/](docs/ps2-native-recomp-changes/) for exactly what was changed,
+with portable `git am`-able patches against the upstream commit it was vendored from.
+
+- `2471b20` `--aspect-flag ADDR` (runner) and `port.sh --toggles FILE`: run-time switchable code patches.
+- `dfc8fb3` standalone game mode (`host/settings.*`), player layout of the quick menu, live VSync, `$ORIGIN` run path.

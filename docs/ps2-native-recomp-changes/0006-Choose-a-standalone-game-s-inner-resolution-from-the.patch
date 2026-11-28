@@ -1,0 +1,107 @@
+From da9cb79baf7a8c2b5208f3a6d09718c5062f7d8a Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 18:04:12 +0000
+Subject: [PATCH 6/6] Choose a standalone game's inner resolution from the
+ lines it really draws
+
+standalone.ini's render_lines (448 by default) sets the lines the game draws a
+frame; each resolution gets the smallest scale that draws 9/10 of its lines
+or more (4 at most). A game of 224-line fields, as Legaia 2, gets twice the
+inner resolution of before: 640x480 draws 448 real lines, 720p 672, 1080p 896.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/host/settings.cpp b/host/settings.cpp
+index 0344d44..59387c5 100644
+--- a/host/settings.cpp
++++ b/host/settings.cpp
+@@ -183,6 +183,13 @@ std::string resolution_name(int index) {
+     return std::to_string(r.width) + " x " + std::to_string(r.height);
+ }
+ 
++int scale_for(int index) {
++    const int height = kResolutions[std::clamp(index, 0, kResolutionCount - 1)].height, lines = g_standalone.render_lines;
++    int scale = std::max(1, height / lines);
++    if (scale * lines * 10 < height * 9) ++scale;
++    return std::min(scale, 4);
++}
++
+ std::vector<int> offered_resolutions() {
+     std::vector<int> offered;
+     SDL_DisplayMode desktop{};
+@@ -248,6 +255,7 @@ bool prepare(int &argc, char **&argv) {
+         else if (name == "serial") g_standalone.serial = value;
+         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+         else if (name == "memcard") g_standalone.memcard = value;
++        else if (name == "render_lines") g_standalone.render_lines = std::clamp(std::atoi(value.c_str()), 112, 1024);
+     }
+     if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
+     if (g_standalone.serial.empty()) return fail("standalone.ini names no serial: the program does not know which game it is.");
+@@ -281,7 +289,7 @@ bool prepare(int &argc, char **&argv) {
+     // what the window and the graphics read when they start
+     const Settings &s = g_settings;
+     ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
+-    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(kResolutions[s.resolution].scale));
++    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(scale_for(s.resolution)));
+     if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
+     if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
+     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
+diff --git a/host/settings.hpp b/host/settings.hpp
+index d627a32..2bdb9b5 100644
+--- a/host/settings.hpp
++++ b/host/settings.hpp
+@@ -9,6 +9,8 @@
+ //     serial = SLUS_204.14                 the BOOT2 program a disc image must name to be taken
+ //     aspect_flag = 10000                  --aspect-flag (hex): the game's widescreen patches switch on it
+ //     memcard = legaia2.ps2                the memory card's file name in saves/
++//     render_lines = 224                   the lines the game draws a frame (448 by default); a game that draws 224-line fields
++//                                          (shown line-doubled) gets twice the inner resolution for the same screen
+ //
+ // The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
+ // system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
+@@ -19,9 +21,9 @@
+ namespace pcsettings {
+ 
+ struct Resolution {
+-    int width, height, scale;  // scale: the inner resolution, a whole multiple of the PS2's (4 at most, see KNOWN_ISSUES B1)
++    int width, height;
+ };
+-inline constexpr Resolution kResolutions[] = {{640, 480, 1}, {1280, 720, 2}, {1920, 1080, 3}, {2560, 1440, 4}, {3840, 2160, 4}};
++inline constexpr Resolution kResolutions[] = {{640, 480}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+ inline constexpr int kResolutionCount = static_cast<int>(sizeof kResolutions / sizeof kResolutions[0]);
+ 
+ enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayModeCount = 3 };
+@@ -49,6 +51,7 @@ struct Standalone {
+     bool dev = false;  // --dev: the developer's quick menu, keys and title
+     std::string title, serial, memcard = "memcard.ps2";
+     unsigned aspect_flag = 0;
++    int render_lines = 448;
+     std::string base_dir;      // the program's folder
+     std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
+     std::string settings_path;
+@@ -69,6 +72,9 @@ const char *renderer_word(int renderer);   // the word in settings.ini
+ const char *renderer_label(int renderer);  // the name in the menu
+ std::vector<int> offered_renderers();      // Direct3D 12 on Windows only
+ std::string resolution_name(int index);
++// The inner resolution (a whole multiple of the PS2's, 1 to 4: KNOWN_ISSUES B1) for a resolution: the smallest that draws at least 9/10
++// of its lines, counted in the lines the game really draws (render_lines). Legaia 2 draws 224: 480 lines -> 2, 720 -> 3, 1080 and up -> 4.
++int scale_for(int index);
+ // The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
+ std::vector<int> offered_resolutions();
+ 
+diff --git a/host/window.cpp b/host/window.cpp
+index fc97d6c..cf487a9 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -974,7 +974,7 @@ void player_command(quickmenu::Command c, int step) {
+         const auto at = std::find(offered.begin(), offered.end(), s.resolution);
+         const int index = at == offered.end() ? 0 : static_cast<int>(at - offered.begin());
+         s.resolution = offered[static_cast<std::size_t>(cycle(index, static_cast<int>(offered.size())))];
+-        const int scale = pcsettings::kResolutions[s.resolution].scale;
++        const int scale = pcsettings::scale_for(s.resolution);
+         if (scale != static_cast<int>(ps2::video_scale())) {
+             ps2::set_video_scale(static_cast<std::uint32_t>(scale));
+             g_scale_now = g_scale_next = scale;
+-- 
+2.47.3
+

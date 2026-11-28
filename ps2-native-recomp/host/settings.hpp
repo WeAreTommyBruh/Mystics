@@ -1,0 +1,81 @@
+#pragma once
+
+// A game of its own: a standalone.ini next to the program turns ps2run into one game's program. It starts with no arguments, finds the
+// player's disc image by itself, keeps the player's files in a folder of its own and shows the player a settings menu in place of the
+// quick menu (host/quickmenu.cpp draws both). Without the file nothing here changes how ps2run starts.
+//
+// standalone.ini (all lines optional but serial):
+//     title = Legaia 2: Duel Saga          the window's title
+//     serial = SLUS_204.14                 the BOOT2 program a disc image must name to be taken
+//     aspect_flag = 10000                  --aspect-flag (hex): the game's widescreen patches switch on it
+//     memcard = legaia2.ps2                the memory card's file name in saves/
+//     render_lines = 224                   the lines the game draws a frame (448 by default); a game that draws 224-line fields
+//                                          (shown line-doubled) gets twice the inner resolution for the same screen
+//
+// The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
+// system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
+
+#include <string>
+#include <vector>
+
+namespace pcsettings {
+
+struct Resolution {
+    int width, height;
+};
+inline constexpr Resolution kResolutions[] = {{640, 480}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}};
+inline constexpr int kResolutionCount = static_cast<int>(sizeof kResolutions / sizeof kResolutions[0]);
+
+enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayModeCount = 3 };
+
+// How the pictures are drawn, chosen when the game starts (the menu's choice is used from the next start). Auto lets the runtime pick
+// (Direct3D 12 then Vulkan on Windows, the best API elsewhere); Software draws with the runtime's C++ GS on the CPU, shown through SDL.
+enum Renderer { kRendererAuto = 0, kRendererVulkan, kRendererOpenGL, kRendererSoftware, kRendererD3D12, kRendererCount };
+
+struct Settings {
+    std::string disc;        // the disc image last used
+    int resolution = 1;      // index into kResolutions
+    bool widescreen = true;  // 16:9 (the game's widescreen patches on) or 4:3
+    int display = kWindowed;
+    bool vsync = true;
+    int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft
+    int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
+    int volume = 10;         // 0 to 10
+    int renderer = kRendererAuto;
+    bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
+    int renderer_now = kRendererAuto;  // the one this run started with (not written)
+};
+
+struct Standalone {
+    bool on = false;   // a standalone.ini was found and the program was started without a program or --disc of its own
+    bool dev = false;  // --dev: the developer's quick menu, keys and title
+    std::string title, serial, memcard = "memcard.ps2";
+    unsigned aspect_flag = 0;
+    int render_lines = 448;
+    std::string base_dir;      // the program's folder
+    std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
+    std::string settings_path;
+};
+
+Standalone &standalone();
+Settings &current();
+// the player sees the settings menu and none of the developer's keys
+inline bool player_mode() { return standalone().on && !standalone().dev; }
+
+// Called first thing in main: when this is a standalone program, argv is replaced by the arguments that start the game (the disc, the
+// window, the card, the user folder), followed by whatever the player passed. False when the game cannot start (the player was told why).
+bool prepare(int &argc, char **&argv);
+
+bool save();  // settings.ini, written whole through a temporary file
+const char *display_mode_name(int mode);
+const char *renderer_word(int renderer);   // the word in settings.ini
+const char *renderer_label(int renderer);  // the name in the menu
+std::vector<int> offered_renderers();      // Direct3D 12 on Windows only
+std::string resolution_name(int index);
+// The inner resolution (a whole multiple of the PS2's, 1 to 4: KNOWN_ISSUES B1) for a resolution: the smallest that draws at least 9/10
+// of its lines, counted in the lines the game really draws (render_lines). Legaia 2 draws 224: 480 lines -> 2, 720 -> 3, 1080 and up -> 4.
+int scale_for(int index);
+// The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
+std::vector<int> offered_resolutions();
+
+}  // namespace pcsettings

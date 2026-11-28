@@ -1,0 +1,263 @@
+From e76166b0c6cf36fdbc2130af4c206f5fd654f451 Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 17:46:25 +0000
+Subject: [PATCH 3/6] Renderer setting: Auto, Vulkan, OpenGL, Software (and
+ Direct3D 12 on Windows)
+
+PS2_GPU_BACKEND accepts gl/opengl (wgpu's GL backend). The settings menu of a
+standalone game gets a Renderer entry, written to settings.ini and used from
+the next start; Software runs the C++ GS and shows the picture through SDL.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+index 6f25acb..52b8e94 100644
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -113,9 +113,10 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,
+ // the program's key for the same thing, shown dim at the right end of the entry
+ constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
+ // the player layout (Menu::set_player): the settings of a standalone game
+-constexpr int kPlayerEntries = 10;
+-constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,   Command::resolution, Command::aspect, Command::display_mode, Command::vsync,
+-                                                     Command::look,     Command::sharp_2d,   Command::volume, Command::change_keys,  Command::quit};
++constexpr int kPlayerEntries = 11;
++constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,   Command::resolution, Command::aspect,   Command::display_mode,
++                                                     Command::vsync,    Command::renderer,   Command::look,     Command::sharp_2d,
++                                                     Command::volume,   Command::change_keys, Command::quit};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+ 
+@@ -181,6 +182,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
+     case Command::aspect: return {"Aspect ratio", v.widescreen ? "16:9" : "4:3"};
+     case Command::display_mode: return {"Display", v.display_mode};
+     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
++    case Command::renderer: return {"Renderer", v.renderer};
+     case Command::look: return {"Filtering", v.look};
+     case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
+     case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
+@@ -295,7 +297,7 @@ Command Menu::side() const {
+     const Command c = command(selected_);
+     switch (c) {
+     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
+-    case Command::display_mode: case Command::vsync: case Command::volume: return c;
++    case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer: return c;
+     default: return Command::none;
+     }
+ }
+@@ -444,7 +446,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
+ void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
+     const Theme &t = kPlayerTheme;
+     static const std::string kTitleText = "Settings", kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";
+-    constexpr int kNameChars = 28, kValueChars = 15;
++    constexpr int kNameChars = 28, kValueChars = 24;
+     const std::string controller = values.controller.empty() ? "No controller connected" : "Controller: " + values.controller;
+     const int chars = std::max({static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars, static_cast<int>(std::min<std::size_t>(controller.size(), 46))});
+     // in font pixels first, then as big as fits in about 3/4 of the window: the game's own windows are large and few
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+index 244824d..276b77c 100644
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -18,7 +18,7 @@ enum class Command {
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
+     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
+-    resolution, aspect, display_mode, vsync, volume
++    resolution, aspect, display_mode, vsync, volume, renderer
+ };
+ 
+ // What the entries show; the window fills it in before each drawing.
+@@ -37,7 +37,7 @@ struct Values {
+     std::vector<KeyRow> key_rows;
+     std::string key_note;
+     // the settings menu (player layout)
+-    std::string resolution, display_mode, controller;
++    std::string resolution, display_mode, controller, renderer;  // renderer: the setting, with a note when it waits for the next start
+     bool widescreen = false, vsync = false;
+     int volume = 10;
+ };
+diff --git a/host/settings.cpp b/host/settings.cpp
+index b0d1609..63a2969 100644
+--- a/host/settings.cpp
++++ b/host/settings.cpp
+@@ -136,6 +136,10 @@ void load_settings() {
+         }
+         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
+         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
++        else if (name == "renderer") {
++            for (int i = 0; i < kRendererCount; ++i)
++                if (value == renderer_word(i)) g_settings.renderer = i;
++        }
+     }
+ }
+ 
+@@ -155,6 +159,24 @@ const char *display_mode_name(int mode) {
+     return kNames[std::clamp(mode, 0, kDisplayModeCount - 1)];
+ }
+ 
++const char *renderer_word(int renderer) {
++    static const char *const kWords[kRendererCount] = {"auto", "vulkan", "opengl", "software", "d3d12"};
++    return kWords[std::clamp(renderer, 0, kRendererCount - 1)];
++}
++
++const char *renderer_label(int renderer) {
++    static const char *const kLabels[kRendererCount] = {"Auto", "Vulkan", "OpenGL", "Software", "Direct3D 12"};
++    return kLabels[std::clamp(renderer, 0, kRendererCount - 1)];
++}
++
++std::vector<int> offered_renderers() {
++    std::vector<int> offered{kRendererAuto, kRendererVulkan, kRendererOpenGL, kRendererSoftware};
++#ifdef _WIN32
++    offered.insert(offered.begin() + 1, kRendererD3D12);
++#endif
++    return offered;
++}
++
+ std::string resolution_name(int index) {
+     const Resolution &r = kResolutions[std::clamp(index, 0, kResolutionCount - 1)];
+     return std::to_string(r.width) + " x " + std::to_string(r.height);
+@@ -181,7 +203,8 @@ bool save() {
+          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
+          << "filter = " << keymap::look_word(s.look) << "\n"
+          << "text = " << s.sharp_2d << "\n"
+-         << "volume = " << s.volume << "\n";
++         << "volume = " << s.volume << "\n"
++         << "renderer = " << renderer_word(s.renderer) << "\n";
+     const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
+     {
+         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+@@ -261,6 +284,20 @@ bool prepare(int &argc, char **&argv) {
+     if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
+     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
+     if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
++    // the renderer, unless the developer's switches already choose one
++    g_settings.renderer_now = s.renderer;
++    if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty()) {
++        switch (s.renderer) {
++        case kRendererVulkan: ps2::os::set_env("PS2_GPU_BACKEND", "vulkan"); break;
++        case kRendererOpenGL: ps2::os::set_env("PS2_GPU_BACKEND", "gl"); break;
++        case kRendererD3D12: ps2::os::set_env("PS2_GPU_BACKEND", "dx12"); break;
++        case kRendererSoftware:
++            ps2::os::set_env("PS2_GS", "cpu");          // the C++ GS, no graphics API (runtime/src/gs/gs.cpp)
++            ps2::os::set_env("PS2_SDL_RENDERER", "1");  // the picture through SDL's own renderer
++            break;
++        default: break;
++        }
++    }
+ 
+     g_args = {argv[0], "--disc", s.disc, "--window", "--game-dir", g_standalone.user_dir, "--quick-dir", g_standalone.user_dir,
+               "--memcard", ps2::os::utf8(user / "saves" / ps2::os::path(g_standalone.memcard))};
+diff --git a/host/settings.hpp b/host/settings.hpp
+index 9146a66..a79762f 100644
+--- a/host/settings.hpp
++++ b/host/settings.hpp
+@@ -26,6 +26,10 @@ inline constexpr int kResolutionCount = static_cast<int>(sizeof kResolutions / s
+ 
+ enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayModeCount = 3 };
+ 
++// How the pictures are drawn, chosen when the game starts (the menu's choice is used from the next start). Auto lets the runtime pick
++// (Direct3D 12 then Vulkan on Windows, the best API elsewhere); Software draws with the runtime's C++ GS on the CPU, shown through SDL.
++enum Renderer { kRendererAuto = 0, kRendererVulkan, kRendererOpenGL, kRendererSoftware, kRendererD3D12, kRendererCount };
++
+ struct Settings {
+     std::string disc;        // the disc image last used
+     int resolution = 1;      // index into kResolutions
+@@ -35,6 +39,8 @@ struct Settings {
+     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft
+     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
+     int volume = 10;         // 0 to 10
++    int renderer = kRendererAuto;
++    int renderer_now = kRendererAuto;  // the one this run started with (not written)
+ };
+ 
+ struct Standalone {
+@@ -58,6 +64,9 @@ bool prepare(int &argc, char **&argv);
+ 
+ bool save();  // settings.ini, written whole through a temporary file
+ const char *display_mode_name(int mode);
++const char *renderer_word(int renderer);   // the word in settings.ini
++const char *renderer_label(int renderer);  // the name in the menu
++std::vector<int> offered_renderers();      // Direct3D 12 on Windows only
+ std::string resolution_name(int index);
+ // The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
+ std::vector<int> offered_resolutions();
+diff --git a/host/window.cpp b/host/window.cpp
+index 87c12f9..388f632 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -910,6 +910,8 @@ void player_values(quickmenu::Values &v) {
+     v.widescreen = s.widescreen;
+     v.vsync = s.vsync;
+     v.volume = s.volume;
++    v.renderer = pcsettings::renderer_label(s.renderer);
++    if (s.renderer != s.renderer_now) v.renderer += " (next start)";
+     v.sharp_next = g_sharp_next;
+     v.controller.clear();
+     for (SDL_GameController *pad : g_pads)
+@@ -1000,6 +1002,14 @@ void player_command(quickmenu::Command c, int step) {
+         s.sharp_2d = g_sharp_next;
+         break;
+     case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
++    case Command::renderer: {
++        // the graphics device is opened when the game starts: the choice is written now and used from the next start
++        const std::vector<int> offered = pcsettings::offered_renderers();
++        const auto at = std::find(offered.begin(), offered.end(), s.renderer);
++        const int index = at == offered.end() ? 0 : static_cast<int>(at - offered.begin());
++        s.renderer = offered[static_cast<std::size_t>(cycle(index, static_cast<int>(offered.size())))];
++        break;
++    }
+     default: return;
+     }
+     pcsettings::save();
+@@ -1192,7 +1202,7 @@ bool capture_event(const SDL_Event &e) {
+ void menu_command(quickmenu::Command c, int step) {
+     using quickmenu::Command;
+     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
+-                            c == Command::display_mode || c == Command::vsync || c == Command::volume)) {
++                            c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer)) {
+         player_command(c, step);
+         menu_paint();
+         return;
+@@ -1246,6 +1256,7 @@ void menu_command(quickmenu::Command c, int step) {
+         show_key_card("Keys in the quick menu");
+         break;
+     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
++    case Command::renderer:
+         break;  // the settings menu's (player_command)
+     case Command::quit:
+         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index 6327fb4..33f50d0 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -4708,7 +4708,7 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
+     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
+         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
+         g_vendor_id = info.vendorID;
+-        const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : "other";
++        const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : info.backendType == WGPUBackendType_OpenGL || info.backendType == WGPUBackendType_OpenGLES ? "OpenGL" : "other";
+         const bool software = info.adapterType == WGPUAdapterType_CPU;
+         if (software && !software_ok)
+             std::fprintf(stderr, "[gpu] %s has only a software adapter (%.*s): looking for a real graphics chip on another API first\n", name, static_cast<int>(info.device.length), info.device.data);
+@@ -4772,14 +4772,16 @@ bool init(Mode m) {
+ #ifdef __EMSCRIPTEN__
+     order.push_back({0, "WebGPU"});
+ #else
+-    // PS2_GPU_BACKEND=vulkan, dx12 or d3d12 (any letter case) picks the graphics API and nothing else is tried. Another value is said so
++    // PS2_GPU_BACKEND=vulkan, dx12, d3d12 or gl/opengl (any letter case) picks the graphics API and nothing else is tried. Another value is said so
+     // and ignored. Unset: Windows tries Direct3D 12 first and Vulkan if that cannot start (docs/speed.md: on the Intel laptop Direct3D 12
+     // draws the same pictures 18 to 52 % faster than Vulkan); elsewhere wgpu picks. The log line "[gpu] ... on <API>" names the API used.
+     if (std::string backend = os::env("PS2_GPU_BACKEND"); !backend.empty()) {
+         for (char &c : backend) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+         if (backend == "vulkan") order.push_back({WGPUInstanceBackend_Vulkan, "Vulkan"}), forced = true;
+         else if (backend == "dx12" || backend == "d3d12") order.push_back({WGPUInstanceBackend_DX12, "Direct3D 12"}), forced = true;
+-        else std::fprintf(stderr, "[gpu] PS2_GPU_BACKEND=%s is not vulkan, dx12 or d3d12: ignored\n", os::env("PS2_GPU_BACKEND").c_str());
++        // wgpu's OpenGL (ES 3.1+) backend: the drawing needs compute shaders and storage buffers, which not every GL driver gives it
++        else if (backend == "gl" || backend == "opengl") order.push_back({WGPUInstanceBackend_GL, "OpenGL"}), forced = true;
++        else std::fprintf(stderr, "[gpu] PS2_GPU_BACKEND=%s is not vulkan, dx12, d3d12 or gl: ignored\n", os::env("PS2_GPU_BACKEND").c_str());
+     }
+     if (order.empty()) {
+ #ifdef _WIN32
+-- 
+2.47.3
+

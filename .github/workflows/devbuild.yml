@@ -1,0 +1,75 @@
+name: devbuild
+
+# Rebuilds the game from the disc image on the runner and republishes it as the repo's
+# "devbuild-latest" pre-release, every time main changes. See docs/ci-devbuild.md: this can only
+# run on a *self-hosted* runner that has the user's own legally-owned disc image on disk —
+# GitHub's own hosted runners never see it, and it is never committed or uploaded to get it there.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: devbuild
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Labels, not "self-hosted" alone, so this only ever lands on the one machine that has the
+    # disc image and the local build cache (docs/ci-devbuild.md explains the runner setup).
+    runs-on: [self-hosted, legaia2]
+    steps:
+      - name: Check the disc image is configured
+        run: |
+          if [ -z "${{ vars.LEGAIA2_ISO_PATH }}" ]; then
+            echo "::error::Repository variable LEGAIA2_ISO_PATH is not set (Settings > Secrets and variables > Actions > Variables)." >&2
+            echo "::error::It must be an absolute path, on this runner's own disk, to your own Legaia 2: Duel Saga (USA) .iso. See docs/ci-devbuild.md." >&2
+            exit 1
+          fi
+          [ -f "${{ vars.LEGAIA2_ISO_PATH }}" ] || { echo "::error::LEGAIA2_ISO_PATH does not point to a file: ${{ vars.LEGAIA2_ISO_PATH }}" >&2; exit 1; }
+
+      - uses: actions/checkout@v4
+        with:
+          # Keep deps/ and ps2-native-recomp/{build,games,generated,third_party}/ between runs:
+          # they are gitignored build output (SDL2, the translator tools, the translated game
+          # code, recorded VU programs), not source, and rebuilding all of it from nothing on
+          # every commit would take far longer than this project's actual framework changes
+          # warrant. A clean rebuild is still one `rm -rf` away if it's ever in doubt.
+          clean: false
+
+      - name: Build (native, skip re-exploring the game's own code)
+        run: ./build.sh "${{ vars.LEGAIA2_ISO_PATH }}" --no-explore
+
+      - name: Package the standalone game folder
+        run: ./package.sh
+
+      - name: Zip the packaged build
+        run: |
+          set -euo pipefail
+          cd dist
+          rm -f ./*.zip
+          for d in Legaia2-*/; do
+            name="${d%/}"
+            # never the player's own save/settings/log folder, and never their disc image
+            zip -r -q "../${name}.zip" "$name" -x "${name}/userdata/*" -x "${name}/disc/*"
+          done
+
+      - name: Publish the devbuild-latest release
+        # A repository variable, not a hardcoded "true": set PUBLISH_DEVBUILD=false in the repo's
+        # Actions variables to build and test on every push without uploading anything.
+        if: vars.PUBLISH_DEVBUILD != 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse --short HEAD)"
+          gh release delete devbuild-latest --yes --cleanup-tag 2> /dev/null || true
+          gh release create devbuild-latest dist/*.zip \
+            --target "${{ github.sha }}" \
+            --title "Dev build ($sha)" \
+            --prerelease \
+            --notes "Automatic build of commit ${{ github.sha }}. Private build — do not share: see README.md. You still need your own legally-owned Legaia 2: Duel Saga (USA) disc image to play it."

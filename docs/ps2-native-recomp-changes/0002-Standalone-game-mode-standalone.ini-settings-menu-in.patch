@@ -1,0 +1,1116 @@
+From dfc8fb3e2c5ef2d5c115c883a2c39857307b3a8c Mon Sep 17 00:00:00 2001
+From: tommy <ncgtp1prs@mozmail.com>
+Date: Sat, 28 Nov 2026 17:30:06 +0000
+Subject: [PATCH 2/6] Standalone game mode: standalone.ini, settings menu in
+ the game's look, live VSync
+
+A standalone.ini next to the program makes ps2run one game's program: it starts
+with no arguments, finds the player's disc image (checked by its SYSTEM.CNF),
+keeps settings, keys, saves and logs in userdata/, and shows a settings menu
+(resolution, aspect ratio, display mode, VSync, filtering, text sharpness,
+volume, keyboard controls) in place of the developer's quick menu. The
+developer's keys, title statistics and quick menu stay behind --dev.
+
+VSync can change while the game runs (gpu set_vsync), and Linux builds look
+for libSDL2 beside the program ($ORIGIN run path).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e9f8266..a354325 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -700,7 +700,7 @@ if(PS2_GENERATED)
+     endif()
+     find_package(SDL2 QUIET)
+     if(SDL2_FOUND AND NOT EMSCRIPTEN)
+-        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
++        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp)
+         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
+         if(WIN32 AND PS2_WIN_STATIC AND TARGET SDL2::SDL2-static)
+             target_link_libraries(ps2run PRIVATE SDL2::SDL2-static)
+@@ -708,6 +708,9 @@ if(PS2_GENERATED)
+             target_link_libraries(ps2run PRIVATE SDL2::SDL2)
+             if(WIN32)
+                 add_custom_command(TARGET ps2run POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:ps2run>)
++            elseif(NOT APPLE)
++                # a game folder made from this program (a standalone game) carries libSDL2 beside it: look there too
++                set_property(TARGET ps2run APPEND PROPERTY BUILD_RPATH "$ORIGIN")
+             endif()
+         endif()
+         if(WIN32)
+@@ -724,7 +727,7 @@ if(PS2_GENERATED)
+             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
+         endif()
+         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
+-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/stretch.cpp)
++        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/settings.cpp host/stretch.cpp)
+         target_include_directories(ps2padtest PRIVATE runtime/src)
+         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
+     endif()
+diff --git a/host/main.cpp b/host/main.cpp
+index 0512cf3..6cc13ba 100644
+--- a/host/main.cpp
++++ b/host/main.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "big_stack_thread.hpp"
+ #ifdef PS2_WINDOW
++#include "settings.hpp"
+ #include "window.hpp"
+ #endif
+ #ifdef PS2_PROFILE
+@@ -722,6 +723,10 @@ int main(int argc, char **argv) {
+         argc = wide_argc;
+         argv = utf8_argv.data();
+     }
++#endif
++#ifdef PS2_WINDOW
++    // A standalone game (standalone.ini next to the program, host/settings.hpp): the arguments that start it, from its own settings
++    if (!pcsettings::prepare(argc, argv)) return 1;
+ #endif
+     // A game packed into this very file (tools/ps2_disc_toolkit bundle) starts with no program: the disc comes from
+     // the file itself and the saves go beside it. Any option after the name still works (--frames, --window, ...).
+diff --git a/host/quickmenu.cpp b/host/quickmenu.cpp
+index dc0c9d7..6f25acb 100644
+--- a/host/quickmenu.cpp
++++ b/host/quickmenu.cpp
+@@ -112,6 +112,10 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,
+                                          Command::sharp_2d, Command::fullscreen, Command::keys, Command::change_keys, Command::quit};
+ // the program's key for the same thing, shown dim at the right end of the entry
+ constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
++// the player layout (Menu::set_player): the settings of a standalone game
++constexpr int kPlayerEntries = 10;
++constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,   Command::resolution, Command::aspect, Command::display_mode, Command::vsync,
++                                                     Command::look,     Command::sharp_2d,   Command::volume, Command::change_keys,  Command::quit};
+ constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
+ constexpr int kKeysPageChars = 58;
+ 
+@@ -122,6 +126,16 @@ constexpr std::uint32_t kPanel = rgba(12, 14, 20, 215), kFrame = rgba(96, 104, 1
+                         kText = rgba(226, 229, 236, 255), kBar = rgba(236, 190, 88, 248), kBarText = rgba(16, 16, 20, 255),
+                         kDim = rgba(140, 146, 162, 255), kBarDim = rgba(84, 62, 24, 255);
+ 
++// the colours of a layout: the developer's quick menu, and the player's settings in the look of the game's own windows (a dark brown
++// see-through box with a light edge, white text with a shadow)
++struct Theme {
++    std::uint32_t panel, frame, title, text, bar, bar_text, dim, bar_dim;
++};
++constexpr Theme kDevTheme{kPanel, kFrame, kTitle, kText, kBar, kBarText, kDim, kBarDim};
++constexpr Theme kPlayerTheme{rgba(34, 30, 26, 205), rgba(214, 204, 182, 255), rgba(236, 220, 172, 255), rgba(244, 242, 236, 255),
++                             rgba(92, 82, 66, 150),  rgba(255, 255, 255, 255), rgba(168, 160, 146, 255), rgba(200, 192, 176, 255)};
++constexpr std::uint32_t kShadow = rgba(0, 0, 0, 200);
++
+ struct Canvas {
+     Picture &p;
+     void fill(int x, int y, int w, int h, std::uint32_t color) {
+@@ -138,8 +152,44 @@ struct Canvas {
+             x += 6 * s;
+         }
+     }
++    // text with a shadow below and to the right, as the game's own letters have
++    void shaded(int x, int y, int s, const std::string &line, std::uint32_t color) {
++        const int o = std::max(1, s / 2);
++        text(x + o, y + o, s, line, kShadow);
++        text(x, y, s, line, color);
++    }
++    // the pointer before the chosen line: a small solid triangle, 7 font pixels high
++    void pointer(int x, int y, int s, std::uint32_t color) {
++        for (int r = 0; r < 7; ++r) fill(x + std::max(1, s / 2), y + r * s + std::max(1, s / 2), (r <= 3 ? r + 1 : 7 - r) * s, s, kShadow);
++        for (int r = 0; r < 7; ++r) fill(x, y + r * s, (r <= 3 ? r + 1 : 7 - r) * s, s, color);
++    }
++    void frame(int width, int s, std::uint32_t color) {
++        const int f = std::max(1, s / 2);
++        fill(0, 0, width, f, color);
++        fill(0, p.height - f, width, f, color);
++        fill(0, 0, f, p.height, color);
++        fill(width - f, 0, f, p.height, color);
++    }
+ };
+ 
++// the player layout: an entry's name and its value (empty for the entries that only do something)
++std::pair<std::string, std::string> player_entry(Command c, const Values &v, bool quit_armed) {
++    static const char *const kSharp[] = {"Soft", "Sharp", "Sharpest"};
++    switch (c) {
++    case Command::resume: return {"Return to game", ""};
++    case Command::resolution: return {"Resolution", v.resolution};
++    case Command::aspect: return {"Aspect ratio", v.widescreen ? "16:9" : "4:3"};
++    case Command::display_mode: return {"Display", v.display_mode};
++    case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
++    case Command::look: return {"Filtering", v.look};
++    case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
++    case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
++    case Command::change_keys: return {"Keyboard and mouse controls", ""};
++    case Command::quit: return {quit_armed ? "Quit the game?  Press again to quit" : "Quit game", ""};
++    default: return {"", ""};
++    }
++}
++
+ std::string entry_text(int i, const Values &v, bool quit_armed) {
+     switch (kCommands[i]) {
+     case Command::resume: return "Resume";
+@@ -166,7 +216,10 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
+ 
+ }  // namespace
+ 
+-int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : kEntries; }
++int Menu::entries() const { return player_ ? kPlayerEntries : kEntries; }
++Command Menu::command(int index) const { return player_ ? kPlayerCommands[index] : kCommands[index]; }
++
++int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : entries(); }
+ 
+ void Menu::fit() {
+     const int shown = std::min(key_rows_, kVisibleRows);
+@@ -221,7 +274,7 @@ Command Menu::choose() {
+         back();
+         return Command::none;
+     }
+-    const Command c = kCommands[selected_];
++    const Command c = command(selected_);
+     if (c == Command::change_keys) {
+         main_selected_ = selected_;
+         page_ = Page::keys;
+@@ -239,8 +292,12 @@ Command Menu::choose() {
+ 
+ Command Menu::side() const {
+     if (page_ == Page::keys) return Command::none;
+-    const Command c = kCommands[selected_];
+-    return c == Command::look || c == Command::scale || c == Command::sharp_2d || c == Command::fullscreen ? c : Command::none;
++    const Command c = command(selected_);
++    switch (c) {
++    case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
++    case Command::display_mode: case Command::vsync: case Command::volume: return c;
++    default: return Command::none;
++    }
+ }
+ 
+ bool Menu::select_at(int x, int y) {
+@@ -254,7 +311,7 @@ bool Menu::select_at(int x, int y) {
+         selected_ = now;
+         return true;
+     }
+-    if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + kEntries * entry_h_) return false;
++    if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + entries() * entry_h_) return false;
+     const int now = (y - entry_y_) / entry_h_;
+     if (now != selected_) quit_armed_ = false;
+     selected_ = now;
+@@ -262,8 +319,11 @@ bool Menu::select_at(int x, int y) {
+ }
+ 
+ void Menu::draw_keys(int window_width, int window_height, const Values &values, Picture &out) {
+-    static const std::string kTitleText = "Change keys - the game waits", kHint = "Enter / click: change a key     Esc / Circle: back",
+-                             kFixed = "Not usable: F1 F2 F5 F8 F9 F11 (the program's)", kCapture = "Press a key or mouse button... (Esc: cancel)";
++    const Theme &t = player_ ? kPlayerTheme : kDevTheme;
++    const std::string kTitleText = player_ ? "Keyboard and mouse controls" : "Change keys - the game waits",
++                      kHint = "Enter / click: change a key     Esc / Circle: back",
++                      kFixed = player_ ? "Reserved keys: F1 F2 F5 F8 F9 F11" : "Not usable: F1 F2 F5 F8 F9 F11 (the program's)",
++                      kCapture = "Press a key or mouse button... (Esc: cancel)";
+     key_rows_ = static_cast<int>(values.key_rows.size());
+     fit();
+     const int n = key_rows_, shown = std::min(n, kVisibleRows);
+@@ -276,23 +336,23 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values,
+     out.height = units_h * s;
+     out.x = std::max(0, (window_width - out.width) / 2);
+     out.y = std::max(0, (window_height - out.height) / 2);
+-    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
++    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+     Canvas c{out};
+     const int frame = std::max(1, s / 2);
+-    c.fill(0, 0, out.width, frame, kFrame);
+-    c.fill(0, out.height - frame, out.width, frame, kFrame);
+-    c.fill(0, 0, frame, out.height, kFrame);
+-    c.fill(out.width - frame, 0, frame, out.height, kFrame);
+-    const auto fit_text = [](const std::string &t, std::size_t max) { return t.size() <= max ? t : t.substr(0, max - 3) + "..."; };
++    c.fill(0, 0, out.width, frame, t.frame);
++    c.fill(0, out.height - frame, out.width, frame, t.frame);
++    c.fill(0, 0, frame, out.height, t.frame);
++    c.fill(out.width - frame, 0, frame, out.height, t.frame);
++    const auto fit_text = [](const std::string &line, std::size_t max) { return line.size() <= max ? line : line.substr(0, max - 3) + "..."; };
+     const int text_x = (pad + bar_pad) * s, inner_w = out.width - 2 * pad * s;
+     int y = pad * s;
+-    c.text(text_x, y, s, kTitleText, kTitle);
++    c.text(text_x, y, s, kTitleText, t.title);
+     if (n > shown) {
+         const std::string where = std::to_string(top_ + 1) + "-" + std::to_string(top_ + shown) + " of " + std::to_string(n);
+-        c.text(out.width - text_x - static_cast<int>(where.size()) * 6 * s + s, y, s, where, kDim);
++        c.text(out.width - text_x - static_cast<int>(where.size()) * 6 * s + s, y, s, where, t.dim);
+     }
+     y += 8 * s + 6 * s;
+-    c.fill(pad * s, y, inner_w, std::max(1, s / 2), kFrame);
++    c.fill(pad * s, y, inner_w, std::max(1, s / 2), t.frame);
+     y += 6 * s;
+     entry_x_ = out.x + pad * s;
+     entry_w_ = inner_w;
+@@ -300,8 +360,8 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values,
+     rows_y_ = out.y + y;
+     const auto line = [&](int index, const std::string &left, const std::string &right) {
+         const bool lit = index == selected_;
+-        if (lit) c.fill(pad * s, y, inner_w, bar_h * s, kBar);
+-        const std::uint32_t color = lit ? kBarText : kText;
++        if (lit) c.fill(pad * s, y, inner_w, bar_h * s, t.bar);
++        const std::uint32_t color = lit ? t.bar_text : t.text;
+         c.text(text_x, y + 2 * s, s, left, color);
+         if (!right.empty()) c.text(text_x + (label_chars + 1) * 6 * s, y + 2 * s, s, fit_text(right, keys_chars), color);
+         y += bar_h * s;
+@@ -317,13 +377,13 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values,
+     line(n, defaults_armed_ ? "Really put back the default keys?  Enter / Cross again" : "Put back the default keys", "");
+     line(n + 1, "Back", "");
+     y += 5 * s;
+-    c.fill(pad * s, y, inner_w, std::max(1, s / 2), kFrame);
++    c.fill(pad * s, y, inner_w, std::max(1, s / 2), t.frame);
+     y += 6 * s;
+-    c.text(text_x, y, s, fit_text(values.key_note, kKeysPageChars), kTitle);
++    c.text(text_x, y, s, fit_text(values.key_note, kKeysPageChars), t.title);
+     y += 12 * s;
+-    c.text(text_x, y, s, kHint, kDim);
++    c.text(text_x, y, s, kHint, t.dim);
+     y += 12 * s;
+-    c.text(text_x, y, s, kFixed, kDim);
++    c.text(text_x, y, s, kFixed, t.dim);
+ }
+ 
+ void Menu::draw(int window_width, int window_height, const Values &values, Picture &out) {
+@@ -331,6 +391,10 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
+         draw_keys(window_width, window_height, values, out);
+         return;
+     }
++    if (player_) {
++        draw_player(window_width, window_height, values, out);
++        return;
++    }
+     static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / Cross: OK     F1 / Esc / Circle: back";
+     std::string lines[kEntries];
+     std::size_t chars = std::max(kTitleText.size(), kHint.size());
+@@ -377,7 +441,59 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
+     c.text((pad + bar_pad) * s, y, s, kHint, kDim);
+ }
+ 
+-void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
++void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
++    const Theme &t = kPlayerTheme;
++    static const std::string kTitleText = "Settings", kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";
++    constexpr int kNameChars = 28, kValueChars = 15;
++    const std::string controller = values.controller.empty() ? "No controller connected" : "Controller: " + values.controller;
++    const int chars = std::max({static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars, static_cast<int>(std::min<std::size_t>(controller.size(), 46))});
++    // in font pixels first, then as big as fits in about 3/4 of the window: the game's own windows are large and few
++    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
++    const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
++    const int units_h = pad + 8 + 12 + kPlayerEntries * bar_h + gap + 11 + 12 + 8 + pad;
++    const int s = std::clamp(std::min(window_height * 3 / 4 / units_h, window_width * 9 / 10 / units_w), 1, 8);
++    out.width = units_w * s;
++    out.height = units_h * s;
++    out.x = std::max(0, (window_width - out.width) / 2);
++    out.y = std::max(0, (window_height - out.height) / 2);
++    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
++    Canvas c{out};
++    c.frame(out.width, s, t.frame);
++    int y = pad * s;
++    c.shaded((pad + bar_pad) * s, y, s, kTitleText, t.title);
++    y += 8 * s + 6 * s;
++    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
++    y += 6 * s;
++    entry_x_ = out.x + pad * s;
++    entry_y_ = out.y + y;
++    entry_w_ = out.width - 2 * pad * s;
++    entry_h_ = bar_h * s;
++    const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
++    for (int i = 0; i < kPlayerEntries; ++i) {
++        const Command cmd = kPlayerCommands[i];
++        const bool lit = i == selected_;
++        if (lit) {
++            c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
++            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
++        }
++        const auto [name, value] = player_entry(cmd, values, quit_armed_);
++        c.shaded(name_x, y + 3 * s, s, name, lit ? t.bar_text : t.text);
++        if (!value.empty()) {
++            const std::string shown = lit ? "< " + value + " >" : value;
++            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 3 * s, s, shown, lit ? t.bar_text : t.bar_dim);
++        }
++        y += bar_h * s;
++    }
++    y += gap * s;
++    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
++    y += 6 * s;
++    c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
++    y += 12 * s;
++    c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
++}
++
++void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player) {
++    const Theme &t = player ? kPlayerTheme : kDevTheme;
+     const int pad = 5;
+     const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;
+     const int s = std::clamp(std::min(window_height / 240, window_width * 9 / 10 / units_w), 1, 6);
+@@ -385,14 +501,11 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
+     out.height = units_h * s;
+     out.x = std::max(0, (window_width - out.width) / 2);
+     out.y = std::max(0, window_height / 20);
+-    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
++    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+     Canvas c{out};
+-    const int frame = std::max(1, s / 2);
+-    c.fill(0, 0, out.width, frame, kFrame);
+-    c.fill(0, out.height - frame, out.width, frame, kFrame);
+-    c.fill(0, 0, frame, out.height, kFrame);
+-    c.fill(out.width - frame, 0, frame, out.height, kFrame);
+-    c.text(pad * s, pad * s, s, text, kTitle);
++    c.frame(out.width, s, t.frame);
++    if (player) c.shaded(pad * s, pad * s, s, text, t.text);
++    else c.text(pad * s, pad * s, s, text, t.title);
+ }
+ 
+ }  // namespace quickmenu
+diff --git a/host/quickmenu.hpp b/host/quickmenu.hpp
+index 0d7f486..244824d 100644
+--- a/host/quickmenu.hpp
++++ b/host/quickmenu.hpp
+@@ -16,7 +16,9 @@ enum class Command {
+     none, resume, save, load, look, scale, sharp_2d, fullscreen, keys, quit,
+     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
+     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
+-    key_defaults   // keys page: put back the default keys (asked once, like Quit)
++    key_defaults,  // keys page: put back the default keys (asked once, like Quit)
++    // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
++    resolution, aspect, display_mode, vsync, volume
+ };
+ 
+ // What the entries show; the window fills it in before each drawing.
+@@ -34,6 +36,10 @@ struct Values {
+     };
+     std::vector<KeyRow> key_rows;
+     std::string key_note;
++    // the settings menu (player layout)
++    std::string resolution, display_mode, controller;
++    bool widescreen = false, vsync = false;
++    int volume = 10;
+ };
+ 
+ // The panel: straight (not premultiplied) RGBA, one std::uint32_t per pixel with red in the low byte, placed at x, y in window pixels.
+@@ -60,11 +66,18 @@ public:
+     void stop_capture() { capturing_ = false; }
+     bool back();                                         // from the keys page to the main page; false when already there              // the mouse: highlight the entry under the pointer (window pixels); false when none is
+     void draw(int window_width, int window_height, const Values &values, Picture &out);
++    // The player layout: the settings menu of a standalone game, drawn in the look of the game's own windows (a dark see-through box,
++    // white text with a shadow, a pointer before the chosen line) instead of the developer's quick menu
++    void set_player(bool on) { player_ = on; }
++    bool player() const { return player_; }
+     // A small panel with one line of text at the top of the window (for a few seconds after the menu is closed: "Saved", "Loaded")
+-    static void draw_note(int window_width, int window_height, const std::string &text, Picture &out);
++    static void draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player = false);
+ 
+ private:
+     bool open_ = false;
++    bool player_ = false;
++    int entries() const;
++    Command command(int index) const;
+     int selected_ = 0;
+     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
+     enum class Page { main, keys } page_ = Page::main;
+@@ -76,6 +89,7 @@ private:
+     void fit();                // scrolls the keys page so that the highlighted line is shown
+     int count() const;         // lines that can be highlighted on the current page
+     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
++    void draw_player(int window_width, int window_height, const Values &values, Picture &out);
+     int rows_y_ = 0, footer_y_ = 0;
+     // where the last drawing put the entries, for the mouse
+     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
+diff --git a/host/settings.cpp b/host/settings.cpp
+new file mode 100644
+index 0000000..b0d1609
+--- /dev/null
++++ b/host/settings.cpp
+@@ -0,0 +1,282 @@
++#include "settings.hpp"
++
++#include "keymap.hpp"
++#include "ps2/os.hpp"
++
++#include <SDL.h>
++
++#include <algorithm>
++#include <cctype>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <sstream>
++
++namespace fs = std::filesystem;
++
++namespace pcsettings {
++namespace {
++
++Standalone g_standalone;
++Settings g_settings;
++std::vector<std::string> g_args;
++std::vector<char *> g_argv;
++
++std::string trim(const std::string &text) {
++    const auto first = text.find_first_not_of(" \t\r\n");
++    if (first == std::string::npos) return {};
++    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
++}
++
++// name = value lines; '#' and ';' start a comment line
++std::vector<std::pair<std::string, std::string>> read_ini(const fs::path &path) {
++    std::vector<std::pair<std::string, std::string>> lines;
++    std::ifstream in(path);
++    for (std::string line; std::getline(in, line);) {
++        line = trim(line);
++        if (line.empty() || line[0] == '#' || line[0] == ';') continue;
++        const auto equals = line.find('=');
++        if (equals == std::string::npos) continue;
++        lines.emplace_back(trim(line.substr(0, equals)), trim(line.substr(equals + 1)));
++    }
++    return lines;
++}
++
++bool writable_dir(const fs::path &dir) {
++    std::error_code error;
++    fs::create_directories(dir, error);
++    if (!fs::is_directory(dir, error)) return false;
++    const fs::path probe = dir / ".write-test";
++    {
++        std::ofstream out(probe);
++        if (!out) return false;
++    }
++    fs::remove(probe, error);
++    return true;
++}
++
++// The file SYSTEM.CNF of an ISO 9660 image (a DVD image, 2048-byte sectors), or nothing when it is not one. Reads the root directory
++// from the primary volume descriptor at sector 16.
++std::string system_cnf(const fs::path &image) {
++    std::ifstream in(image, std::ios::binary);
++    if (!in) return {};
++    const auto read = [&](std::uint64_t offset, std::size_t size) {
++        std::string data(size, '\0');
++        in.seekg(static_cast<std::streamoff>(offset));
++        in.read(data.data(), static_cast<std::streamsize>(size));
++        if (in.gcount() != static_cast<std::streamsize>(size)) data.clear();
++        in.clear();
++        return data;
++    };
++    const auto u32 = [](const std::string &d, std::size_t at) {
++        return static_cast<std::uint32_t>(static_cast<unsigned char>(d[at])) | static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 1])) << 8 |
++               static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 2])) << 16 | static_cast<std::uint32_t>(static_cast<unsigned char>(d[at + 3])) << 24;
++    };
++    const std::string pvd = read(16 * 2048, 2048);
++    if (pvd.size() != 2048 || pvd[0] != 1 || pvd.compare(1, 5, "CD001") != 0) return {};
++    const std::uint32_t root = u32(pvd, 156 + 2), root_size = std::min<std::uint32_t>(u32(pvd, 156 + 10), 64 * 2048);
++    const std::string dir = read(static_cast<std::uint64_t>(root) * 2048, root_size);
++    for (std::size_t at = 0; at + 33 < dir.size();) {
++        const std::size_t length = static_cast<unsigned char>(dir[at]);
++        if (length == 0) {  // the rest of this sector is empty: the next record starts in the next sector
++            at = (at / 2048 + 1) * 2048;
++            continue;
++        }
++        const std::size_t name_length = static_cast<unsigned char>(dir[at + 32]);
++        if (at + 33 + name_length > dir.size()) break;
++        std::string name = dir.substr(at + 33, name_length);
++        name = name.substr(0, name.find(';'));
++        if (name == "SYSTEM.CNF") return read(static_cast<std::uint64_t>(u32(dir, at + 2)) * 2048, std::min<std::uint32_t>(u32(dir, at + 10), 4096));
++        at += length;
++    }
++    return {};
++}
++
++bool is_the_game(const fs::path &image) {
++    std::error_code error;
++    if (!fs::is_regular_file(image, error)) return false;
++    const std::string cnf = system_cnf(image);
++    return !cnf.empty() && cnf.find("BOOT2") != std::string::npos && cnf.find(g_standalone.serial) != std::string::npos;
++}
++
++// The disc image: the one the settings remember, else one in the program's folder or its disc/ folder
++std::string find_disc() {
++    if (!g_settings.disc.empty() && is_the_game(ps2::os::path(g_settings.disc))) return g_settings.disc;
++    std::error_code error;
++    for (const fs::path dir : {ps2::os::path(g_standalone.base_dir) / "disc", ps2::os::path(g_standalone.base_dir)}) {
++        if (!fs::is_directory(dir, error)) continue;
++        for (const fs::directory_entry &entry : fs::directory_iterator(dir, error)) {
++            std::string ending = ps2::os::utf8(entry.path().extension());
++            std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++            if (ending == ".iso" && is_the_game(entry.path())) return ps2::os::utf8(entry.path());
++        }
++    }
++    return {};
++}
++
++void load_settings() {
++    for (const auto &[name, value] : read_ini(ps2::os::path(g_standalone.settings_path))) {
++        const int number = std::atoi(value.c_str());
++        if (name == "disc") g_settings.disc = value;
++        else if (name == "resolution") {
++            for (int i = 0; i < kResolutionCount; ++i)
++                if (value == std::to_string(kResolutions[i].width) + "x" + std::to_string(kResolutions[i].height)) g_settings.resolution = i;
++        }
++        else if (name == "aspect") g_settings.widescreen = value != "4:3";
++        else if (name == "display") {
++            for (int i = 0; i < kDisplayModeCount; ++i)
++                if (value == display_mode_name(i)) g_settings.display = i;
++        }
++        else if (name == "vsync") g_settings.vsync = value != "off";
++        else if (name == "filter") {
++            for (int i = 0; i < keymap::kLookCount; ++i)
++                if (value == keymap::look_word(i)) g_settings.look = i;
++        }
++        else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
++        else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
++    }
++}
++
++bool fail(const std::string &message) {
++    std::fprintf(stderr, "[standalone] %s\n", message.c_str());
++    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, g_standalone.title.c_str(), message.c_str(), nullptr);
++    return false;
++}
++
++}  // namespace
++
++Standalone &standalone() { return g_standalone; }
++Settings &current() { return g_settings; }
++
++const char *display_mode_name(int mode) {
++    static const char *const kNames[kDisplayModeCount] = {"windowed", "borderless", "fullscreen"};
++    return kNames[std::clamp(mode, 0, kDisplayModeCount - 1)];
++}
++
++std::string resolution_name(int index) {
++    const Resolution &r = kResolutions[std::clamp(index, 0, kResolutionCount - 1)];
++    return std::to_string(r.width) + " x " + std::to_string(r.height);
++}
++
++std::vector<int> offered_resolutions() {
++    std::vector<int> offered;
++    SDL_DisplayMode desktop{};
++    const bool known = SDL_WasInit(SDL_INIT_VIDEO) && SDL_GetDesktopDisplayMode(0, &desktop) == 0 && desktop.w > 0;
++    for (int i = 0; i < kResolutionCount; ++i)
++        if (!known || (kResolutions[i].width <= desktop.w && kResolutions[i].height <= desktop.h) || i == g_settings.resolution) offered.push_back(i);
++    return offered;
++}
++
++bool save() {
++    if (g_standalone.settings_path.empty()) return false;
++    const Settings &s = g_settings;
++    std::ostringstream text;
++    text << "# " << g_standalone.title << " settings, written by the game's settings menu (F1, or Select + Start on a controller)\n"
++         << "disc = " << s.disc << "\n"
++         << "resolution = " << kResolutions[s.resolution].width << "x" << kResolutions[s.resolution].height << "\n"
++         << "aspect = " << (s.widescreen ? "16:9" : "4:3") << "\n"
++         << "display = " << display_mode_name(s.display) << "\n"
++         << "vsync = " << (s.vsync ? "on" : "off") << "\n"
++         << "filter = " << keymap::look_word(s.look) << "\n"
++         << "text = " << s.sharp_2d << "\n"
++         << "volume = " << s.volume << "\n";
++    const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
++    {
++        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
++        if (!(out << text.str()) || !out.flush()) return false;
++    }
++    std::error_code error;
++    fs::rename(temporary, path, error);
++    if (error) std::fprintf(stderr, "[settings] cannot write %s: %s\n", g_standalone.settings_path.c_str(), error.message().c_str());
++    return !error;
++}
++
++bool prepare(int &argc, char **&argv) {
++    std::string base;
++    if (char *path = SDL_GetBasePath()) {
++        base = path;
++        SDL_free(path);
++    }
++    if (base.empty()) return true;
++    const fs::path base_dir = ps2::os::path(base);
++    std::error_code error;
++    if (!fs::is_regular_file(base_dir / "standalone.ini", error)) return true;
++    // a developer's start (an ELF of its own, a --disc) is left alone
++    std::vector<std::string> passed;
++    std::string dropped;
++    for (int i = 1; i < argc; ++i) {
++        const std::string a = argv[i];
++        if (a == "--disc") return true;
++        if (a == "--dev") g_standalone.dev = true;
++        else if (i == 1 && !a.empty() && a[0] != '-') {
++            std::string ending = ps2::os::utf8(ps2::os::path(a).extension());
++            std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++            if (ending != ".iso") return true;
++            dropped = a;  // a disc image dropped on the program
++        }
++        else passed.push_back(a);
++    }
++    for (const auto &[name, value] : read_ini(base_dir / "standalone.ini")) {
++        if (name == "title") g_standalone.title = value;
++        else if (name == "serial") g_standalone.serial = value;
++        else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
++        else if (name == "memcard") g_standalone.memcard = value;
++    }
++    if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
++    if (g_standalone.serial.empty()) return fail("standalone.ini names no serial: the program does not know which game it is.");
++    g_standalone.on = true;
++    g_standalone.base_dir = ps2::os::utf8(base_dir.lexically_normal());
++    fs::path user = base_dir / "userdata";
++    if (!writable_dir(user)) {
++        char *pref = SDL_GetPrefPath(nullptr, g_standalone.title.c_str());
++        if (!pref) return fail("No folder can be written for the settings and saves.");
++        user = ps2::os::path(pref);
++        SDL_free(pref);
++    }
++    fs::create_directories(user / "saves", error);
++    g_standalone.user_dir = ps2::os::utf8(user.lexically_normal());
++    g_standalone.settings_path = ps2::os::utf8(user / "settings.ini");
++    load_settings();
++
++    if (!dropped.empty()) {
++        if (!is_the_game(ps2::os::path(dropped))) return fail("This disc image is not " + g_standalone.title + " (" + g_standalone.serial + "):\n" + dropped);
++        g_settings.disc = ps2::os::utf8(fs::absolute(ps2::os::path(dropped), error));
++    } else {
++        g_settings.disc = find_disc();
++    }
++    if (g_settings.disc.empty())
++        return fail(g_standalone.title + " needs a disc image of your own copy of the game (" + g_standalone.serial + ", .iso).\n\n"
++                    "Put it in this folder:\n" + ps2::os::utf8(base_dir / "disc") + "\n\nor drop the .iso file onto the program.");
++    save();
++    std::fprintf(stderr, "[standalone] %s from %s; settings and saves in %s%s\n", g_standalone.title.c_str(), g_settings.disc.c_str(),
++                 g_standalone.user_dir.c_str(), g_standalone.dev ? " (--dev: developer menu and keys)" : "");
++
++    // what the window and the graphics read when they start
++    const Settings &s = g_settings;
++    ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
++    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(kResolutions[s.resolution].scale));
++    if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
++    if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
++    if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
++    if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
++
++    g_args = {argv[0], "--disc", s.disc, "--window", "--game-dir", g_standalone.user_dir, "--quick-dir", g_standalone.user_dir,
++              "--memcard", ps2::os::utf8(user / "saves" / ps2::os::path(g_standalone.memcard))};
++    if (g_standalone.aspect_flag) {
++        char hex[16];
++        std::snprintf(hex, sizeof hex, "%x", g_standalone.aspect_flag);
++        g_args.insert(g_args.end(), {"--aspect-flag", hex});
++    }
++    if (s.widescreen) g_args.push_back("--widescreen");
++    g_args.insert(g_args.end(), passed.begin(), passed.end());
++    g_argv.clear();
++    for (std::string &a : g_args) g_argv.push_back(a.data());
++    g_argv.push_back(nullptr);
++    argc = static_cast<int>(g_args.size());
++    argv = g_argv.data();
++    return true;
++}
++
++}  // namespace pcsettings
+diff --git a/host/settings.hpp b/host/settings.hpp
+new file mode 100644
+index 0000000..9146a66
+--- /dev/null
++++ b/host/settings.hpp
+@@ -0,0 +1,65 @@
++#pragma once
++
++// A game of its own: a standalone.ini next to the program turns ps2run into one game's program. It starts with no arguments, finds the
++// player's disc image by itself, keeps the player's files in a folder of its own and shows the player a settings menu in place of the
++// quick menu (host/quickmenu.cpp draws both). Without the file nothing here changes how ps2run starts.
++//
++// standalone.ini (all lines optional but serial):
++//     title = Legaia 2: Duel Saga          the window's title
++//     serial = SLUS_204.14                 the BOOT2 program a disc image must name to be taken
++//     aspect_flag = 10000                  --aspect-flag (hex): the game's widescreen patches switch on it
++//     memcard = legaia2.ps2                the memory card's file name in saves/
++//
++// The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
++// system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
++
++#include <string>
++#include <vector>
++
++namespace pcsettings {
++
++struct Resolution {
++    int width, height, scale;  // scale: the inner resolution, a whole multiple of the PS2's (4 at most, see KNOWN_ISSUES B1)
++};
++inline constexpr Resolution kResolutions[] = {{640, 480, 1}, {1280, 720, 2}, {1920, 1080, 3}, {2560, 1440, 4}, {3840, 2160, 4}};
++inline constexpr int kResolutionCount = static_cast<int>(sizeof kResolutions / sizeof kResolutions[0]);
++
++enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayModeCount = 3 };
++
++struct Settings {
++    std::string disc;        // the disc image last used
++    int resolution = 1;      // index into kResolutions
++    bool widescreen = true;  // 16:9 (the game's widescreen patches on) or 4:3
++    int display = kWindowed;
++    bool vsync = true;
++    int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft
++    int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
++    int volume = 10;         // 0 to 10
++};
++
++struct Standalone {
++    bool on = false;   // a standalone.ini was found and the program was started without a program or --disc of its own
++    bool dev = false;  // --dev: the developer's quick menu, keys and title
++    std::string title, serial, memcard = "memcard.ps2";
++    unsigned aspect_flag = 0;
++    std::string base_dir;      // the program's folder
++    std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
++    std::string settings_path;
++};
++
++Standalone &standalone();
++Settings &current();
++// the player sees the settings menu and none of the developer's keys
++inline bool player_mode() { return standalone().on && !standalone().dev; }
++
++// Called first thing in main: when this is a standalone program, argv is replaced by the arguments that start the game (the disc, the
++// window, the card, the user folder), followed by whatever the player passed. False when the game cannot start (the player was told why).
++bool prepare(int &argc, char **&argv);
++
++bool save();  // settings.ini, written whole through a temporary file
++const char *display_mode_name(int mode);
++std::string resolution_name(int index);
++// The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
++std::vector<int> offered_resolutions();
++
++}  // namespace pcsettings
+diff --git a/host/window.cpp b/host/window.cpp
+index 10abaac..87c12f9 100644
+--- a/host/window.cpp
++++ b/host/window.cpp
+@@ -47,6 +47,7 @@
+ 
+ #include "keymap.hpp"
+ #include "quickmenu.hpp"
++#include "settings.hpp"
+ #include "ps2/crash.hpp"
+ #include "ps2/hitch.hpp"
+ #include "ps2/os.hpp"
+@@ -162,10 +163,15 @@ bool g_sharp_locked = false;
+ bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
+ std::string g_note_text;  // not empty while the note is up
+ Uint32 g_note_until = 0;
++bool g_start_note = false;  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
+ bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
+ std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
+ 
+ void refresh_title() {
++    if (pcsettings::player_mode()) {  // a standalone game's window shows its name only (--dev: the speed and notices as below)
++        SDL_SetWindowTitle(g_window, g_game_title.c_str());
++        return;
++    }
+     std::string title = g_speed_title;
+     if (!g_notice_text.empty()) title = g_notice_text + "   |   " + title;
+     if (!g_game_title.empty()) title = g_game_title + "   |   " + title;
+@@ -875,7 +881,16 @@ void cycle_look(int step = 1) {
+ 
+ // --- the quick menu ---
+ 
++void apply_display_settings();
++
+ void toggle_fullscreen() {
++    if (pcsettings::player_mode()) {
++        pcsettings::Settings &s = pcsettings::current();
++        s.display = s.display == pcsettings::kWindowed ? pcsettings::kBorderless : pcsettings::kWindowed;
++        apply_display_settings();
++        pcsettings::save();
++        return;
++    }
+     const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
+     SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+ }
+@@ -886,6 +901,110 @@ void window_pixels(int &w, int &h) {
+     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
+ }
+ 
++// --- the settings menu of a standalone game (host/settings.hpp): what it shows, and what its entries change ---
++
++void player_values(quickmenu::Values &v) {
++    const pcsettings::Settings &s = pcsettings::current();
++    v.resolution = pcsettings::resolution_name(s.resolution);
++    v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless" : "Full screen";
++    v.widescreen = s.widescreen;
++    v.vsync = s.vsync;
++    v.volume = s.volume;
++    v.sharp_next = g_sharp_next;
++    v.controller.clear();
++    for (SDL_GameController *pad : g_pads)
++        if (pad) {
++            const char *name = SDL_GameControllerName(pad);
++            v.controller = name ? name : "connected";
++            break;
++        }
++}
++
++// The window's size for the chosen resolution and picture shape in a window, or the screen's mode in full screen. Borderless covers the
++// desktop at its own size (the picture is drawn at the chosen inner resolution and scaled to it).
++void apply_display_settings() {
++    const pcsettings::Settings &s = pcsettings::current();
++    const pcsettings::Resolution &r = pcsettings::kResolutions[s.resolution];
++    if (s.display == pcsettings::kBorderless) {
++        SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
++    } else if (s.display == pcsettings::kFullscreen) {
++        SDL_DisplayMode want{}, got{};
++        want.w = r.width;
++        want.h = r.height;
++        if (SDL_GetClosestDisplayMode(SDL_GetWindowDisplayIndex(g_window), &want, &got)) SDL_SetWindowDisplayMode(g_window, &got);
++        SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN);
++    } else {
++        SDL_SetWindowFullscreen(g_window, 0);
++        // the window's inside at the resolution's height and the picture's shape, smaller when the desktop has no room for it
++        int h = r.height, w = s.widescreen ? h * 16 / 9 : h * 4 / 3;
++        SDL_Rect usable{};
++        if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &usable) == 0 && usable.w > 0 && usable.h > 0) {
++            const double fit = std::min({1.0, usable.w * 0.95 / w, usable.h * 0.92 / h});
++            w = static_cast<int>(w * fit);
++            h = static_cast<int>(h * fit);
++        }
++        SDL_SetWindowSize(g_window, w, h);
++        SDL_SetWindowPosition(g_window, SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetWindowDisplayIndex(g_window)),
++                              SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetWindowDisplayIndex(g_window)));
++    }
++    std::fprintf(stderr, "[settings] display %s, %s, %s\n", pcsettings::display_mode_name(s.display), pcsettings::resolution_name(s.resolution).c_str(),
++                 s.widescreen ? "16:9" : "4:3");
++}
++
++void apply_vsync() {
++#ifdef PS2_GPU
++    if (g_gpu_present) ps2::gs::gpu::set_vsync(pcsettings::current().vsync);
++#endif
++}
++
++// left/right (step -1/1) or Enter (1) on an entry of the settings menu; every change is used at once and written to settings.ini
++void player_command(quickmenu::Command c, int step) {
++    using quickmenu::Command;
++    pcsettings::Settings &s = pcsettings::current();
++    const auto cycle = [&](int value, int count) { return (value + step % count + count) % count; };
++    switch (c) {
++    case Command::resolution: {
++        const std::vector<int> offered = pcsettings::offered_resolutions();
++        const auto at = std::find(offered.begin(), offered.end(), s.resolution);
++        const int index = at == offered.end() ? 0 : static_cast<int>(at - offered.begin());
++        s.resolution = offered[static_cast<std::size_t>(cycle(index, static_cast<int>(offered.size())))];
++        const int scale = pcsettings::kResolutions[s.resolution].scale;
++        if (scale != static_cast<int>(ps2::video_scale())) {
++            ps2::set_video_scale(static_cast<std::uint32_t>(scale));
++            g_scale_now = g_scale_next = scale;
++        }
++        apply_display_settings();
++        break;
++    }
++    case Command::aspect:
++        s.widescreen = !s.widescreen;
++        ps2::g_options.widescreen = s.widescreen;  // the picture's shape at once; the game's own patches follow at the next vertical blank (--aspect-flag)
++        if (s.display == pcsettings::kWindowed) apply_display_settings();
++        break;
++    case Command::display_mode:
++        s.display = cycle(s.display, pcsettings::kDisplayModeCount);
++        apply_display_settings();
++        break;
++    case Command::vsync:
++        s.vsync = !s.vsync;
++        apply_vsync();
++        break;
++    case Command::look:
++        g_look = cycle(g_look, keymap::kLookCount);
++        s.look = g_look;
++        ps2::set_video_options(static_cast<std::uint32_t>(g_look));
++        break;
++    case Command::sharp_2d:
++        // the 2D filter is read when the graphics start: the menu shows the choice, the next start uses it
++        g_sharp_next = cycle(g_sharp_next, 3);
++        s.sharp_2d = g_sharp_next;
++        break;
++    case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
++    default: return;
++    }
++    pcsettings::save();
++}
++
+ // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
+ void menu_paint(bool show_again = true) {
+     if (show_again) g_menu_redraw = true;
+@@ -909,13 +1028,14 @@ void menu_paint(bool show_again = true) {
+         v.sharp_next = g_sharp_next;
+         v.sharp_locked = g_sharp_locked;
+         v.fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
++        if (g_menu.player()) player_values(v);
+         if (g_menu.on_keys_page()) {
+             for (int a = 0; a < keymap::kChangeableCount; ++a) v.key_rows.push_back({keymap::action_label(a), keymap::keys_text(g_keys, a)});
+             v.key_note = g_key_note;
+         }
+         g_menu.draw(w, h, v, g_menu_picture);
+     } else {
+-        quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture);
++        quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
+     }
+     const quickmenu::Picture &p = g_menu_picture;
+ #ifdef PS2_GPU
+@@ -969,6 +1089,7 @@ void open_menu(const char *why) {
+     reload_keys_if_changed();
+     g_note_text.clear();
+     g_key_note.clear();
++    g_menu.set_player(pcsettings::player_mode());
+     g_menu.open();
+     g_menu.set_key_rows(keymap::kChangeableCount);
+     g_menu_hold.store(true, std::memory_order_release);
+@@ -1070,6 +1191,12 @@ bool capture_event(const SDL_Event &e) {
+ // what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
+ void menu_command(quickmenu::Command c, int step) {
+     using quickmenu::Command;
++    if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
++                            c == Command::display_mode || c == Command::vsync || c == Command::volume)) {
++        player_command(c, step);
++        menu_paint();
++        return;
++    }
+     switch (c) {
+     case Command::none: menu_paint(); return;  // (Quit asked once: the entry shows the question)
+     case Command::resume: close_menu("Resume"); return;
+@@ -1118,6 +1245,8 @@ void menu_command(quickmenu::Command c, int step) {
+         // the menu stays open behind the card (the game keeps holding); the card's own buttons close it when they save or load
+         show_key_card("Keys in the quick menu");
+         break;
++    case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
++        break;  // the settings menu's (player_command)
+     case Command::quit:
+         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
+         ps2::flush_memory_card();  // right away, as when the window is closed
+@@ -1197,18 +1326,18 @@ bool menu_event(const SDL_Event &e) {
+             if (!e.key.repeat) back(k == SDL_SCANCODE_ESCAPE ? "Esc" : "Backspace");
+             break;
+         // the program's keys keep working; those that need the game running close the menu first
+-        case SDL_SCANCODE_F2: if (!e.key.repeat) menu_command(Command::look, 1); break;
+-        case SDL_SCANCODE_F5: if (!e.key.repeat) menu_command(Command::save, 1); break;
+-        case SDL_SCANCODE_F8: if (!e.key.repeat) menu_command(Command::load, 1); break;
++        case SDL_SCANCODE_F2: if (!e.key.repeat && !g_menu.player()) menu_command(Command::look, 1); break;
++        case SDL_SCANCODE_F5: if (!e.key.repeat && !g_menu.player()) menu_command(Command::save, 1); break;
++        case SDL_SCANCODE_F8: if (!e.key.repeat && !g_menu.player()) menu_command(Command::load, 1); break;
+         case SDL_SCANCODE_F9:
+-            if (!e.key.repeat) {
++            if (!e.key.repeat && !g_menu.player()) {
+                 close_menu("F9");
+                 ps2::quick_request(ps2::QuickKey::report);
+             }
+             break;
+         case SDL_SCANCODE_F11: if (!e.key.repeat) menu_command(Command::fullscreen, 1); break;
+         default:
+-            if (!e.key.repeat && is_help_key(k)) menu_command(Command::keys, 1);
++            if (!e.key.repeat && !g_menu.player() && is_help_key(k)) menu_command(Command::keys, 1);
+             break;
+         }
+         return true;
+@@ -1274,8 +1403,13 @@ void show_notice() {
+     }
+     if (!g_note_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_note_until) >= 0) {
+         g_note_text.clear();
++        g_start_note = false;
+         if (!g_menu.is_open()) menu_paint(false);
+     }
++    if (g_start_note && (g_gpu_present || g_renderer) && !g_menu.is_open()) {
++        g_start_note = false;
++        menu_paint(false);
++    }
+ }
+ 
+ // PS2_HITCH_LOG=<ms>: SDL_PollEvent also pumps the system's messages and looks for controllers; say when it, or the handling of
+@@ -1319,7 +1453,8 @@ void poll() {
+         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
+         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
+         // host/keymap.cpp); a help key of the player's own shows the key card at once
+-        if (e.type == SDL_KEYDOWN && !e.key.repeat) {
++        // a standalone game's player has the settings menu (F1) and F11; the developer's keys need --dev
++        if (e.type == SDL_KEYDOWN && !e.key.repeat && !pcsettings::player_mode()) {
+             if (is_help_key(e.key.keysym.scancode))
+                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
+             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
+@@ -1771,6 +1906,15 @@ void audio_callback(void *, Uint8 *stream, int length) {
+     }
+     ps2::crash::test_poll(ps2::crash::Thread::Sound);
+     g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
++    // a standalone game's volume (settings menu, 0 to 10): a square curve, which the ear hears as even steps
++    if (pcsettings::standalone().on) {
++        const int volume = pcsettings::current().volume;
++        if (volume < 10) {
++            const std::int32_t gain = volume * volume * 65536 / 100;
++            std::int16_t *samples = reinterpret_cast<std::int16_t *>(stream);
++            for (int i = 0; i < length / 2; ++i) samples[i] = static_cast<std::int16_t>(samples[i] * gain >> 16);
++        }
++    }
+ }
+ 
+ void write_audio_dumps() {
+@@ -1887,6 +2031,7 @@ bool open_window(bool fullscreen) {
+     }
+     SDL_ShowWindow(g_window);
+     SDL_RaiseWindow(g_window);
++    if (pcsettings::standalone().on) apply_display_settings();  // the window size or full screen mode of the player's settings
+ #ifdef _WIN32
+     SDL_SysWMinfo wm_info;
+     SDL_VERSION(&wm_info.version);
+@@ -1939,6 +2084,11 @@ bool open_window(bool fullscreen) {
+         if (SDL_IsGameController(i)) open_pad(i);
+     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
+     g_notice_text = kStartNotice;
++    if (pcsettings::player_mode()) {  // the title shows the game's name only: the way to the settings is a note over the picture
++        g_note_text = "F1 or Select + Start: Settings";
++        g_note_until = SDL_GetTicks() + 8000;
++        g_start_note = true;
++    }
+     std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
+                  g_keys.inputs[keymap::Menu].empty() ? "" : (" or " + keymap::input_name(g_keys.inputs[keymap::Menu][0])).c_str());
+     g_notice_until = SDL_GetTicks() + 30000;
+diff --git a/runtime/src/gs/gpu/gpu.cpp b/runtime/src/gs/gpu/gpu.cpp
+index b1eddce..6327fb4 100644
+--- a/runtime/src/gs/gpu/gpu.cpp
++++ b/runtime/src/gs/gpu/gpu.cpp
+@@ -82,6 +82,7 @@ WGPUAdapter g_adapter = nullptr;
+ WGPUSurface g_surface = nullptr;
+ WGPUTextureFormat g_surface_format = WGPUTextureFormat_Undefined;
+ WGPUPresentMode g_present_mode = WGPUPresentMode_Fifo;
++std::vector<WGPUPresentMode> g_offered_present;  // the modes the surface offers (set_vsync picks from them)
+ std::uint32_t g_frame_latency = 0;  // pictures the swap chain may keep in flight; 0 = the library's default (2)
+ std::uint32_t g_surface_width = 0, g_surface_height = 0;
+ WGPURenderPipeline g_blit = nullptr;
+@@ -5826,6 +5827,7 @@ bool attach_surface(const SurfaceTarget &target) {
+             break;
+         }
+     g_present_mode = WGPUPresentMode_Fifo;
++    g_offered_present.assign(caps.presentModes, caps.presentModes + caps.presentModeCount);
+     for (const WGPUPresentMode wanted : {WGPUPresentMode_Immediate, WGPUPresentMode_Mailbox})
+         for (std::size_t i = 0; i < caps.presentModeCount; ++i)
+             if (caps.presentModes[i] == wanted) g_present_mode = wanted;
+@@ -5942,6 +5944,19 @@ bool attach_surface(const SurfaceTarget &target) {
+     return g_blit != nullptr;
+ }
+ 
++// VSync on: Fifo (every picture waits for the screen). Off: Mailbox when offered (no tearing, no wait), else Immediate. From the window
++// thread, as a resize.
++void set_vsync(bool on) {
++    if (!g_surface) return;
++    const auto offered = [](WGPUPresentMode m) { return std::find(g_offered_present.begin(), g_offered_present.end(), m) != g_offered_present.end(); };
++    WGPUPresentMode mode = WGPUPresentMode_Fifo;
++    if (!on) mode = offered(WGPUPresentMode_Mailbox) ? WGPUPresentMode_Mailbox : offered(WGPUPresentMode_Immediate) ? WGPUPresentMode_Immediate : WGPUPresentMode_Fifo;
++    if (mode == g_present_mode) return;
++    g_present_mode = mode;
++    std::fprintf(stderr, "[gpu] vsync %s: present mode %s\n", on ? "on" : "off", mode == WGPUPresentMode_Fifo ? "fifo" : mode == WGPUPresentMode_Mailbox ? "mailbox" : "immediate");
++    configure_surface();
++}
++
+ void resize_surface(std::uint32_t width, std::uint32_t height) {
+     if (!g_surface || (width == g_surface_width && height == g_surface_height)) return;
+     g_surface_width = width;
+diff --git a/runtime/src/gs/gpu/overlay.hpp b/runtime/src/gs/gpu/overlay.hpp
+index 32798e9..e41121f 100644
+--- a/runtime/src/gs/gpu/overlay.hpp
++++ b/runtime/src/gs/gpu/overlay.hpp
+@@ -13,5 +13,7 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
+ // The last picture of the game once more, with the picture look of now and the overlay: for a game that waits (the menu is open) and
+ // sends no new pictures. False when there is no window surface or no picture yet.
+ bool present_again();
++// VSync on (Fifo) or off (Mailbox, else Immediate) while the game runs: the settings menu of a standalone game (host/settings.hpp)
++void set_vsync(bool on);
+ 
+ }  // namespace ps2::gs::gpu
+-- 
+2.47.3
+
