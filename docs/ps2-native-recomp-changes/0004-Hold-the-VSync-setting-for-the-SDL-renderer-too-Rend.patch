@@ -1,5 +1,5 @@
 From be4ed85d5823e0318b02cbb305b8063eabfa5ac5 Mon Sep 17 00:00:00 2001
-From: tommy <ncgtp1prs@mozmail.com>
+From: WeAreTommyBruh <337088798+WeAreTommyBruh@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 17:47:10 +0000
 Subject: [PATCH 4/6] Hold the VSync setting for the SDL renderer too (Renderer
  = Software)

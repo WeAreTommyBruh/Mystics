@@ -1,5 +1,5 @@
 From e76166b0c6cf36fdbc2130af4c206f5fd654f451 Mon Sep 17 00:00:00 2001
-From: tommy <ncgtp1prs@mozmail.com>
+From: WeAreTommyBruh <337088798+WeAreTommyBruh@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 17:46:25 +0000
 Subject: [PATCH 3/6] Renderer setting: Auto, Vulkan, OpenGL, Software (and
  Direct3D 12 on Windows)

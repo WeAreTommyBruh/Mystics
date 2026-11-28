@@ -1,7 +1,8 @@
 name: devbuild
 
-# Rebuilds the game from the disc image on the runner and republishes it as the repo's
-# "devbuild-latest" pre-release, every time main changes. See docs/ci-devbuild.md: this can only
+# Rebuilds the game from the disc image on the runner every time main changes, to check it still
+# builds. Uploading it as a "devbuild-latest" pre-release is off (repo variable PUBLISH_DEVBUILD=false):
+# a built game contains the game's translated code and is not shared. See docs/ci-devbuild.md: this can only
 # run on a *self-hosted* runner that has the user's own legally-owned disc image on disk —
 # GitHub's own hosted runners never see it, and it is never committed or uploaded to get it there.
 

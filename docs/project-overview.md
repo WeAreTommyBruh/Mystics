@@ -8,9 +8,8 @@ A native PC build of **Legaia 2: Duel Saga (USA, SLUS-20414)**, made by static r
 [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp) (translates the PS2's main
 processor code to C++ once, ahead of time, instead of emulating it while you play).
 
-> **This repository is private and must stay that way.** It is built from, and only works with, a
-> disc image of a game you own. See "What's in this repo" below before changing its visibility or
-> sharing anything out of it.
+> **No game code or data is in this repository or its releases.** Everything game-specific is built
+> locally from a disc image of a game you own. See "What's in this repo" below.
 
 ## What's in this repo
 
@@ -34,7 +33,7 @@ processor code to C++ once, ahead of time, instead of emulating it while you pla
 You need your own legally obtained copy of **Legaia 2: Duel Saga (USA)**, as a disc image (`.iso`).
 
 ```bash
-./build.sh "/path/to/Legaia 2 - Duel Saga (USA).iso"   # translate + build (several minutes)
+./build.sh "/path/to/Legaia 2 - Duel Saga (USA).iso"   # translate + build (about 10-30 minutes)
 ./package.sh                                            # -> dist/Legaia2-<linux|windows>/
 ```
 
@@ -57,13 +56,13 @@ The underlying framework also builds natively on Windows with `llvm-mingw`; see
 `ps2-native-recomp/README.md` for the full list of requirements if building outside the
 environment this was developed in.
 
-## CI / devbuild releases
+## CI
 
 `.github/workflows/devbuild.yml` rebuilds the game on a **self-hosted runner that holds the
-disc image** every time `main` changes, and republishes the result as the repository's
-`devbuild-latest` pre-release. See that file's comments, and the note in
-[docs/ci-devbuild.md](docs/ci-devbuild.md), for why this cannot run on GitHub's own hosted
-runners and what the self-hosted runner needs.
+disc image** every time `main` changes, to check that main still builds. It does not upload the
+result: the repository variable `PUBLISH_DEVBUILD` is `false`, because a built game contains code
+translated from the game's own program and is not shared. See
+[docs/ci-devbuild.md](ci-devbuild.md) for the runner setup.
 
 ## License
 
