@@ -8,9 +8,8 @@
 L2_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 unset LDFLAGS CFLAGS CPPFLAGS
 
-if [ -z "${CXX:-}" ] || [ -z "${CC:-}" ]; then
-    probe=$(mktemp -d)
-    cat > "$probe/t.cpp" << 'PROBE'
+probe=$(mktemp -d)
+cat > "$probe/t.cpp" << 'PROBE'
 #include <format>
 typedef int v4i __attribute__((vector_size(16)));
 int main() {
@@ -18,6 +17,14 @@ int main() {
     return __builtin_reduce_or(__builtin_elementwise_min(a, a)) != 7 || std::format("{}", 1).size() != 1;
 }
 PROBE
+works() { "$1" -std=c++20 "$probe/t.cpp" -o "$probe/t" 2> /dev/null; }
+
+# An already-set CXX is only left alone if it actually works: this machine's shells start with
+# CXX/CC pre-set to a broken compiler (see below), so "already set" alone can't mean "intentional
+# and fine" the way it would on a plain machine.
+if [ -n "${CXX:-}" ] && works "${CXX:-}"; then
+    :
+else
     found=""
     for cxx in $(compgen -c clang++- 2> /dev/null | grep -E '^clang\+\+-[0-9]+$' | sort -t- -k2 -rn | uniq) clang++; do
         cxx_path=$(command -v "$cxx" 2> /dev/null) || continue
@@ -40,8 +47,8 @@ PROBE
         fi
     done
     [ -z "$found" ] || export CC="$found_cc" CXX="$found"
-    rm -rf "$probe"
 fi
+rm -rf "$probe"
 
 export CMAKE_PREFIX_PATH="$L2_ROOT/deps/sdl2${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 export LD_LIBRARY_PATH="$L2_ROOT/deps/sdl2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
