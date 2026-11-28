@@ -55,3 +55,20 @@ project never ships or modifies in the repo sense — see `GAME_PATCHES.md`) wou
 re-exploring. `clean: false` on the checkout step keeps that cache (and the built SDL2 in `deps/`)
 between runs instead of `git clean -ffdx`-ing it away before every build, which is what makes
 repeat builds fast.
+
+## This machine's runner
+
+Registered as `legaia2-devbox` (labels `self-hosted`, `legaia2`), installed in
+`/home/tommy/actions-runner-mystics/`, started by hand in the background (not a systemd service,
+so it does **not** start again on its own after a reboot or logout from this shell session):
+
+```bash
+cd /home/tommy/actions-runner-mystics
+./run.sh &            # start it (listens until stopped)
+```
+
+To stop it: find its `Runner.Listener` process (`pgrep -af Runner.Listener`) and `kill` it, or
+just close the terminal/session it's listening in. To remove it from the repo entirely:
+`./config.sh remove --token <a new registration token from Settings > Actions > Runners>`.
+To make it survive reboots, install it as a service instead (`sudo ./svc.sh install && sudo
+./svc.sh start`), which needs `sudo` on this machine.
