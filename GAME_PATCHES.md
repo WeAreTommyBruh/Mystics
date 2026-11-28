@@ -67,3 +67,20 @@ Status: TESTED headless 2026-11-28: mapping checked through the standalone progr
 the village scene compared (2×: 448 distinct rows, smooth edges where 1× stair-steps).
 
 Status: TESTED headless 2026-11-28 (title, opening, village scenes).
+
+## W4. 16:9 without a stretched UI (runtime display option, no change to the game's code)
+
+W1 widens the 3D view, but the game's 2D (dialogue windows, text, menus, the world map's bars) is still laid out for a 4:3
+picture, so a 16:9 screen stretches it by 4/3. With `wide_ui = 1` in standalone.ini (`PS2_WIDE_UI=1`) and 16:9 on, the runtime
+(`wide_ui_squeeze()` in runtime/src/gs/gs.cpp) draws each 2D primitive 3/4 as wide about the middle of the frame buffer, so the
+UI keeps its shape in the middle 4:3 of the screen while the 3D fills the width.
+
+How 2D is told apart, from draw traces of the village dialogue, the world-map menu and the logo screens: Legaia 2 draws all its 3D
+with fog (FGE) or, without fog, with a different depth at each vertex (in the thousands); its 2D has no fog and one depth for the
+whole primitive, either small (0 for windows, 1 for the world map's bars, 2 for menu panels) or 0xFFFFFF (text). Only primitives
+drawn into a display buffer count (a texture the game draws for later is left alone). One primitive over the whole width stays
+(a full-screen fade); a textured one over the whole screen (a logo screen) is drawn 4:3 between black sides. The middle is the
+frame buffer's, not the scissor's: the menus set the scissor to their own window while they draw it.
+
+Status: TESTED headless 2026-11-28 in 16:9: village dialogue (window, name, text, button icon), world-map menu (panel, text and
+cursor aligned; bars 4:3 in the middle), Fresh Games logo screen (pillarboxed). Not tested yet: battle HUD, main menu, shops.

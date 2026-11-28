@@ -800,6 +800,62 @@ static bool frame_blend(const State &s) {
     return sw > 0 && sh > 0 && (x1 - x0) * 10 >= sw * 9 && (y1 - y0) * 10 >= sh * 9;
 }
 
+// 16:9 without a stretched UI (PS2_WIDE_UI=1, with --widescreen). A game's widescreen patch widens the 3D view, but its 2D (text,
+// windows, menus, HUD) is still laid out for a 4:3 picture, so the 16:9 display stretches it by 4/3. Such a primitive is drawn 3/4
+// as wide about the middle of the frame buffer, which shows it at its own shape in the middle 4:3 of the screen. Taken as 2D: no fog
+// (FGE), and every vertex at one depth that is either small (0xFF at most: Legaia 2 layers its 2D at 0, 1, 2 ...) or the farthest
+// (0xFFFFFF): flat on the screen, as Legaia 2 draws all its 2D (its 3D, fog or not, has a depth per vertex, in the thousands), drawn
+// into a display buffer (not a texture the game draws for later). One primitive over the whole picture width stays as it is (a
+// full-screen fade), unless it is a textured picture over the whole height too (a 4:3 full-screen picture: a logo screen, a
+// menu's background), which is drawn 4:3 between black sides. A bar drawn as a strip of narrow triangles is moved with the rest
+// (each triangle is judged alone), so Legaia 2's top and bottom bars sit 4:3 in the middle. The frame blend (anti-blur) never is.
+std::atomic<std::uint32_t> g_shown_page[2] = {~0u, ~0u};  // the last two different DISPFB pages (2048 words): the display buffers
+static void note_shown_page(std::uint64_t dispfb) {
+    const std::uint32_t page = static_cast<std::uint32_t>(dispfb) & 0x1FFu;
+    if (page == g_shown_page[0].load(std::memory_order_relaxed)) return;
+    g_shown_page[1].store(g_shown_page[0].load(std::memory_order_relaxed), std::memory_order_relaxed);
+    g_shown_page[0].store(page, std::memory_order_relaxed);
+}
+static bool wide_ui_on() {
+    static const bool on = os::env("PS2_WIDE_UI") == "1";  // read on first use, after switches.txt and a standalone game's settings
+    return on;
+}
+std::uint64_t g_wide_ui_moved = 0;
+static bool wide_ui_squeeze(const State &s, int needed, Vertex *out) {
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    if (attr & 0x20u) return false;  // FGE: the 3D world
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const std::uint32_t page = static_cast<std::uint32_t>(c.frame) & 0x1FFu;
+    if (page != g_shown_page[0].load(std::memory_order_relaxed) && page != g_shown_page[1].load(std::memory_order_relaxed)) return false;
+    const std::uint32_t z = s.queue[0].z;
+    if (z > 0xFFu && z < 0xFFFFFFu) return false;  // Legaia 2 layers its 2D at depths 0, 1, 2 ... (bars 1, windows 2) or at the farthest
+    for (int i = 1; i < needed; ++i)
+        if (s.queue[i].z != z) return false;
+    if ((attr & 7u) == 6u && frame_blend(s)) return false;
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu);
+    const int sx0 = static_cast<int>(c.scissor & 0x7FFu), sx1 = static_cast<int>((c.scissor >> 16) & 0x7FFu);
+    const int sy0 = static_cast<int>((c.scissor >> 32) & 0x7FFu), sy1 = static_cast<int>((c.scissor >> 48) & 0x7FFu);
+    int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
+    for (int i = 0; i < needed; ++i) {
+        x0 = std::min(x0, static_cast<int>(s.queue[i].x)), x1 = std::max(x1, static_cast<int>(s.queue[i].x));
+        y0 = std::min(y0, static_cast<int>(s.queue[i].y)), y1 = std::max(y1, static_cast<int>(s.queue[i].y));
+    }
+    // the picture's width and middle come from the frame buffer (its width in pixels), not from the scissor: a game that sets the
+    // scissor to a window while it draws that window (Legaia 2's menus) must still have the window move with its text
+    (void)sx0, (void)sx1;
+    const int fw = static_cast<int>((c.frame >> 16) & 0x3Fu) * 64 * 16, sh = (sy1 - sy0 + 1) * 16;
+    if (fw <= 0 || sh <= 0) return false;
+    if ((x1 - x0) * 10 >= fw * 9 && (!(attr & 0x10u) || (y1 - y0) * 10 < sh * 9)) return false;
+    const int centre = ofx + fw / 2;
+    for (int i = 0; i < needed; ++i) {
+        out[i] = s.queue[i];
+        out[i].x = static_cast<std::uint32_t>(std::clamp(centre + (static_cast<int>(s.queue[i].x) - centre) * 3 / 4, 0, 0xFFFF));
+    }
+    if (!g_wide_ui_moved++) std::fprintf(stderr, "[gs] 16:9 UI: 2D drawn 3/4 as wide in the middle of the picture (PS2_WIDE_UI)\n");
+    return true;
+}
+
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
@@ -813,9 +869,12 @@ static bool frame_blend(const State &s) {
     }
     if (draw) {
         if (!trace::any() || trace::draw(s, needed)) {
-            if (cpu_raster()) raster::draw(s, s.queue, needed);
+            Vertex squeezed[3];
+            const Vertex *v = s.queue;
+            if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed)) [[unlikely]] v = squeezed;
+            if (cpu_raster()) raster::draw(s, v, needed);
 #ifdef PS2_GPU
-            if (gpu_on()) gpu::draw(s, s.queue, needed);
+            if (gpu_on()) gpu::draw(s, v, needed);
 #endif
         }
         ++g_primitives;
@@ -1666,6 +1725,7 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
             if (trace_display()) std::fprintf(stderr, "[gs] dispfb1 0x%llX f%llu\n", static_cast<unsigned long long>(value), static_cast<unsigned long long>(frame_count()));
             kernel::pace_picture();  // a new picture shown (the end-of-run count; the hold of a game with a picture pace)
         }
+        if (g_pmode & 1u) note_shown_page(value);
         g_dispfb[0] = value;
         break;
     case 0x0080:
@@ -1677,6 +1737,7 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
             if (trace_display()) std::fprintf(stderr, "[gs] dispfb2 0x%llX f%llu\n", static_cast<unsigned long long>(value), static_cast<unsigned long long>(frame_count()));
             kernel::pace_picture();  // a new picture shown (the end-of-run count; the hold of a game with a picture pace)
         }
+        note_shown_page(value);
         g_dispfb[1] = value;
         break;
     case 0x00A0:

@@ -16,7 +16,8 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
                   can show). The game is drawn at up to 4x its own resolution (896 real
                   lines, as the game draws half-height frames); higher settings show that
                   picture scaled to the screen.
-  Aspect ratio    16:9 (true widescreen: more of the scene, nothing stretched) or 4:3
+  Aspect ratio    16:9 (true widescreen: more of the scene, nothing stretched; text, windows
+                  and menus keep their own shape in the middle of the screen) or 4:3
   Display         Windowed, Borderless or Full screen (F11 switches windowed/borderless)
   VSync           On or Off
   Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from
@@ -30,6 +31,10 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
   Filtering       how the picture is smoothed onto your screen
   Text and menus  sharpness of 2D art at higher resolutions (used from the next start)
   Volume
+  Speed-up        2x, 3x or 4x: how fast F3 (or clicking the right stick, R3, on a controller)
+                  runs the game while it is on; press it again for normal speed. The real
+                  speed is what your PC can draw (about 2.5-3x on a Radeon RX 5600 XT); the
+                  sound is cut short while it is on.
   Keyboard and mouse controls   change any key
 Every change is used at once and kept in userdata/settings.ini.
 

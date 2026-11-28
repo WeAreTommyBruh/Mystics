@@ -110,6 +110,8 @@ Start: `dist/Legaia2-linux/Legaia2` (or `--dev` for the framework's quick menu, 
 | Display | Windowed / Borderless / Full screen (F11: windowed↔borderless) | live | settings.ini |
 | VSync | On / Off | live (`set_vsync`: Fifo vs Mailbox/Immediate) | settings.ini |
 | Anti-blur | On (default) / Off | live (`ps2::set_anti_blur`; GAME_PATCHES.md W2) | settings.ini |
+| 16:9 UI | on with 16:9 (standalone.ini `wide_ui = 1`) | live with the aspect ratio (GAME_PATCHES.md W4) | standalone.ini |
+| Speed-up | 2x / 3x / 4x, toggled with F3 or R3 | live | settings.ini |
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
 | Filtering | Crisp, Soft, Sharp (± smooth edges) — the output filter | live | settings.ini |
 | Text and menus | Soft / Sharp / Sharpest (2D upscale filter) | next start | settings.ini |

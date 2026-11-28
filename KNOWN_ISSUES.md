@@ -30,7 +30,21 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   it cannot continue there. Mitigation: more exploring runs (battles, world map, later chapters) before a build is handed out.
 - Logs are still named `ps2run_<date>.log` (in userdata/logs/).
 - The settings menu and live changes have been verified offline and headless only, not yet in a real window (2026-11-28).
-- Windows build not made yet (the framework supports it with llvm-mingw; package.sh handles Legaia2.exe + SDL2.dll).
+- The Windows build is cross-compiled on Linux (build-windows.sh) and tested under Wine only, not on a real Windows PC yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
 - Renderer = Software draws at 1x only: the C++ GS has no upscaling, so Resolution then only sets the window size.
+
+## Frame rate and speed-up
+- Legaia 2 already runs at a true 60 fps in the field (measured: every frame is a new animation step while walking; the frames
+  also alternate by half a line, which is the game's interlaced field output, not motion). Above 60 (120/144 Hz) is not offered:
+  the game advances its logic once per screen refresh, so a faster refresh would speed the whole game up, and drawing in-between
+  frames would need the runtime to interpolate every object and the camera, which needs knowledge of the game's own update code.
+  Battles were not measured (no save state in a battle yet).
+- Speed-up (F3 / R3, 2x to 4x) runs as fast as the PC can draw, not always the chosen speed: unthrottled, the village scene ran at
+  2.9x (1x resolution) and 2.6x (3x resolution) on the RX 5600 XT. Only every Nth picture is shown and the sound is cut short while
+  it is on. R3 is held back from the game in the standalone game (Legaia 2 does not appear to use it). Not yet measured in a real
+  window.
+- 16:9 UI (GAME_PATCHES W4) is a rule about how the game draws, not a list of screens: a screen that draws its 2D differently
+  (battle HUD, shops, the main menu: not yet checked) could be left stretched or, in the worst case, a 3D effect drawn flat could be
+  moved toward the middle. A full-screen fade drawn as a strip of triangles would only darken the middle 4:3.

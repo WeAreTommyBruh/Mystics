@@ -11,6 +11,7 @@
 //     memcard = legaia2.ps2                the memory card's file name in saves/
 //     render_lines = 224                   the lines the game draws a frame (448 by default); a game that draws 224-line fields
 //                                          (shown line-doubled) gets twice the inner resolution for the same screen
+//     wide_ui = 1                          in 16:9, draw the game's 2D 3/4 as wide in the middle (PS2_WIDE_UI, runtime/src/gs/gs.cpp)
 //
 // The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
 // system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
@@ -43,6 +44,7 @@ struct Settings {
     int volume = 10;         // 0 to 10
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
+    int speedup = 4;         // 2 to 4: how fast the speed-up key (F3, or R3 on a controller) runs the game while it is on
     int renderer_now = kRendererAuto;  // the one this run started with (not written)
 };
 
@@ -52,6 +54,7 @@ struct Standalone {
     std::string title, serial, memcard = "memcard.ps2";
     unsigned aspect_flag = 0;
     int render_lines = 448;
+    bool wide_ui = false;
     std::string base_dir;      // the program's folder
     std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
     std::string settings_path;

@@ -163,7 +163,11 @@ bool g_sharp_locked = false;
 bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
 std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
-bool g_start_note = false;  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
+bool g_start_note = false;
+// Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
+// the sound (which is cut short when it runs ahead) and only every g_speedup-th picture is shown, so the screen's refresh cannot hold
+// it to 1x. 1: off. How fast it really goes is what the PC can draw (KNOWN_ISSUES: about 2.5 to 3x on the RX 5600 XT).
+std::atomic<int> g_speedup{1};  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -781,7 +785,9 @@ void poll_port(int port) {
     if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
     if (pad) {
         for (const PadBinding &b : kPadButtons)
-            if (b.button != SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, b.button)) pressed |= b.mask;
+            if (b.button != SDL_CONTROLLER_BUTTON_BACK && !(b.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && pcsettings::player_mode()) &&
+                SDL_GameControllerGetButton(pad, b.button))
+                pressed |= b.mask;  // (R3 is a standalone game's speed-up button, not the game's)
         // Select, then Start opens the quick menu, and the game must get neither. So the game gets this Select late: once it has been
         // held for 300 ms without Start, or as a short press when it is let go without Start. (Start first and then Select would
         // already have reached the game: the way is Select first.) A Select of the keyboard (Tab) is not held back.
@@ -903,6 +909,19 @@ void window_pixels(int &w, int &h) {
     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
 }
 
+void menu_paint(bool show_again);
+
+void toggle_speedup() {
+    const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : pcsettings::current().speedup;
+    g_speedup.store(speed, std::memory_order_relaxed);
+    if (g_pipe) g_pipe->flush();  // no burst of fast-forwarded sound after it, no gap in the sound before it
+    g_note_text = speed > 1 ? "Speed-up " + std::to_string(speed) + "x" : "Normal speed";
+    g_note_until = SDL_GetTicks() + 1500;
+    menu_paint(false);
+    std::fprintf(stderr, "[speed] %s at frame %llu\n", speed > 1 ? ("speed-up " + std::to_string(speed) + "x").c_str() : "normal speed",
+                 static_cast<unsigned long long>(ps2::frames_run()));
+}
+
 // --- the settings menu of a standalone game (host/settings.hpp): what it shows, and what its entries change ---
 
 void player_values(quickmenu::Values &v) {
@@ -913,6 +932,7 @@ void player_values(quickmenu::Values &v) {
     v.vsync = s.vsync;
     v.volume = s.volume;
     v.anti_blur = s.anti_blur;
+    v.speedup = s.speedup;
     v.renderer = pcsettings::renderer_label(s.renderer);
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.sharp_next = g_sharp_next;
@@ -1006,6 +1026,10 @@ void player_command(quickmenu::Command c, int step) {
         s.sharp_2d = g_sharp_next;
         break;
     case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
+    case Command::speedup:
+        s.speedup = std::clamp(s.speedup + (step < 0 ? -1 : 1), 2, 4);
+        if (g_speedup.load(std::memory_order_relaxed) > 1) g_speedup.store(s.speedup, std::memory_order_relaxed);  // on now: the new speed at once
+        break;
     case Command::anti_blur:
         s.anti_blur = !s.anti_blur;
         ps2::set_anti_blur(s.anti_blur);  // the next frame the game draws
@@ -1211,7 +1235,7 @@ void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer ||
-                            c == Command::anti_blur)) {
+                            c == Command::anti_blur || c == Command::speedup)) {
         player_command(c, step);
         menu_paint();
         return;
@@ -1265,7 +1289,7 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
-    case Command::renderer: case Command::anti_blur:
+    case Command::renderer: case Command::anti_blur: case Command::speedup:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
@@ -1473,6 +1497,10 @@ void poll() {
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); a help key of the player's own shows the key card at once
+        if (pcsettings::player_mode() && !g_menu.is_open() &&
+            ((e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F3) ||
+             (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK)))
+            toggle_speedup();
         // a standalone game's player has the settings menu (F1) and F11; the developer's keys need --dev
         if (e.type == SDL_KEYDOWN && !e.key.repeat && !pcsettings::player_mode()) {
             if (is_help_key(e.key.keysym.scancode))
@@ -1535,7 +1563,13 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
     SDL_RenderPresent(g_renderer);
 }
 
+bool shown_this_frame() {
+    const int speed = g_speedup.load(std::memory_order_relaxed);
+    return speed <= 1 || ps2::frames_run() % static_cast<std::uint64_t>(speed) == 0;
+}
+
 void present() {
+    if (!shown_this_frame()) return;
     if (g_gpu_present) {
         ps2::present_frame();
         return;
@@ -1592,6 +1626,19 @@ void wait_until(std::uint64_t target) {
 
 void pace() {
     if (no_limit()) return;
+    if (const int speed = g_speedup.load(std::memory_order_relaxed); speed > 1) {
+        const std::uint64_t frequency = SDL_GetPerformanceFrequency();
+        const auto period = static_cast<std::uint64_t>(static_cast<double>(frequency) / (ps2::g_options.pal ? 50.0 : 60.0) / speed);
+        const std::uint64_t now = SDL_GetPerformanceCounter();
+        if (g_last && now < g_last + 2 * period) {
+            g_last += period;
+            wait_until(g_last);
+        } else {
+            g_last = now;  // the PC cannot keep this speed: as fast as it goes, without rushing to catch up
+        }
+        if (g_audio && g_pipe->queued_ms() > 3.0 * kSteerMs) g_pipe->flush();
+        return;
+    }
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
         g_pipe->frame(audio_seconds());
@@ -2052,6 +2099,8 @@ bool open_window(bool fullscreen) {
     SDL_ShowWindow(g_window);
     SDL_RaiseWindow(g_window);
     if (pcsettings::standalone().on) apply_display_settings();  // the window size or full screen mode of the player's settings
+    // PS2_SPEEDUP=2..4: start with the speed-up on at that speed (for measuring it; the player uses F3 / R3)
+    if (const int speed = std::atoi(ps2::os::env("PS2_SPEEDUP").c_str()); speed >= 2 && speed <= 4) g_speedup.store(speed, std::memory_order_relaxed);
 #ifdef _WIN32
     SDL_SysWMinfo wm_info;
     SDL_VERSION(&wm_info.version);
@@ -2237,7 +2286,7 @@ int run_window(const std::function<int()> &emulate) {
     }
     ps2::g_options.on_vblank = [] {
         const auto t0 = WaitLog::Clock::now();
-        ps2::post_present();
+        if (shown_this_frame()) ps2::post_present();
         const auto t1 = WaitLog::Clock::now();
         pace();
         hold_for_menu();
