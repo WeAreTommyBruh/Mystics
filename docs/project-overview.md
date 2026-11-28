@@ -48,7 +48,12 @@ VSync, renderer, anti-blur, filtering, volume, key bindings). See
 [port/README-player.txt](port/README-player.txt) for the player-facing instructions that ship
 with it, and [PROGRESS.md](PROGRESS.md) for what's been tested so far.
 
-Linux and Windows (via `llvm-mingw`) are both supported by the underlying framework; see
+For Windows, after `./build.sh`: `./build-windows.sh && ./package.sh --windows` cross-compiles the
+same translation into `dist/Legaia2-windows/` (Legaia2.exe + SDL2.dll), on Linux, with the
+framework's pinned llvm-mingw toolchain. It renders with Vulkan unless Microsoft's DXC
+(`dxcompiler.dll`) is put beside the program, which isn't shipped because of its licence terms.
+
+The underlying framework also builds natively on Windows with `llvm-mingw`; see
 `ps2-native-recomp/README.md` for the full list of requirements if building outside the
 environment this was developed in.
 

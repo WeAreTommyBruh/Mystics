@@ -11,11 +11,15 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 R="$ROOT/ps2-native-recomp"
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) os=windows; exe=Legaia2.exe ;; *) os=linux; exe=Legaia2 ;; esac
+# --windows: the Windows build cross-compiled on Linux by build-windows.sh (build/win-legaia2)
+build="$R/build/native-legaia2"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) os=windows ;; *) os=linux ;; esac
+if [ "${1:-}" = --windows ]; then os=windows; build="$R/build/win-legaia2"; fi
+exe=Legaia2; [ "$os" = windows ] && exe=Legaia2.exe
 out="$ROOT/dist/Legaia2-$os"
-src="$R/build/native-legaia2/ps2run"
+src="$build/ps2run"
 [ "$os" = windows ] && src="$src.exe"
-[ -f "$src" ] || { echo "no build: run ./build.sh first" >&2; exit 1; }
+[ -f "$src" ] || { echo "no build in $build: run ./build.sh$([ "$build" = "$R/build/win-legaia2" ] && echo ' and ./build-windows.sh') first" >&2; exit 1; }
 
 # the player's own files stay: userdata/ (settings, keys, memory card, logs) and disc/ (their image); the program files are replaced
 if pgrep -f "$out/$exe" > /dev/null 2>&1; then echo "$out/$exe is running: close the game first" >&2; exit 1; fi
@@ -26,12 +30,13 @@ if [ "$os" = linux ]; then
   cp -L "$ROOT/deps/sdl2/lib/libSDL2-2.0.so.0" "$out/"
   strip "$out/$exe" 2> /dev/null || true
 else
-  cp "$R/build/native-legaia2/SDL2.dll" "$out/" 2> /dev/null || true
+  cp "$build/SDL2.dll" "$out/"
 fi
 cp "$ROOT/port/standalone.ini" "$out/"
 cp "$R/LICENSE" "$out/LICENSES/ps2-native-recomp-MIT.txt"
 cp "$R/runtime/src/ipu/NOTICE" "$out/LICENSES/mpeg-vlc-tables-NOTICE.txt" 2> /dev/null || true
-cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$out/LICENSES/SDL2-zlib.txt" 2> /dev/null || true
+cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$out/LICENSES/SDL2-zlib.txt" 2> /dev/null || \
+  cp "$R/third_party/sdl2/share/licenses/SDL2/LICENSE.txt" "$out/LICENSES/SDL2-zlib.txt" 2> /dev/null || true
 # wgpu-native's release archive carries no license file: its texts (and those of the webgpu.h headers compiled into the
 # program) are kept in port/licenses/, taken from the wgpu-native v29.0.1.1 and webgpu-headers repositories
 cp "$ROOT"/port/licenses/*.txt "$out/LICENSES/"

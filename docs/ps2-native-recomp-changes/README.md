@@ -32,3 +32,7 @@ None of this touches the game's own code or data — see [GAME_PATCHES.md](../..
 for the separate, much smaller list of patches applied to the game's own executable (widescreen,
 as data: a short list of addresses and replacement words, the same kind of thing PCSX2's own
 widescreen patches are).
+
+Changes made to `ps2-native-recomp/` after it was vendored here (for example the Windows "Auto
+renderer means Vulkan without DXC" rule in `host/settings.cpp`) are ordinary commits in this
+repository's own history: `git log -- ps2-native-recomp/` lists them.

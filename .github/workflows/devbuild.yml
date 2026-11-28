@@ -44,8 +44,16 @@ jobs:
       - name: Build (native, skip re-exploring the game's own code)
         run: ./build.sh "${{ vars.LEGAIA2_ISO_PATH }}" --no-explore
 
-      - name: Package the standalone game folder
+      - name: Package the standalone game folder (Linux)
         run: ./package.sh
+
+      # The same translation, cross-compiled for Windows with llvm-mingw (build-windows.sh); no
+      # second disc extraction or translation happens here.
+      - name: Build (Windows x86_64, cross-compiled)
+        run: ./build-windows.sh
+
+      - name: Package the standalone game folder (Windows)
+        run: ./package.sh --windows
 
       - name: Zip the packaged build
         run: |

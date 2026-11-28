@@ -306,7 +306,14 @@ bool prepare(int &argc, char **&argv) {
             ps2::os::set_env("PS2_GS", "cpu");          // the C++ GS, no graphics API (runtime/src/gs/gs.cpp)
             ps2::os::set_env("PS2_SDL_RENDERER", "1");  // the picture through SDL's own renderer
             break;
-        default: break;
+        default:
+#ifdef _WIN32
+            // Auto would try Direct3D 12 first, whose shaders only compile with Microsoft's DXC (dxcompiler.dll beside the program;
+            // the old built-in FXC rejects them). A standalone game is passed on without DXC (scripts/fetch_dxc.sh: its licence has
+            // conditions for that), so without the DLL Auto means Vulkan. With it, Auto keeps the runtime's own order.
+            if (!fs::is_regular_file(base_dir / "dxcompiler.dll", error)) ps2::os::set_env("PS2_GPU_BACKEND", "vulkan");
+#endif
+            break;
         }
     }
 

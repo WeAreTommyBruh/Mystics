@@ -22,6 +22,9 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
   Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from
                   the next start. Software draws on the CPU at the original resolution
                   only (no upscaling) and is slower; OpenGL uses the GPU your desktop runs on.
+                  On Windows, Auto uses Vulkan; Direct3D 12 also needs Microsoft's DXC
+                  (dxcompiler.dll and dxil.dll from github.com/microsoft/DirectXShaderCompiler
+                  releases, x64) placed beside Legaia2.exe.
   Anti-blur       On: removes the blur the game adds for TVs (it blends the previous frame
                   over each new one), for a sharper picture without ghosting. Off: as on PS2.
   Filtering       how the picture is smoothed onto your screen
