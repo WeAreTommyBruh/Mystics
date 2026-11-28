@@ -825,9 +825,15 @@ struct Run {
     std::uint64_t key;
     int x0, x1, y0, y1;  // in pixels of the frame buffer
     int width;           // the frame buffer's width in pixels
+    int bottom;          // the scissor's last line + 1 (the picture's height, when the scissor is the whole picture)
+};
+struct Element {
+    int x0, x1, y0, y1;
+    std::int8_t anchor;
 };
 std::vector<Run> g_runs;                              // this picture's
 std::unordered_map<std::uint64_t, std::int8_t> g_anchor;  // last picture's: -1 left side, 0 middle, 1 right side, 2 as it is
+std::vector<Element> g_elements;                      // last picture's, for a run not known by its key (a text texture that moves)
 std::uint32_t g_run_generation = ~0u;
 int g_run = -1;
 std::int8_t g_run_anchor = 0;
@@ -846,11 +852,15 @@ void frame_end() {
             if (!full(g_runs[j]) && g_runs[i].x0 <= g_runs[j].x1 && g_runs[j].x0 <= g_runs[i].x1 && g_runs[i].y0 <= g_runs[j].y1 && g_runs[j].y0 <= g_runs[i].y1)
                 parent[find(static_cast<int>(j))] = find(static_cast<int>(i));
     }
-    std::vector<int> lo(n, 1 << 30), hi(n, -(1 << 30));
+    std::vector<int> lo(n, 1 << 30), hi(n, -(1 << 30)), top(n, 1 << 30), low(n, -(1 << 30));
+    int height = 0;
     for (std::size_t i = 0; i < n; ++i) {
         const int r = find(static_cast<int>(i));
         lo[r] = std::min(lo[r], g_runs[i].x0), hi[r] = std::max(hi[r], g_runs[i].x1);
+        top[r] = std::min(top[r], g_runs[i].y0), low[r] = std::max(low[r], g_runs[i].y1);
+        height = std::max(height, g_runs[i].bottom);
     }
+    g_elements.clear();
     // PS2_WIDE_UI_LOG=<frame>: the runs of that picture, the element each joined and where it goes (to see why a screen looks wrong)
     static const std::uint64_t log_frame = std::strtoull(os::env("PS2_WIDE_UI_LOG").c_str(), nullptr, 10);
     const bool log = log_frame && trace::g_frame == log_frame;
@@ -861,10 +871,20 @@ void frame_end() {
         // whose cursor hand pokes out past the left edge) goes to the middle like the rest
         const bool narrow = (hi[r] - lo[r]) * 2 <= run.width;
         const bool left = narrow && lo[r] <= 4, right = narrow && hi[r] >= run.width - 4;
-        g_anchor[run.key] = full(run) ? 2 : left && !right ? -1 : right && !left ? 1 : 0;
+        // a thin bar across the whole width at the very top or bottom of the picture (the world map's) keeps its width: its pieces stay,
+        // its text and icons move with the rest. A piece is a tile of the bar: the world map's bars are columns of three tiles (border,
+        // body, border) with the same left and right ends, which a line of text never shares exactly with another run.
+        const bool bar = (hi[r] - lo[r]) * 10 >= run.width * 9 && (low[r] - top[r]) * 5 <= height && (top[r] <= 4 || low[r] >= height - 4);
+        bool piece = false;
+        if (bar)
+            for (std::size_t j = 0; j < n && !piece; ++j)
+                piece = j != i && find(static_cast<int>(j)) == r && g_runs[j].x0 == run.x0 && g_runs[j].x1 == run.x1 && g_runs[j].y0 != run.y0;
+        g_anchor[run.key] = full(run) || piece ? 2 : left && !right ? -1 : right && !left ? 1 : 0;
+        if (static_cast<int>(i) == r && !full(run)) g_elements.push_back(Element{lo[r], hi[r], top[r], low[r], static_cast<std::int8_t>(left && !right ? -1 : right && !left ? 1 : 0)});
         if (log)
-            std::fprintf(stderr, "[wide-ui] run %zu x %d-%d y %d-%d element %d (x %d-%d): %s\n", i, run.x0, run.x1, run.y0, run.y1, r, lo[r], hi[r],
-                         full(run) ? "as it is" : left && !right ? "left side" : right && !left ? "right side" : "middle");
+            std::fprintf(stderr, "[wide-ui] run %zu x %d-%d y %d-%d element %d (x %d-%d y %d-%d, picture height %d): %s\n", i, run.x0, run.x1, run.y0,
+                         run.y1, r, lo[r], hi[r], top[r], low[r], height,
+                         g_anchor[run.key] == 2 ? "as it is" : g_anchor[run.key] < 0 ? "left side" : g_anchor[run.key] > 0 ? "right side" : "middle");
     }
     g_runs.clear();
     g_run_generation = ~0u;
@@ -913,13 +933,24 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     using namespace wideui;
     if (g_setup_generation != g_run_generation || g_run < 0) {
         g_run_generation = g_setup_generation;
-        // where it starts, in 16-pixel steps (the GS counts 16 to a pixel): a bar that bobs by a pixel (Skill GET) is the same run
+        // where it starts, in 16-pixel steps (the GS counts 16 to a pixel), and the size of its first primitive, in 2-pixel steps: a bar
+        // that bobs by a pixel (Skill GET) is the same run, the 4-pixel border strip on top of a 14-pixel bar piece is another
+        const std::uint64_t size = (static_cast<std::uint64_t>(((x1 - x0) >> 5) & 0x3FFu) << 10) | static_cast<std::uint64_t>(((y1 - y0) >> 5) & 0x3FFu);
         const std::uint64_t key = (c.tex0 * 0x9E3779B97F4A7C15ull) ^ (attr << 40) ^ (static_cast<std::uint64_t>(((x0 - ofx) >> 8) & 0xFFFu) << 20) ^
-                                  static_cast<std::uint64_t>(((y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) >> 8) & 0xFFFFFu);
-        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16});
+                                  static_cast<std::uint64_t>(((y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) >> 8) & 0xFFFFFu) ^ (size * 0xC2B2AE3D27D4EB4Full);
+        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16, static_cast<int>((c.scissor >> 48) & 0x7FFu) + 1});
         g_run = static_cast<int>(g_runs.size()) - 1;
         const auto known = g_anchor.find(key);
-        g_run_anchor = known == g_anchor.end() ? 0 : known->second;
+        g_run_anchor = 0;
+        if (known != g_anchor.end()) g_run_anchor = known->second;
+        else {  // not known by its key (Legaia 2's Arts list draws its words from a text texture that moves): the element it starts in
+            const int px = (x0 - ofx) / 16, py = (y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) / 16;
+            for (const Element &e : g_elements)
+                if (px >= e.x0 && px <= e.x1 && py >= e.y0 && py <= e.y1) {
+                    g_run_anchor = e.anchor;
+                    break;
+                }
+        }
     }
     Run &run = g_runs[static_cast<std::size_t>(g_run)];
     const int ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);

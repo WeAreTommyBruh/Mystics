@@ -47,5 +47,6 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   window.
 - Widescreen UI (GAME_PATCHES W4) is a rule about how the game draws 2D, checked on the dialogue, menus, field HUD and save list.
   The battle HUD was not checked headless (no save state in a battle); a screen that draws its 2D another way could still look off.
-  The world map's top and bottom bars are drawn in 80-pixel pieces, so they sit 4:3 wide in the middle like the rest of the UI.
+  The battle Arts list's words are placed by the element they start in (their text texture moves every picture); not yet seen
+  in a battle since that change.
 - Fill window: the shape follows the window's pixel size. Very wide windows (over 32:9) are shown at 32:9.

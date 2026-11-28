@@ -82,8 +82,11 @@ or 0xFFFFFF missed the HUD digits at 0xFFFFFE and pulled panels and their number
 Where it goes, element by element: a run is 2D drawn with one set of registers in a row; at the end of each picture the runs that
 overlap (in x and y) join into elements, and the next picture places each run by its element: a run over the whole width as it is;
 an element no wider than half the picture that touches one side keeps that side (Skill GET at the right edge); everything else moves
-toward the middle as one piece (the save list, whose cursor hand pokes out past the left edge, is wider than half). Runs are known
-again by registers and start position in 16-pixel steps (Skill GET bobs a pixel). The scissor moves with the 2D, rounded outward
+toward the middle as one piece (the save list, whose cursor hand pokes out past the left edge, is wider than half). A thin element across the whole width at the very
+top or bottom of the picture is a bar (the world map's): its tiles (runs stacked in columns with the same left and right ends) keep
+the full width, its text moves with the rest. Runs are known again by registers, start position in 16-pixel steps (Skill GET bobs a
+pixel) and the size of their first primitive (a bar's border strip and body tile start at the same place); a run not known that way
+(the battle Arts list draws its words from a text texture that moves) takes the place of the last picture's element it starts in. The scissor moves with the 2D, rounded outward
 (the menus and HUD panels set it to themselves); sprites cut from a font texture are read half a texel inside each side (a bilinear
 read at the narrower width picked up the next glyph). A textured, unblended primitive over the whole picture is drawn 4:3 between
 black sides (logo screens).
