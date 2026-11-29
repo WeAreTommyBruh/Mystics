@@ -66,8 +66,6 @@ The extra horizontal samples are averaged down when the picture is shown (supers
 Status: TESTED headless 2026-11-28: mapping checked through the standalone program for all five resolutions; 1× vs 2× frames of
 the village scene compared (2×: 448 distinct rows, smooth edges where 1× stair-steps).
 
-Status: TESTED headless 2026-11-28 (title, opening, village scenes).
-
 ## W4. Widescreen without a stretched UI, at any picture shape (runtime display option, no change to the game's code)
 
 W1 widens the 3D view, but the game's 2D (dialogue windows, text, menus, HUD, the save list) is laid out for a 4:3 picture, so a wide

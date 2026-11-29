@@ -47,7 +47,7 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | 13 | 16:9 + resolution scaling | PARTIAL | runtime-switchable Hor+ 16:9 works in the field (GAME_PATCHES.md W1); scaling not tested; see KNOWN_ISSUES B1 for 4K |
 | 14 | Full playthrough | TODO | |
 | 15 | Optimisation | TODO | |
-| 16 | Standalone build | PARTIAL | `package.sh` → `dist/Legaia2-linux/` (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES, README); Windows not built yet |
+| 16 | Standalone build | PARTIAL | `package.sh` → `dist/Legaia2-linux/` (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES, README); Windows: `build-windows.sh` + `package.sh --windows` → `dist/Legaia2-windows/`, tested under Wine only |
 
 ## Feature verification (Step 8)
 

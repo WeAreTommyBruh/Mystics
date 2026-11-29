@@ -21,7 +21,7 @@ processor code to C++ once, ahead of time, instead of emulating it while you pla
 - **`ps2-native-recomp/`** — a vendored copy of the open-source recompiler/runtime this project is
   built on (MIT), with a handful of small, game-independent additions made here (a standalone
   game mode, a settings menu, a renderer choice, an anti-blur option). See
-  [docs/ps2-native-recomp-changes/](docs/ps2-native-recomp-changes/) for exactly what changed and
+  [docs/ps2-native-recomp-changes/](ps2-native-recomp-changes/) for exactly what changed and
   where it came from.
 - **Our own build scripts, docs and the game's patch data** — `build.sh`, `package.sh`, `env.sh`,
   `port/` (a handful of memory addresses and replacement values: the same kind of thing PCSX2's
@@ -44,8 +44,8 @@ native runner. `package.sh` then assembles a standalone game folder: a program t
 game directly (no disc image or extracted files shipped with it — you drop your own `.iso` into
 its `disc/` folder), with its own settings menu (resolution up to 4K, 16:9/4:3, display mode,
 VSync, renderer, anti-blur, filtering, volume, key bindings). See
-[port/README-player.txt](port/README-player.txt) for the player-facing instructions that ship
-with it, and [PROGRESS.md](PROGRESS.md) for what's been tested so far.
+[port/README-player.txt](../port/README-player.txt) for the player-facing instructions that ship
+with it, and [PROGRESS.md](../PROGRESS.md) for what's been tested so far.
 
 For Windows, after `./build.sh`: `./build-windows.sh && ./package.sh --windows` cross-compiles the
 same translation into `dist/Legaia2-windows/` (Legaia2.exe + SDL2.dll), on Linux, with the
@@ -66,7 +66,7 @@ translated from the game's own program and is not shared. See
 
 ## License
 
-Our own files (scripts, docs, the game's patch data) are MIT, see [LICENSE](LICENSE).
+Our own files (scripts, docs, the game's patch data) are MIT, see [LICENSE](../LICENSE).
 `ps2-native-recomp/` carries its own MIT license (`ps2-native-recomp/LICENSE`) from the project it
 is vendored from.
 
