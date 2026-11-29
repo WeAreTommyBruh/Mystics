@@ -59,14 +59,6 @@ The underlying framework also builds natively on Windows with `llvm-mingw`; see
 `ps2-native-recomp/README.md` for the full list of requirements if building outside the
 environment this was developed in.
 
-## CI
-
-`.github/workflows/devbuild.yml` rebuilds the game on a **self-hosted runner that holds the
-disc image** every time `main` changes, to check that main still builds. It does not upload the
-result: the repository variable `PUBLISH_DEVBUILD` is `false`, because a built game contains code
-translated from the game's own program and is not shared. See
-[docs/ci-devbuild.md](ci-devbuild.md) for the runner setup.
-
 ## License
 
 Our own files (scripts, docs, the game's patch data) are MIT, see [LICENSE](../LICENSE).
