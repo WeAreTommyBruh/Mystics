@@ -203,6 +203,59 @@ void pad_init() {
     (void)once;
 }
 
+// The extra line under the game's title menu (ps2/video.hpp title_extra). Runs on the pad state of port 1 as the game is about to get it:
+// while the line is selected the menu's buttons are kept from the game, each until it is let go (the game would take a button that shows
+// up held as a new press).
+namespace title {
+struct Config {
+    bool on = false;
+    std::uint32_t addr = 0, value = 0;
+};
+const Config &config() {
+    static const Config c = [] {
+        Config c;
+        int cu = 0, cv = 0, ru = 0;
+        if (const char *spec = std::getenv("PS2_TITLE_EXTRA")) c.on = std::sscanf(spec, "%x,%u,%d,%d,%d", &c.addr, &c.value, &cu, &cv, &ru) == 5;
+        return c;
+    }();
+    return c;
+}
+constexpr std::uint16_t kUp = 1u << 4, kDown = 1u << 6, kStart = 1u << 3, kCircle = 1u << 13, kCross = 1u << 14;
+std::mutex g_lock;
+TitleExtra g_extra;
+bool g_open = false;
+std::uint16_t g_last = 0, g_kept = 0;
+void frame(PadSample &pad, unsigned &apply) {
+    if (!config().on) return;
+    // the left stick moves the game's cursor too: past half way up or down it counts as the d-pad
+    std::uint16_t held = pad.buttons;
+    if (pad.axes[3] < 0x40) held |= kUp;
+    if (pad.axes[3] > 0xC0) held |= kDown;
+    const std::uint16_t pressed = held & ~g_last;
+    g_last = held;
+    const gs::TitleMenuSeen seen = gs::title_menu_seen();
+    const bool up = ld32(config().addr) == config().value && seen.frame && seen.frame + 8 >= g_frames && seen.last_row_y >= 0;
+    std::lock_guard<std::mutex> hold(g_lock);
+    bool selected = up && g_extra.selected;
+    if (up && !selected && (pressed & kDown) && seen.cursor_y >= seen.last_row_y) selected = true, g_kept |= kDown;
+    else if (selected) {
+        g_kept |= pressed & (kUp | kDown | kStart | kCircle | kCross);
+        if (pressed & (kUp | kCircle)) selected = false;
+        else if (pressed & (kCross | kStart)) g_open = true;
+    }
+    g_kept &= held;
+    if (g_kept || g_extra.selected != selected) apply |= 1u;
+    pad.buttons &= static_cast<std::uint16_t>(~g_kept);
+    if (g_kept & (kUp | kDown)) pad.axes[3] = 0x80;
+    g_extra.shown = up;
+    g_extra.selected = selected;
+    g_extra.x = seen.row_x;
+    g_extra.y = seen.last_row_y + seen.row_height * 3 / 4;  // the rows are 3/4 of their height apart
+    g_extra.height = seen.row_height;
+    gs::title_extra_hide(selected);
+}
+}  // namespace title
+
 void latch_pads() {
     PadSample pads[2];
     unsigned apply;
@@ -215,6 +268,7 @@ void latch_pads() {
         g_pad_dirty = 0;
     }
     quick::pads_hook(pads, apply);
+    title::frame(pads[0], apply);
     for (int p = 0; p < 2; ++p) {
         if (!(apply & (1u << p))) continue;
         iop::sio2::set_buttons(p, pads[p].buttons);
@@ -532,6 +586,17 @@ std::atomic<float> g_display_aspect{16.0f / 9.0f};
 }
 void set_display_aspect(float aspect) { g_display_aspect.store(std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f), std::memory_order_relaxed); }
 float display_aspect() { return g_display_aspect.load(std::memory_order_relaxed); }
+TitleExtra title_extra() {
+    std::lock_guard<std::mutex> hold(title::g_lock);
+    return title::g_extra;
+}
+bool take_title_extra_open() {
+    std::lock_guard<std::mutex> hold(title::g_lock);
+    const bool open = title::g_open;
+    title::g_open = false;
+    return open;
+}
+
 void set_anti_blur(bool on) { g_anti_blur.store(on ? 1 : 0, std::memory_order_relaxed); }
 bool anti_blur() {
     int on = g_anti_blur.load(std::memory_order_relaxed);

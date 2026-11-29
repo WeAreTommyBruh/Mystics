@@ -136,3 +136,17 @@ The battle HUD draws an enemy's HP bar under its name only when its unit's byte 
 battle and the Avalon fight. The load is translated as `addiu v1,zero,1` (0x24030001), so every enemy gets its bar.
 
 Status: TESTED headless 2026-11-29: Avalon's name box shows its HP bar; a normal battle's Select Enemy screen is unchanged.
+
+## T1. SETTINGS on the title screen (runtime display and input, no change to the game's code)
+
+The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, each drawn as two textured triangles from one texture (rows from
+texel U 32, the cursor from texel 32,224). The title's state word 0x422F7C is 100 while it fades in, 101 at "press start", 102 while
+the menu is up and 0 once an entry is chosen. With `title_extra = 422F7C,102,32,224,32` in standalone.ini the runtime notes where the
+rows and cursor are drawn (gs.cpp `titlemenu`), and the program shows a SETTINGS line under the last row. Down on CONTINUE selects it:
+the game does not get that press (each held button is kept from it until let go) and its cursor is left out; Up or Circle goes back,
+Cross or Start opens the settings menu (system.cpp `title`). The game's own cursor index is not in main memory, so the line follows
+where the game draws its cursor.
+
+Status: TESTED headless 2026-11-29: Down from CONTINUE hides the game's cursor, a second Down does nothing, Up returns to CONTINUE
+and a second Up to NEW GAME; Cross and Start on SETTINGS leave the menu up (state stays 102). The SETTINGS text is drawn by the window's
+overlay, not in headless captures.

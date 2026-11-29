@@ -12,6 +12,7 @@
 //     render_lines = 224                   the lines the game draws a frame (448 by default); a game that draws 224-line fields
 //                                          (shown line-doubled) gets twice the inner resolution for the same screen
 //     wide_ui = 1                          in 16:9, draw the game's 2D 3/4 as wide in the middle (PS2_WIDE_UI, runtime/src/gs/gs.cpp)
+//     title_extra = ADDR,VALUE,CU,CV,RU    a SETTINGS line under the game's title menu (PS2_TITLE_EXTRA, ps2/video.hpp title_extra)
 //
 // The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
 // system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
@@ -58,6 +59,7 @@ struct Standalone {
     unsigned aspect_flag = 0;
     int render_lines = 448;
     bool wide_ui = false;
+    std::string title_extra;
     std::string base_dir;      // the program's folder
     std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
     std::string settings_path;

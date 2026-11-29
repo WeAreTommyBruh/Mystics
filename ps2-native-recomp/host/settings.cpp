@@ -271,6 +271,7 @@ bool prepare(int &argc, char **&argv) {
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "memcard") g_standalone.memcard = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
+        else if (name == "title_extra") g_standalone.title_extra = value;
         else if (name == "render_lines") g_standalone.render_lines = std::clamp(std::atoi(value.c_str()), 112, 1024);
     }
     if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
@@ -311,6 +312,8 @@ bool prepare(int &argc, char **&argv) {
     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
     if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
     if (g_standalone.wide_ui && ps2::os::env("PS2_WIDE_UI").empty()) ps2::os::set_env("PS2_WIDE_UI", "1");
+    // the title menu's SETTINGS line, only where the player's settings menu is (not with --dev)
+    if (!g_standalone.title_extra.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA").empty()) ps2::os::set_env("PS2_TITLE_EXTRA", g_standalone.title_extra);
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     // the renderer, unless the developer's switches already choose one
     g_settings.renderer_now = s.renderer;

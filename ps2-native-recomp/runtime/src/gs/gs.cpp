@@ -1003,6 +1003,66 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     return true;
 }
 
+// The title menu's extra line (ps2::title_extra, PS2_TITLE_EXTRA): the menu's rows and cursor are sprites cut from one texture at known
+// U, V (texel units, FST): the rows start at row U, the cursor at cursor U, V. Their places are noted for the host, and while the extra line
+// is selected the cursor is left out (it would point at the row the game still has selected).
+namespace titlemenu {
+struct Config {
+    bool on = false;
+    int cursor_u = 0, cursor_v = 0, row_u = 0;
+};
+const Config &config() {
+    static const Config c = [] {
+        Config c;
+        unsigned addr = 0, value = 0;
+        if (const char *spec = std::getenv("PS2_TITLE_EXTRA"))
+            c.on = std::sscanf(spec, "%x,%u,%d,%d,%d", &addr, &value, &c.cursor_u, &c.cursor_v, &c.row_u) == 5;
+        return c;
+    }();
+    return c;
+}
+std::mutex g_lock;
+TitleMenuSeen g_seen, g_now;  // the last whole picture's, and the one being drawn
+std::atomic<bool> g_hide{false};
+// a sprite of the title menu's texture: false to leave it out
+bool sprite(const State &s, int needed) {
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    if (!(attr & 0x10u) || !(attr & 0x100u)) return true;  // textured, with UV
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    // a sprite, or one of the two triangles a quad is drawn with (the title menu's are): the box of its vertices and texels
+    int u0 = 1 << 30, u1 = -1, v0 = 1 << 30, x0 = 1 << 30, y0 = 1 << 30, y1 = -(1 << 30);
+    for (int i = 0; i < needed; ++i) {
+        u0 = std::min(u0, static_cast<int>(s.queue[i].u)), u1 = std::max(u1, static_cast<int>(s.queue[i].u)), v0 = std::min(v0, static_cast<int>(s.queue[i].v));
+        x0 = std::min(x0, static_cast<int>(s.queue[i].x)), y0 = std::min(y0, static_cast<int>(s.queue[i].y)), y1 = std::max(y1, static_cast<int>(s.queue[i].y));
+    }
+    const int h = (y1 - y0) / 16;
+    u0 /= 16, v0 /= 16, x0 = (x0 - static_cast<int>(c.xyoffset & 0xFFFFu)) / 16, y0 = (y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) / 16;
+    const Config &cfg = config();
+    if (u0 == cfg.cursor_u && v0 == cfg.cursor_v) {
+        std::lock_guard<std::mutex> hold(g_lock);
+        g_now.frame = trace::g_frame + 1, g_now.cursor_y = y0;
+        return !g_hide.load(std::memory_order_relaxed);
+    }
+    if (u0 == cfg.row_u && (u1 / 16 - u0) > 64) {  // a row: wider than the cursor
+        std::lock_guard<std::mutex> hold(g_lock);
+        if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h;
+    }
+    return true;
+}
+void frame_end() {
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (g_now.frame) g_seen = g_now;
+    g_now = TitleMenuSeen{};
+}
+}  // namespace titlemenu
+
+TitleMenuSeen title_menu_seen() {
+    std::lock_guard<std::mutex> hold(titlemenu::g_lock);
+    return titlemenu::g_seen;
+}
+void title_extra_hide(bool hide) { titlemenu::g_hide.store(hide, std::memory_order_relaxed); }
+
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
     State &s = g_state;
@@ -1014,6 +1074,7 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
                                               static_cast<unsigned>((s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u].alpha >> 32) & 0xFFu));
         draw = false;
     }
+    if (draw && (prim == 6 || (prim >= 3 && prim <= 5)) && titlemenu::config().on && !titlemenu::sprite(s, needed)) [[unlikely]] draw = false;
     if (draw) {
         if (!trace::any() || trace::draw(s, needed)) {
             Vertex squeezed[3];
@@ -1950,6 +2011,7 @@ void vblank(bool start) {
         else {
             trace::frame_start(frame_count());
             wideui::frame_end();
+            titlemenu::frame_end();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
@@ -2171,6 +2233,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kVblank:
             trace::frame_start(h.arg0);
             wideui::frame_end();
+            titlemenu::frame_end();
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
