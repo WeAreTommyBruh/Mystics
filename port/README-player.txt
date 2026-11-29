@@ -10,8 +10,7 @@ Starting
 2. Put it in the disc/ folder next to this program (or drop it onto the program once).
 3. Start Legaia2. The game starts directly at its own boot screens.
 
-Settings (F1, or hold Select and press Start / Guide on a controller, or SETTINGS under
-NEW GAME / CONTINUE on the title screen)
+Settings (F1, or hold Select and press Start / Guide on a controller)
 ------------------------------------------------------------------
   Resolution      640x480, 1280x720, 1920x1080, 2560x1440, 3840x2160 (those your screen
                   can show). The game is drawn at up to 4x its own resolution (896 real
