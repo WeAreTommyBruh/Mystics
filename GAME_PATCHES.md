@@ -105,6 +105,9 @@ Battle tested headless 2026-11-29 (a battle in Hunter's Wood reached from the pl
 Enemy hand cursor pokes out past the left edge (x -12..40), which pinned the leftmost name box to the edge while the others moved in:
 a piece under 64 pixels that pokes out past an edge no longer decides the side. The Arts list is exactly half the width at the right
 edge and was pinned there, away from the command buttons: only an element up to 40 % of the width (Skill GET is 35 %) keeps its side.
+The battle's title banner ("SELECT CHARACTER ACTION", y 13-29) spans the whole width and was left as it is, stretched across a wide
+window: a thin full-width strip away from the top and bottom edges is now a banner and moves into the 4:3 middle with the rest; full-
+width runs that are tall (fades) or along the very top or bottom (the world map's bars) still stay as they are.
 
 ## W5. Any picture shape (Fill window)
 

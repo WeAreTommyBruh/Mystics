@@ -845,7 +845,12 @@ void frame_end() {
     std::vector<int> parent(n);
     for (std::size_t i = 0; i < n; ++i) parent[i] = static_cast<int>(i);
     const auto find = [&](int i) { while (parent[i] != i) i = parent[i] = parent[parent[i]]; return i; };
-    const auto full = [](const Run &r) { return (r.x1 - r.x0) * 10 >= r.width * 9; };
+    // a run over the whole width stays as it is (a fade, a full-screen panel, a bar along the top or bottom edge); a thin one away from
+    // those edges is a banner laid out for the 4:3 picture (the battle's "SELECT CHARACTER ACTION" strip, y 13-29) and moves with the rest
+    const auto full = [](const Run &r) {
+        const bool thin = (r.y1 - r.y0) * 5 <= r.bottom, edge = r.y0 <= 4 || r.y1 >= r.bottom - 4;
+        return (r.x1 - r.x0) * 10 >= r.width * 9 && (!thin || edge);
+    };
     for (std::size_t i = 0; i < n; ++i) {
         if (full(g_runs[i])) continue;
         for (std::size_t j = i + 1; j < n; ++j)
@@ -963,7 +968,10 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     run.x0 = std::min(run.x0, (x0 - ofx) / 16), run.x1 = std::max(run.x1, (x1 - ofx) / 16);
     run.y0 = std::min(run.y0, (y0 - ofy) / 16), run.y1 = std::max(run.y1, (y1 - ofy) / 16);
     if (g_run_anchor == 2) return false;
-    if ((x1 - x0) * 10 >= fw * 9 && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
+    // a primitive over the whole width stays, except a thin banner away from the top and bottom edges (as in frame_end's `full`)
+    const int py0 = (y0 - ofy) / 16, py1 = (y1 - ofy) / 16, lines = sh / 16;
+    const bool banner = (py1 - py0) * 5 <= lines && py0 > 4 && py1 < lines - 4;
+    if ((x1 - x0) * 10 >= fw * 9 && !banner && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
     const float scale = wide_ui_scale();
     const int edge = g_run_anchor < 0 ? ofx : g_run_anchor > 0 ? ofx + fw : ofx + fw / 2;
     for (int i = 0; i < needed; ++i) {
