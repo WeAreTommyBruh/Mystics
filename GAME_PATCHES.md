@@ -48,8 +48,13 @@ frame's own width and format, covering ≥ 90 % of the scissor. Nothing in the g
 The display also averaged each 224-line field with the one before it (the runtime's own deinterlacing, `blit.wgsl` scene() and
 `copy_frame` in gs.cpp), which softened the picture and left ghosts in the same way, so anti-blur seemed to work only with the
 speed-up on (which shows every Nth picture). With Anti-blur on, that averaging is left out as well and each field is shown as it is.
-Consecutive fields measured line for line in the village scene (frames 14101-14109) show no half-line offset, so this does not bob.
 Tested headless 2026-11-29: village frames with anti-blur off are the average of two anti-blur-on fields (95 % of values within 2).
+
+Without that averaging the picture shook: the game draws every other field half a line lower (XYOFFSET y 1936.0 / 1936.5, traced in
+the village), to sit on a TV's interlaced lines, and its 2D read textures half a texel off, which looked soft. With Anti-blur on and the
+display in field mode (SMODE2 INT and FFMD), the runtime leaves that half line out of XYOFFSET (gs.cpp), so every field is drawn in the
+same place. Tested headless 2026-11-29, Lang's room standing still: consecutive frames differed by 1.12 on average (and frames two
+apart by 0) with anti-blur off; with it on, consecutive frames are identical.
 
 ## W3. Full vertical detail for the 224-line fields (inner resolution, no change to the game's code)
 

@@ -1116,7 +1116,13 @@ void write(std::uint32_t reg, std::uint64_t value) {
         load_clut(c.tex0);
         break;
     }
-    case 0x18: case 0x19: s.ctx[reg - 0x18].xyoffset = value; break;
+    case 0x18: case 0x19:
+        // Anti-blur in field mode (SMODE2 INT and FFMD): a game that draws every other field half a line lower, to sit on a TV's
+        // interlaced lines (Legaia 2: OFY 1936.0 / 1936.5), shakes on a PC screen, where both fields are shown in the same place, and
+        // its 2D reads textures half a texel off. The half line is left out, so every field is drawn in the same place.
+        if ((g_smode2 & 3u) == 3u && ps2::anti_blur()) value &= ~(8ull << 32);
+        s.ctx[reg - 0x18].xyoffset = value;
+        break;
     case 0x1A: s.prmodecont = value; break;
     case 0x1B: s.prmode = value; break;
     case 0x1C: s.texclut = value; break;
