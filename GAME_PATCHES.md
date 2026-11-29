@@ -21,7 +21,7 @@ horizontal FOV (Hor+). The bound change widens culling so objects at the new scr
 2D (menus, dialogue, HUD) is expected not to go through these routines and so to be stretched by the 16:9
 display; to be confirmed by test, and fixing it needs separate patches (TODO, see PROGRESS.md).
 
-Implementation: not baked into the ELF. `port/widescreen.toggles` makes eerecomp translate both words at each
+Implementation: not baked into the ELF. `port/legaia2.toggles` makes eerecomp translate both words at each
 address, chosen by the halfword at EE `0x00010000`; the runner (`--aspect-flag 10000`) writes 1 there when
 16:9 is on and 0 otherwise, at every vertical blank. EE `0x00010000` lies in the kernel area the game never
 uses (low RAM pages other than 0x0, 0x1000 and the kernel stack 0x75000–0x7FFFF were all zero after 3,600 frames).
@@ -108,10 +108,28 @@ edge and was pinned there, away from the command buttons: only an element up to 
 
 ## W5. Any picture shape (Fill window)
 
-W1's four instructions are `lui at, <upper half of a float>`. Their toggles (port/widescreen.toggles) now name an IMM_ADDRESS: the
+W1's four instructions are `lui at, <upper half of a float>`. Their toggles (port/legaia2.toggles) now name an IMM_ADDRESS: the
 translation loads the LUI's immediate from EE RAM (eerecomp toggles with a fifth field), and the runner writes those halfwords at
 every vertical blank for the shape the picture is shown at (ps2::display_aspect): 0x10002 = (4/3) / shape (the X scale, 0x3F40 =
 0.75 at 16:9), 0x10004 / 0x10006 = -/+ 320 * shape * 3/4 (the view's edges, 0xC3D5 / 0x43D5 at 16:9). "Fill window" sets the shape to
 the window's (a 1868x978 window: 1.91), so a window wider than 16:9 has no black sides and nothing is stretched.
 
 Status: TESTED headless 2026-11-28 at 1.91:1 (PS2_DISPLAY_ASPECT): the 3D widens (characters keep their size), UI as W4.
+
+## G1. Save anywhere (code toggle, always on)
+
+The field menu (Circle) greys out SAVE away from save points: 0x1AB3EC reads the area flags word at 0x422D28 and, when bit 0 is clear,
+colours the SAVE row 0x404040; pressing Cross on a row of that colour only plays the "not allowed" sound (0x1B933C). In
+`port/legaia2.toggles` the test `andi v0,v0,1` at 0x001AB3F0 is translated as `addiu v0,zero,1` (0x24020001), so SAVE is offered
+everywhere. The second check the game makes there (0x2167C0) is kept. Condition halfword 0x10010, never written, so the word always runs.
+
+Status: TESTED headless 2026-11-29: field menu in Hunter's Wood offers SAVE, the save screen opens, "Save Successful" wrote a new
+Hunter's Wood save to a copy of the player's card, and loading it from the title returns to the forest with control.
+
+## G2. Boss HP bars (code toggle, always on)
+
+The battle HUD draws an enemy's HP bar under its name only when its unit's byte +0x14BB is set (0x234878 `lb v1,0x14bb(v0)`, then
+`beqz`); battle setup sets it to 1 (0x125E4C) and clears it for bosses (0x125E9C). Found by comparing the enemy records of a normal
+battle and the Avalon fight. The load is translated as `addiu v1,zero,1` (0x24030001), so every enemy gets its bar.
+
+Status: TESTED headless 2026-11-29: Avalon's name box shows its HP bar; a normal battle's Select Enemy screen is unchanged.

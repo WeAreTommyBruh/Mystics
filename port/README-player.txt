@@ -54,8 +54,10 @@ settings menu (also kept in userdata/keys.ini).
 
 Saving
 ------
-The game saves to its own memory card file, userdata/saves/legaia2.ps2, from the game's
-own save points and menus, as on the console.
+The game saves to its own memory card file, userdata/saves/legaia2.ps2. Unlike the console,
+SAVE in the field menu (Circle) works anywhere, not only at save points.
+
+Bosses show their HP bar under their name, like other enemies.
 
 Files
 -----

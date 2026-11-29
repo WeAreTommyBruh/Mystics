@@ -7,3 +7,9 @@
 0010FF7C 3C013F40 00010000 1 00010002
 00156E14 3C01C3D5 00010000 1 00010004
 00156E2C 3C0143D5 00010000 1 00010006
+# Always on (GAME_PATCHES.md G1, G2): the halfword at 0x10010 is never written (the kernel area the game does not use), so it stays 0
+# and these words always run.
+# G1 save anywhere: the field menu greys out SAVE unless bit 0 of the area flags at 0x422D28 is set; andi v0,v0,1 -> addiu v0,zero,1
+001AB3F0 24020001 00010010 0
+# G2 boss HP bars: the battle HUD draws an enemy's HP bar only when its unit byte +0x14BB is set (bosses clear it); lb v1,0x14bb(v0) -> addiu v1,zero,1
+00234878 24030001 00010010 0

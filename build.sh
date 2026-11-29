@@ -53,7 +53,7 @@ if [ $windows_host = 0 ]; then
 fi
 
 mkdir -p "$ROOT/analysis"
-( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/widescreen.toggles" "${opts[@]}" ) 2>&1 \
+( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
   | tee "$ROOT/analysis/port-latest.log"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 
