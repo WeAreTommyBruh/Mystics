@@ -41,6 +41,7 @@ struct Settings {
     int display = kWindowed;
     bool vsync = true;
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
+    bool fsr = false;        // FSR 1 in place of the Filtering look (look then keeps Crisp, Soft or Sharp, for when FSR is turned off)
     bool ssaa = false;       // supersampling: the inner resolution at its most (4x) whatever the resolution, averaged down to the window
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
     int volume = 10;         // 0 to 10
@@ -82,6 +83,8 @@ std::string resolution_name(int index);
 int scale_for(int index);
 // the inner resolution the settings ask for: scale_for(resolution), or the most there is with supersampling on
 int inner_scale(const Settings &s);
+// the look the picture is drawn with: FSR (looks 6 and 7) when it is on, else the Filtering look; smooth edges (FXAA) either way
+int effective_look(const Settings &s);
 // The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
 std::vector<int> offered_resolutions();
 

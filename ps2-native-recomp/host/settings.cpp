@@ -136,7 +136,10 @@ void load_settings() {
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
+            // an FSR look in "filter" (written before FSR had a line of its own): FSR on, over Sharp
+            if (g_settings.look >= 6) g_settings.fsr = true, g_settings.look = 4 | (g_settings.look & 1);
         }
+        else if (name == "fsr") g_settings.fsr = value == "on";
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
@@ -195,6 +198,8 @@ int scale_for(int index) {
     return std::min(scale, 4);
 }
 
+int effective_look(const Settings &s) { return s.fsr ? 6 | (s.look & 1) : s.look; }
+
 int inner_scale(const Settings &s) { return s.ssaa ? 4 : scale_for(s.resolution); }
 
 std::vector<int> offered_resolutions() {
@@ -217,6 +222,7 @@ bool save() {
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
+         << "fsr = " << (s.fsr ? "on" : "off") << "\n"
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
@@ -301,7 +307,7 @@ bool prepare(int &argc, char **&argv) {
     ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
     if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(inner_scale(s)));
     if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
-    if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
+    if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(effective_look(s)));
     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
     if (!g_standalone.dev && ps2::os::env("PS2_RECORD").empty()) ps2::os::set_env("PS2_RECORD", "0");  // no pad recordings for players
     if (g_standalone.wide_ui && ps2::os::env("PS2_WIDE_UI").empty()) ps2::os::set_env("PS2_WIDE_UI", "1");
