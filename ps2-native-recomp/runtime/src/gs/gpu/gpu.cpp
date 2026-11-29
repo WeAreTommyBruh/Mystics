@@ -6248,7 +6248,9 @@ bool present(const DisplaySource &src) {
     log.skipped(false);
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off;
+    // Anti-blur leaves out the averaging of the two fields too: it softens the picture and leaves ghosts behind moving things, as the
+    // game's own frame blend does (gs.cpp frame_blend). Speed-up hid it by showing only every Nth picture.
+    const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !ps2::anti_blur();
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);

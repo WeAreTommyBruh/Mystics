@@ -2076,7 +2076,8 @@ bool copy_frame(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uin
         return true;
     }
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
-    const bool blend = (r.smode2 & 3u) == 3u && !weave_off;
+    // Anti-blur leaves this out too: the two fields averaged soften the picture and leave ghosts, as the game's own frame blend does
+    const bool blend = (r.smode2 & 3u) == 3u && !weave_off && !ps2::anti_blur();
     for (std::size_t i = 0; i < rgba.size(); ++i) {
         const std::uint32_t c = rgba[i];
         if (blend) rgba[i] = (c & previous[i]) + (((c ^ previous[i]) & 0xFEFEFEFEu) >> 1);

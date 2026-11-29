@@ -45,6 +45,12 @@ leaves ghosts behind moving things. With Anti-blur on, the runtime leaves that d
 runtime/src/gs/gs.cpp): a textured, blended SPRITE with ALPHA 0x64 (A=0 B=1 C=2 D=1), a texture that is another buffer of the
 frame's own width and format, covering ≥ 90 % of the scissor. Nothing in the game's memory or save states changes; it switches live.
 
+The display also averaged each 224-line field with the one before it (the runtime's own deinterlacing, `blit.wgsl` scene() and
+`copy_frame` in gs.cpp), which softened the picture and left ghosts in the same way, so anti-blur seemed to work only with the
+speed-up on (which shows every Nth picture). With Anti-blur on, that averaging is left out as well and each field is shown as it is.
+Consecutive fields measured line for line in the village scene (frames 14101-14109) show no half-line offset, so this does not bob.
+Tested headless 2026-11-29: village frames with anti-blur off are the average of two anti-blur-on fields (95 % of values within 2).
+
 ## W3. Full vertical detail for the 224-line fields (inner resolution, no change to the game's code)
 
 The fields themselves stay 224 lines: a game patch to draw 448-line frames would need twice the display-buffer memory in the
