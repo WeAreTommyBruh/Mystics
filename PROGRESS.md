@@ -113,7 +113,8 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Widescreen UI | on with 16:9 / Fill window (standalone.ini `wide_ui = 1`), element by element | live (GAME_PATCHES.md W4) | standalone.ini |
 | Speed-up | 2x / 3x / 4x, toggled with F3 or R3 | live | settings.ini |
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
-| Filtering | Crisp, Soft, Sharp (± smooth edges) — the output filter | live | settings.ini |
+| Filtering | Crisp, Soft, Sharp, FSR (FSR 1: EASU + RCAS in blit.wgsl) — the output filter | live | settings.ini |
+| Anti-aliasing | Off / FXAA (the look's smooth edges) / SSAA (inner resolution 4x whatever the resolution) / SSAA + FXAA | live | settings.ini (`filter`, `ssaa`) |
 | Text and menus | Soft / Sharp / Sharpest (2D upscale filter) | next start | settings.ini |
 | Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
 | Keyboard and mouse controls | rebinding page | live | keys.ini |
@@ -127,3 +128,7 @@ with portable `git am`-able patches against the upstream commit it was vendored 
 
 - `2471b20` `--aspect-flag ADDR` (runner) and `port.sh --toggles FILE`: run-time switchable code patches.
 - `dfc8fb3` standalone game mode (`host/settings.*`), player layout of the quick menu, live VSync, `$ORIGIN` run path.
+
+- 2026-11-29 FSR / FXAA / SSAA: blit.wgsl compiled and run in a window (village, 1x inner resolution, 960x720): with Sharp the new shader
+  gives the same pixels as before (PS2_BLIT_CHECK: 0 of 691,200 differ); FSR draws slanted edges as smooth lines where Sharp shows
+  steps. SSAA: standalone start at 1280x720 uses inner scale 3 without it and 4 with it. Not yet tried by a player in a window.

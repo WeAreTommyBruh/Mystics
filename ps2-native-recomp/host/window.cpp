@@ -925,6 +925,15 @@ void toggle_speedup() {
 
 // --- the settings menu of a standalone game (host/settings.hpp): what it shows, and what its entries change ---
 
+// the inner resolution the settings ask for (Resolution, and SSAA), used at once
+void apply_inner_scale(const pcsettings::Settings &s) {
+    const int scale = pcsettings::inner_scale(s);
+    if (scale != static_cast<int>(ps2::video_scale())) {
+        ps2::set_video_scale(static_cast<std::uint32_t>(scale));
+        g_scale_now = g_scale_next = scale;
+    }
+}
+
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
     v.resolution = pcsettings::resolution_name(s.resolution);
@@ -936,6 +945,11 @@ void player_values(quickmenu::Values &v) {
     v.anti_blur = s.anti_blur;
     v.speedup = s.speedup;
     v.renderer = pcsettings::renderer_label(s.renderer);
+    v.look = keymap::look_name(g_look & ~1);  // smooth edges is shown under Anti-aliasing
+    v.antialias = std::string(s.ssaa ? "SSAA" : "") + (s.ssaa && (g_look & 1) ? " + " : "") + ((g_look & 1) ? "FXAA" : "");
+    if (v.antialias.empty()) v.antialias = "Off";
+    // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
+    if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.sharp_next = g_sharp_next;
     v.controller.clear();
@@ -1011,11 +1025,7 @@ void player_command(quickmenu::Command c, int step) {
         const auto at = std::find(offered.begin(), offered.end(), s.resolution);
         const int index = at == offered.end() ? 0 : static_cast<int>(at - offered.begin());
         s.resolution = offered[static_cast<std::size_t>(cycle(index, static_cast<int>(offered.size())))];
-        const int scale = pcsettings::scale_for(s.resolution);
-        if (scale != static_cast<int>(ps2::video_scale())) {
-            ps2::set_video_scale(static_cast<std::uint32_t>(scale));
-            g_scale_now = g_scale_next = scale;
-        }
+        apply_inner_scale(s);
         apply_display_settings();
         break;
     }
@@ -1043,10 +1053,21 @@ void player_command(quickmenu::Command c, int step) {
         apply_vsync();
         break;
     case Command::look:
-        g_look = cycle(g_look, keymap::kLookCount);
+        // Filtering goes through Crisp, Soft, Sharp and FSR (looks 0, 2, 4, 6); smooth edges (bit 0) is Anti-aliasing's FXAA and stays
+        g_look = cycle(g_look / 2, keymap::kLookCount / 2) * 2 + (g_look & 1);
         s.look = g_look;
         ps2::set_video_options(static_cast<std::uint32_t>(g_look));
         break;
+    case Command::antialias: {
+        // Off -> FXAA -> SSAA -> SSAA + FXAA: FXAA is the look's smooth edges (bit 0), SSAA the inner resolution at its most
+        const int at = cycle((g_look & 1) + (s.ssaa ? 2 : 0), 4);
+        g_look = (g_look & ~1) | (at & 1);
+        s.look = g_look;
+        s.ssaa = at >= 2;
+        ps2::set_video_options(static_cast<std::uint32_t>(g_look));
+        apply_inner_scale(s);
+        break;
+    }
     case Command::sharp_2d:
         // the 2D filter is read when the graphics start: the menu shows the choice, the next start uses it
         g_sharp_next = cycle(g_sharp_next, 3);
@@ -1262,7 +1283,7 @@ void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer ||
-                            c == Command::anti_blur || c == Command::speedup)) {
+                            c == Command::anti_blur || c == Command::speedup || c == Command::antialias)) {
         player_command(c, step);
         menu_paint();
         return;
@@ -1316,7 +1337,7 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::speedup:
+    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
@@ -2090,7 +2111,7 @@ bool open_window(bool fullscreen) {
     if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
             if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;
-        if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
+        if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges, fsr, fsr_edges or 0 to 7, ignored\n", word.c_str());
     }
     load_keys();
     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read

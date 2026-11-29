@@ -137,6 +137,7 @@ void load_settings() {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
         }
+        else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
         else if (name == "anti_blur") g_settings.anti_blur = value != "off";
@@ -194,6 +195,8 @@ int scale_for(int index) {
     return std::min(scale, 4);
 }
 
+int inner_scale(const Settings &s) { return s.ssaa ? 4 : scale_for(s.resolution); }
+
 std::vector<int> offered_resolutions() {
     std::vector<int> offered;
     SDL_DisplayMode desktop{};
@@ -214,6 +217,7 @@ bool save() {
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
+         << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
@@ -295,7 +299,7 @@ bool prepare(int &argc, char **&argv) {
     // what the window and the graphics read when they start
     const Settings &s = g_settings;
     ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
-    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(scale_for(s.resolution)));
+    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(inner_scale(s)));
     if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
     if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(s.look));
     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");

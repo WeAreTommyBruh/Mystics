@@ -237,13 +237,127 @@ fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     return sum / f32(n.x * n.y);
 }
 
+// FSR 1 (bits 1 and 2 together): AMD FidelityFX Super Resolution 1, its two passes in one. EASU enlarges with a 12-tap kernel (a
+// Lanczos-like lobe) stretched along the edge it finds from the brightness of the source pixels around the position, clamped to the
+// four nearest so it does not ring; RCAS then sharpens, by an amount limited so that no colour leaves the range of its neighbours. The
+// algorithm follows AMD's published FSR 1 (ffx_fsr1.h, MIT licence), written again here for one shader: RCAS reads its four
+// neighbours as EASU results one screen pixel away (the separate RCAS pass of the original reads them from EASU's picture).
+fn fsr_luma(c: vec3<f32>) -> f32 { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+
+// one quarter of EASU's direction and length analysis, around the source pixel with luma lc (la above, lb left, ld right, le below)
+fn easu_set(dir: ptr<function, vec2<f32>>, len: ptr<function, f32>, w: f32, la: f32, lb: f32, lc: f32, ld: f32, le: f32) {
+    let dc = ld - lc;
+    let cb = lc - lb;
+    var lx = max(abs(dc), abs(cb));
+    lx = select(1.0 / lx, 0.0, lx == 0.0);
+    let dir_x = ld - lb;
+    lx = clamp(abs(dir_x) * lx, 0.0, 1.0);
+    let ec = le - lc;
+    let ca = lc - la;
+    var ly = max(abs(ec), abs(ca));
+    ly = select(1.0 / ly, 0.0, ly == 0.0);
+    let dir_y = le - la;
+    ly = clamp(abs(dir_y) * ly, 0.0, 1.0);
+    *dir = *dir + vec2<f32>(dir_x, dir_y) * w;
+    *len = *len + (lx * lx + ly * ly) * w;
+}
+
+fn easu_tap(acc: ptr<function, vec4<f32>>, off: vec2<f32>, dir: vec2<f32>, len2: vec2<f32>, lob: f32, clp: f32, c: vec3<f32>) {
+    var v = vec2<f32>(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len2;
+    let d2 = min(v.x * v.x + v.y * v.y, clp);
+    var wb = 0.4 * d2 - 1.0;
+    var wa = lob * d2 - 1.0;
+    wb = wb * wb;
+    wa = wa * wa;
+    wb = 1.5625 * wb - 0.5625;
+    let w = wb * wa;
+    *acc = *acc + vec4<f32>(c * w, w);
+}
+
+fn easu(uv: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(f32(blit.width), f32(blit.height));
+    let p = uv * size - 0.5;
+    let fp = floor(p);
+    let pp = p - fp;
+    let x = i32(fp.x);
+    let y = i32(fp.y);
+    let b = scene_texel(x, y - 1);
+    let c = scene_texel(x + 1, y - 1);
+    let e = scene_texel(x - 1, y);
+    let f = scene_texel(x, y);
+    let g = scene_texel(x + 1, y);
+    let h = scene_texel(x + 2, y);
+    let i = scene_texel(x - 1, y + 1);
+    let j = scene_texel(x, y + 1);
+    let k = scene_texel(x + 1, y + 1);
+    let l = scene_texel(x + 2, y + 1);
+    let n = scene_texel(x, y + 2);
+    let o = scene_texel(x + 1, y + 2);
+    let bl = fsr_luma(b); let cl = fsr_luma(c); let el = fsr_luma(e); let fl = fsr_luma(f); let gl = fsr_luma(g); let hl = fsr_luma(h);
+    let il = fsr_luma(i); let jl = fsr_luma(j); let kl = fsr_luma(k); let ll = fsr_luma(l); let nl = fsr_luma(n); let ol = fsr_luma(o);
+    var dir = vec2<f32>(0.0);
+    var len = 0.0;
+    easu_set(&dir, &len, (1.0 - pp.x) * (1.0 - pp.y), bl, el, fl, gl, jl);
+    easu_set(&dir, &len, pp.x * (1.0 - pp.y), cl, fl, gl, hl, kl);
+    easu_set(&dir, &len, (1.0 - pp.x) * pp.y, fl, il, jl, kl, nl);
+    easu_set(&dir, &len, pp.x * pp.y, gl, jl, kl, ll, ol);
+    let dir2 = dir * dir;
+    var dir_r = dir2.x + dir2.y;
+    let flat = dir_r < 1.0 / 32768.0;
+    dir_r = select(inverseSqrt(dir_r), 1.0, flat);
+    dir = select(dir * dir_r, vec2<f32>(1.0, 0.0), flat);
+    len = len * 0.5;
+    len = len * len;
+    let stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
+    let len2 = vec2<f32>(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    let lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+    let clp = 1.0 / lob;
+    var acc = vec4<f32>(0.0);
+    easu_tap(&acc, vec2<f32>(0.0, -1.0) - pp, dir, len2, lob, clp, b);
+    easu_tap(&acc, vec2<f32>(1.0, -1.0) - pp, dir, len2, lob, clp, c);
+    easu_tap(&acc, vec2<f32>(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
+    easu_tap(&acc, vec2<f32>(0.0, 1.0) - pp, dir, len2, lob, clp, j);
+    easu_tap(&acc, vec2<f32>(0.0, 0.0) - pp, dir, len2, lob, clp, f);
+    easu_tap(&acc, vec2<f32>(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
+    easu_tap(&acc, vec2<f32>(1.0, 1.0) - pp, dir, len2, lob, clp, k);
+    easu_tap(&acc, vec2<f32>(2.0, 1.0) - pp, dir, len2, lob, clp, l);
+    easu_tap(&acc, vec2<f32>(2.0, 0.0) - pp, dir, len2, lob, clp, h);
+    easu_tap(&acc, vec2<f32>(1.0, 0.0) - pp, dir, len2, lob, clp, g);
+    easu_tap(&acc, vec2<f32>(1.0, 2.0) - pp, dir, len2, lob, clp, o);
+    easu_tap(&acc, vec2<f32>(0.0, 2.0) - pp, dir, len2, lob, clp, n);
+    let lo = min(min(f, g), min(j, k));
+    let hi = max(max(f, g), max(j, k));
+    return min(hi, max(lo, acc.rgb / max(acc.a, 1e-6)));
+}
+
+// RCAS: the sharpening FSR 1 follows EASU with, at its usual strength (0.2 stops)
+const RCAS_SHARPNESS: f32 = 0.2;
+fn fsr_scene(uv: vec2<f32>) -> vec3<f32> {
+    let px = 1.0 / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
+    let e = easu(uv);
+    let b = easu(uv - vec2<f32>(0.0, px.y));
+    let d = easu(uv - vec2<f32>(px.x, 0.0));
+    let f = easu(uv + vec2<f32>(px.x, 0.0));
+    let h = easu(uv + vec2<f32>(0.0, px.y));
+    let mn4 = min(min(b, d), min(f, h));
+    let mx4 = max(max(b, d), max(f, h));
+    let hit_min = mn4 / max(4.0 * mx4, vec3<f32>(1e-6));
+    let hit_max = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3<f32>(-1e-6));
+    let lobe3 = max(-hit_min, hit_max);
+    let lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * exp2(-RCAS_SHARPNESS);
+    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
         return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
     }
-    if ((blit.options & 4u) != 0u) {
+    if ((blit.options & 6u) == 6u) {
+        c = fsr_scene(in.uv);
+        if ((blit.options & 1u) != 0u) { c = c + (edge_aa(in.uv, scene(in.uv)) - scene(in.uv)); }
+    } else if ((blit.options & 4u) != 0u) {
         c = sharp_scene(in.uv, (blit.options & 1u) != 0u);
     } else {
         c = scene(in.uv);

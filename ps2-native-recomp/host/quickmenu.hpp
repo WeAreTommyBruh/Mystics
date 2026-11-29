@@ -18,7 +18,7 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur, speedup
+    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur, speedup, antialias
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -37,7 +37,7 @@ struct Values {
     std::vector<KeyRow> key_rows;
     std::string key_note;
     // the settings menu (player layout)
-    std::string resolution, display_mode, controller, renderer;  // renderer: the setting, with a note when it waits for the next start
+    std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
     bool widescreen = false, fill = false, vsync = false, anti_blur = false;
     int volume = 10;
     int speedup = 4;

@@ -31,7 +31,11 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
                   releases, x64) placed beside Legaia2.exe.
   Anti-blur       On: removes the blur the game adds for TVs (it blends the previous frame
                   over each new one), for a sharper picture without ghosting. Off: as on PS2.
-  Filtering       how the picture is smoothed onto your screen
+  Filtering       how the picture is enlarged onto your screen: Crisp, Soft, Sharp, or FSR
+                  (AMD FidelityFX Super Resolution 1: edge-aware upscaling plus sharpening)
+  Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (draws the game at 4x its resolution
+                  and shrinks it to your screen; from 1080p up the game is already drawn at
+                  4x, the most there is), or SSAA + FXAA
   Text and menus  sharpness of 2D art at higher resolutions (used from the next start)
   Volume
   Speed-up        2x, 3x or 4x: how fast F3 (or clicking the right stick, R3, on a controller)

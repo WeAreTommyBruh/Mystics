@@ -40,7 +40,8 @@ struct Settings {
     bool fill = true;        // with widescreen: the picture takes the window's own shape (the 3D view widens to it), not exactly 16:9
     int display = kWindowed;
     bool vsync = true;
-    int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft
+    int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
+    bool ssaa = false;       // supersampling: the inner resolution at its most (4x) whatever the resolution, averaged down to the window
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
     int volume = 10;         // 0 to 10
     int renderer = kRendererAuto;
@@ -79,6 +80,8 @@ std::string resolution_name(int index);
 // The inner resolution (a whole multiple of the PS2's, 1 to 4: KNOWN_ISSUES B1) for a resolution: the smallest that draws at least 9/10
 // of its lines, counted in the lines the game really draws (render_lines). Legaia 2 draws 224: 480 lines -> 2, 720 -> 3, 1080 and up -> 4.
 int scale_for(int index);
+// the inner resolution the settings ask for: scale_for(resolution), or the most there is with supersampling on
+int inner_scale(const Settings &s);
 // The resolutions the menu offers: those that fit the desktop the window is on (all when it cannot be asked), the setting's own always
 std::vector<int> offered_resolutions();
 
