@@ -14,25 +14,26 @@ Mystics is a fan-project static recomp of Legaia 2: Duel Saga made with [ps2-nat
 - NOTE: Windows build has been tested through wine on debian 13.
 
 # How to Setup?
-No game files or built game are uploaded here. You build the game yourself from your own legal copy of the USA disc (SLUS-20414). The build runs on Linux (Windows players can build it on Linux or WSL and copy the Windows version over).
+No game files or built game are uploaded here. You build the game yourself from your own legal copy of the USA disc (SLUS-20414).
 
-- Install what the build needs (Debian/Ubuntu):
+1. Download this repo (`git clone https://github.com/WeAreTommyBruh/Mystics.git`, or the source zip from the release).
+2. Put your disc image (`.iso`) in the `disc` folder.
+3. Run the build script for your system. It takes about 10-30 mins depending on your pc.
+4. When it finishes the game is in the root of the folder: run `Legaia2` (Linux) or `Legaia2.exe` (Windows).
+
+### Linux
+Install what the build needs (Debian/Ubuntu):
 ```bash
 sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full libx11-dev libxext-dev libwayland-dev libxkbcommon-dev libpulse-dev libasound2-dev libudev-dev
 ```
-- Download the source and build it from your disc image. This takes about 10-30 mins to finish depending on your pc.
+Then run:
 ```bash
-git clone https://github.com/WeAreTommyBruh/Mystics.git
-cd Mystics
-./build.sh "/path/to/Legaia 2 - Duel Saga (USA).iso"
-./package.sh
+./build.sh
 ```
-- The game ends up in `dist/Legaia2-linux/`. Put your disc image in its `disc` folder then run `Legaia2`.
-- For the Windows version run these after `./build.sh`, then copy `dist/Legaia2-windows/` to your windows pc and put your disc image in its `disc` folder:
-```bash
-./build-windows.sh
-./package.sh --windows
-```
+
+### Windows
+Double-click `build-windows.bat`. The first time it installs what the build needs with winget (llvm-mingw, CMake, Ninja, Python, Git for Windows, 7-Zip), then builds the game.
+
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
 # What about other versions?

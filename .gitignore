@@ -62,3 +62,16 @@ __pycache__/
 *.pyc
 .DS_Store
 /.claude/
+
+# --- The game build.sh puts in this folder (a built game is the game's code: never committed) ---
+/disc/*
+!/disc/PUT_YOUR_ISO_HERE.txt
+/Legaia2
+/Legaia2.exe
+/libSDL2-2.0.so.0
+/SDL2.dll
+/dxcompiler.dll
+/dxil.dll
+/standalone.ini
+/LICENSES/
+/userdata/

@@ -1,38 +1,111 @@
 #!/usr/bin/env bash
 # One-step build of the Legaia 2: Duel Saga (USA, SLUS-20414) native port.
 #
-#   ./build.sh [path/to/Legaia 2 - Duel Saga (USA).iso] [extra port.sh options]
+#   ./build.sh                 # uses the disc image you put in disc/
+#   ./build.sh path/to.iso     # or names one
+#   ./build.sh --windows       # (Linux) also cross-builds Legaia2.exe from the same translation
 #
 # Uses the user's own disc image; nothing from the game is shipped. Steps:
-#   1. builds SDL2 into deps/ if missing (no root needed)
-#   2. builds the PS2-Native-Recomp translator tools
-#   3. runs ps2-native-recomp/scripts/port.sh: extract SLUS_204.14, translate the
-#      EE code to C++, explore headless to find code the static pass missed,
-#      compile recorded VU programs, build the native runner
+#   1. builds SDL2 into deps/ if missing (Linux, no root needed)
+#   2. runs ps2-native-recomp/scripts/port.sh: builds the translator tools, extracts SLUS_204.14,
+#      translates the EE code to C++, explores headless to find code the static pass missed,
+#      compiles recorded VU programs, builds the native runner
+#   3. puts the game in this folder: Legaia2 (Legaia2.exe on Windows) next to disc/, ready to start
+# On Windows this runs in Git Bash; build-windows.bat installs what it needs and starts it.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-ISO="${1:-$ROOT/Legaia 2 - Duel Saga (USA).iso}"
-[ $# -gt 0 ] && shift
-[ -f "$ISO" ] || { echo "disc image not found: $ISO" >&2; exit 1; }
+R="$ROOT/ps2-native-recomp"
+windows_host=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows_host=1 ;; esac
 
-. "$ROOT/env.sh"
+ISO="" cross=0 opts=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --windows) cross=1 ;;
+    -*) opts+=("$1") ;;
+    *) if [ -z "$ISO" ] && [ -f "$1" ]; then ISO="$1"; else opts+=("$1"); fi ;;
+  esac
+  shift
+done
+if [ -z "$ISO" ]; then
+  for f in "$ROOT"/disc/*.iso "$ROOT"/disc/*.ISO; do [ -f "$f" ] && { ISO="$f"; break; }; done
+fi
+[ -n "$ISO" ] || { echo "No disc image found: put the .iso of your own Legaia 2: Duel Saga (USA) disc in $ROOT/disc/" >&2; exit 1; }
+[ $cross = 0 ] || [ $windows_host = 0 ] || { echo "--windows is for Linux; on Windows, build-windows.bat builds Legaia2.exe" >&2; exit 2; }
 
-[ -f "$ROOT/ps2-native-recomp/scripts/port.sh" ] || {
+[ -f "$R/scripts/port.sh" ] || {
   echo "ps2-native-recomp/ is missing or incomplete: did the clone/checkout come through fully?" >&2
   exit 1
 }
 
-if [ ! -f "$ROOT/deps/sdl2/lib/cmake/SDL2/SDL2Config.cmake" ]; then
-  ver=2.32.10
-  mkdir -p "$ROOT/deps/src"
-  ( cd "$ROOT/deps/src"
-    [ -f "SDL2-$ver.tar.gz" ] || curl -fsSL -o "SDL2-$ver.tar.gz" "https://github.com/libsdl-org/SDL/releases/download/release-$ver/SDL2-$ver.tar.gz"
-    rm -rf "SDL2-$ver" sdl-build && tar xzf "SDL2-$ver.tar.gz"
-    CC=gcc CXX=g++ cmake -S "SDL2-$ver" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX="$ROOT/deps/sdl2" -DSDL_STATIC=OFF -DSDL_TEST=OFF > sdl-cfg.log
-    ninja -C sdl-build install > sdl-build.log )
+if [ $windows_host = 0 ]; then
+  . "$ROOT/env.sh"
+  if [ ! -f "$ROOT/deps/sdl2/lib/cmake/SDL2/SDL2Config.cmake" ]; then
+    ver=2.32.10
+    mkdir -p "$ROOT/deps/src"
+    ( cd "$ROOT/deps/src"
+      [ -f "SDL2-$ver.tar.gz" ] || curl -fsSL -o "SDL2-$ver.tar.gz" "https://github.com/libsdl-org/SDL/releases/download/release-$ver/SDL2-$ver.tar.gz"
+      rm -rf "SDL2-$ver" sdl-build && tar xzf "SDL2-$ver.tar.gz"
+      CC=gcc CXX=g++ cmake -S "SDL2-$ver" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$ROOT/deps/sdl2" -DSDL_STATIC=OFF -DSDL_TEST=OFF > sdl-cfg.log
+      ninja -C sdl-build install > sdl-build.log )
+  fi
 fi
 
-cd "$ROOT/ps2-native-recomp"
 mkdir -p "$ROOT/analysis"
-PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/widescreen.toggles" "$@" 2>&1 | tee "$ROOT/analysis/port-latest.log"
+( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/widescreen.toggles" "${opts[@]}" ) 2>&1 \
+  | tee "$ROOT/analysis/port-latest.log"
+[ "${PIPESTATUS[0]}" = 0 ] || exit 1
+
+# Linux only: the same translation compiled for Windows with llvm-mingw. The toolchain and the Windows builds of SDL2 and
+# wgpu-native are fetched by fetch_win_cross.sh, each checked against a pinned SHA-256. No AVX2: the program is meant to run
+# on other PCs than the one that built it (PS2_AVX2=1 adds it).
+if [ $cross = 1 ]; then
+  sh "$R/scripts/fetch_win_cross.sh" > /dev/null
+  flags="-ffp-contract=off"
+  [ "${PS2_AVX2:-0}" = 1 ] && flags="-mavx2 $flags"
+  out="$R/build/win-legaia2"
+  if [ ! -f "$out/build.ninja" ] || [ "$(cat "$out/.flags" 2> /dev/null)" != "$flags" ]; then
+    # the Linux build's settings (env.sh) must not leak into a Windows build: no Linux SDL2, no host compiler
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS -u CMAKE_PREFIX_PATH \
+      cmake -S "$R" -B "$out" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$R/cmake/mingw-cross.cmake" -DPS2_MINGW_ROOT="$R/third_party/llvm-mingw" \
+      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=$flags" -DPS2_GENERATED="$R/generated/legaia2" \
+      -DPS2_WGPU_DIR="$R/third_party/wgpu-native-win" -DCMAKE_PREFIX_PATH="$R/third_party/sdl2" > "$out.cmake.log" 2>&1 \
+      || { tail -20 "$out.cmake.log"; echo "cmake failed (log: $out.cmake.log)" >&2; exit 1; }
+    echo "$flags" > "$out/.flags"
+  fi
+  env -u CC -u CXX ninja -C "$out" -j"${PS2_JOBS:-6}" ps2run > "$out.ninja.log" 2>&1 \
+    || { tail -30 "$out.ninja.log"; echo "the Windows build failed (log: $out.ninja.log)" >&2; exit 1; }
+fi
+
+# Put the game in this folder: the program (ps2run with standalone.ini beside it starts the game directly and finds the disc
+# image in disc/), SDL2 beside it, and the licence notices. The player's userdata/ (settings, keys, memory card, logs) stays.
+# The program holds code translated from the game's own program: it is for the owner of the disc only (README.md).
+install_game() {  # $1 = linux|windows, $2 = build folder
+  local exe=Legaia2 src="$2/ps2run"
+  [ "$1" = windows ] && { exe=Legaia2.exe; src="$src.exe"; }
+  [ -f "$src" ] || { echo "no game program in $2" >&2; exit 1; }
+  if pgrep -f "$ROOT/$exe" > /dev/null 2>&1; then echo "$ROOT/$exe is running: close the game first" >&2; exit 1; fi
+  cp "$src" "$ROOT/$exe"
+  if [ "$1" = linux ]; then
+    cp -L "$ROOT/deps/sdl2/lib/libSDL2-2.0.so.0" "$ROOT/"
+    strip "$ROOT/$exe" 2> /dev/null || true
+  else
+    cp "$2/SDL2.dll" "$ROOT/"
+    # Microsoft's DXC, when a native Windows build fetched it (setup.sh), lets the Renderer setting use Direct3D 12
+    [ $windows_host = 0 ] || cp "$R"/third_party/dxc/{dxcompiler,dxil}.dll "$ROOT/" 2> /dev/null || true
+  fi
+  echo "game program: $ROOT/$exe"
+}
+cp "$ROOT/port/standalone.ini" "$ROOT/standalone.ini"
+mkdir -p "$ROOT/disc" "$ROOT/LICENSES"
+cp "$R/LICENSE" "$ROOT/LICENSES/ps2-native-recomp-MIT.txt"
+cp "$R/runtime/src/ipu/NOTICE" "$ROOT/LICENSES/mpeg-vlc-tables-NOTICE.txt" 2> /dev/null || true
+cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$ROOT/LICENSES/SDL2-zlib.txt" 2> /dev/null || \
+  cp "$R/third_party/sdl2/share/licenses/SDL2/LICENSE.txt" "$ROOT/LICENSES/SDL2-zlib.txt" 2> /dev/null || true
+# wgpu-native's release archive carries no license file: its texts (and those of the webgpu.h headers compiled into the
+# program) are kept in port/licenses/, taken from the wgpu-native v29.0.1.1 and webgpu-headers repositories
+cp "$ROOT"/port/licenses/*.txt "$ROOT/LICENSES/"
+if [ $windows_host = 1 ]; then install_game windows "$R/build/native-legaia2"; else install_game linux "$R/build/native-legaia2"; fi
+[ $cross = 0 ] || install_game windows "$R/build/win-legaia2"
+echo "Done. Start the game with $([ $windows_host = 1 ] && echo Legaia2.exe || echo ./Legaia2) in $ROOT (your disc image stays in disc/)."

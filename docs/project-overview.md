@@ -16,14 +16,14 @@ processor code to C++ once, ahead of time, instead of emulating it while you pla
 - **No game code or data of any kind.** No disc image, no extracted executable, no C++
   translated from the game's code, no built game program, no save data, no screenshots or
   recordings of the game running. All of that is produced locally by the scripts here, from your
-  own disc image, and `.gitignore` keeps it all out of git (`/analysis/`, `/dist/`,
+  own disc image, and `.gitignore` keeps it all out of git (`/analysis/`, `/dist/`, the built game in the root folder,
   `/screenshots/`, `*.iso`, `ps2-native-recomp/{games,generated,build}/`, memory cards, states).
 - **`ps2-native-recomp/`** — a vendored copy of the open-source recompiler/runtime this project is
   built on (MIT), with a handful of small, game-independent additions made here (a standalone
   game mode, a settings menu, a renderer choice, an anti-blur option). See
   [docs/ps2-native-recomp-changes/](ps2-native-recomp-changes/) for exactly what changed and
   where it came from.
-- **Our own build scripts, docs and the game's patch data** — `build.sh`, `package.sh`, `env.sh`,
+- **Our own build scripts, docs and the game's patch data** — `build.sh`, `build-windows.bat`, `env.sh`,
   `port/` (a handful of memory addresses and replacement values: the same kind of thing PCSX2's
   own public widescreen-patch database ships, not the game's own code), and the project's working
   notes (`PROGRESS.md`, `KNOWN_ISSUES.md`, `GAME_PATCHES.md`).
@@ -32,25 +32,28 @@ processor code to C++ once, ahead of time, instead of emulating it while you pla
 
 You need your own legally obtained copy of **Legaia 2: Duel Saga (USA)**, as a disc image (`.iso`).
 
+Put the `.iso` in `disc/`, then:
+
 ```bash
-./build.sh "/path/to/Legaia 2 - Duel Saga (USA).iso"   # translate + build (about 10-30 minutes)
-./package.sh                                            # -> dist/Legaia2-<linux|windows>/
+./build.sh             # Linux: translate + build (about 10-30 minutes)
+./build.sh --windows   # Linux: the same, plus Legaia2.exe cross-compiled with llvm-mingw
 ```
 
-`build.sh` builds its own SDL2 into `deps/` on first run (no root needed) and the translator
-tools, then runs `ps2-native-recomp/scripts/port.sh` to extract the boot executable, translate
-its code to C++, explore the game headless to find anything the static pass missed, and build the
-native runner. `package.sh` then assembles a standalone game folder: a program that starts the
-game directly (no disc image or extracted files shipped with it — you drop your own `.iso` into
-its `disc/` folder), with its own settings menu (resolution up to 4K, 16:9/4:3, display mode,
-VSync, renderer, anti-blur, filtering, volume, key bindings). See
-[port/README-player.txt](../port/README-player.txt) for the player-facing instructions that ship
-with it, and [PROGRESS.md](../PROGRESS.md) for what's been tested so far.
+On Windows, `build-windows.bat` installs the toolchain with winget (llvm-mingw, CMake, Ninja, Python,
+Git for Windows, 7-Zip) and runs the same `build.sh` in Git Bash.
 
-For Windows, after `./build.sh`: `./build-windows.sh && ./package.sh --windows` cross-compiles the
-same translation into `dist/Legaia2-windows/` (Legaia2.exe + SDL2.dll), on Linux, with the
-framework's pinned llvm-mingw toolchain. It renders with Vulkan unless Microsoft's DXC
-(`dxcompiler.dll`) is put beside the program, which isn't shipped because of its licence terms.
+`build.sh` builds its own SDL2 into `deps/` on first run on Linux (no root needed), then runs
+`ps2-native-recomp/scripts/port.sh` to build the translator tools, extract the boot executable, translate
+its code to C++, explore the game headless to find anything the static pass missed, and build the
+native runner. It then puts the game in the repo's root folder: `Legaia2` (or `Legaia2.exe`), SDL2,
+`standalone.ini` and `LICENSES/`. The program starts the game directly, finds the `.iso` in `disc/`, keeps
+settings and saves in `userdata/`, and has its own settings menu (resolution up to 4K, 16:9/4:3, display mode,
+VSync, renderer, anti-blur, filtering, volume, key bindings). See
+[port/README-player.txt](../port/README-player.txt) for the player-facing instructions, and
+[PROGRESS.md](../PROGRESS.md) for what's been tested so far.
+
+The cross-compiled Windows program renders with Vulkan unless Microsoft's DXC (`dxcompiler.dll`) is
+beside it; a native Windows build fetches DXC itself and puts it there.
 
 The underlying framework also builds natively on Windows with `llvm-mingw`; see
 `ps2-native-recomp/README.md` for the full list of requirements if building outside the

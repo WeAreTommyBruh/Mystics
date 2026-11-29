@@ -1,0 +1,1 @@
+Put the disc image (.iso) of your own Legaia 2: Duel Saga (USA, SLUS-20414) here, then run build.sh (Linux) or build-windows.bat (Windows).

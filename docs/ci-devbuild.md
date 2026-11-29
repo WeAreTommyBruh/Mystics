@@ -36,8 +36,8 @@ That's it — the next push to `main` runs the workflow.
 
 ## What this uploads
 
-Nothing, as this repo is set up. The workflow zips `dist/Legaia2-<platform>/` (the standalone game
-folder `package.sh` makes) and would attach it to a `devbuild-latest` pre-release, but the
+Nothing, as this repo is set up. The workflow zips the game `build.sh --windows` puts in the
+repo root (Linux and Windows programs) and would attach it to a `devbuild-latest` pre-release, but the
 repository variable `PUBLISH_DEVBUILD` is set to `false`, so it stops before uploading. A built game
 contains the game's code translated to C++ (the recompiler's own README says a built program
 "belong[s] to the game's owners"), so it must not be put on GitHub, above all in a public repo.

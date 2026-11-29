@@ -30,7 +30,8 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   it cannot continue there. Mitigation: more exploring runs (battles, world map, later chapters) before a build is handed out.
 - Logs are still named `ps2run_<date>.log` (in userdata/logs/).
 - The settings menu and live changes have been verified offline and headless only, not yet in a real window (2026-11-28).
-- The Windows build is cross-compiled on Linux (build-windows.sh) and tested under Wine only, not on a real Windows PC yet.
+- The Windows build is tested under Wine only (cross-compiled on Linux with `build.sh --windows`), not on a real Windows PC yet.
+  `build-windows.bat` (native build on Windows) has not been run on Windows yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
 - Renderer = Software draws at 1x only: the C++ GS has no upscaling, so Resolution then only sets the window size.
