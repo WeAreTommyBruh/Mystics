@@ -92,6 +92,9 @@ struct Options {
 
 extern Options g_options;
 
+// Write two gameplay toggle halfwords at vertical blank, starting at a word-aligned EE RAM address.
+void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape);
+
 struct ThreadContext {
     Reg128 r[32];
     Reg128 hi, lo;

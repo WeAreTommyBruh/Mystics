@@ -27,6 +27,26 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
+## Gameplay settings
+
+Open **Settings** to switch **Random encounters** off or **Always escape** on. Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
+
+## HD texture packs
+
+Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
+
+### Convert a PCSX2 texture pack
+
+Install Pillow for Python, then run:
+
+```sh
+python3 port/map-textures.py "path/to/replacements/pack" "path/to/PCSX2/dumps" "path/to/native-dump/textures_index.tsv" converted-pack
+```
+
+Enable texture dumping in PCSX2 to capture the original PNGs. For the native game, launch with `PS2_TEX_DUMP=path/to/native-dump ./Legaia2 --dev`. Visit the same areas in both games with replacement loading disabled. You can pass several native index files before the output folder and repeat `--extra-pcsx2-dumps PATH` to search additional original dump folders.
+
+The converter matches the visible pixels of original dumps and writes the compatible replacements and index into a new directory. Read `mapping-report.tsv` for missing originals, unmatched textures, and conflicting replacements. Copy the converted PNGs and index into `userdata/textures/` to use the mapped portion.
+
 # What about other versions?
 I decided to do SLUS-20414 since most of the community is from USA. I will research PAL and JAPANESE versions once the recomp gets to a decent or good state.
 

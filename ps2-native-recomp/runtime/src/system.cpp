@@ -120,6 +120,17 @@ std::mutex g_state_mutex;
 std::string g_state_path;
 void (*g_state_complete)(bool, bool) = nullptr;
 
+// The aligned EE address and both switch values travel together from the host thread.
+std::atomic<std::uint32_t> g_gameplay_assists{0};
+
+void write_gameplay_assists() {
+    const auto config = g_gameplay_assists.load(std::memory_order_relaxed);
+    const auto address = config & ~3u;
+    if (address == 0) return;
+    st16(address, config & 1u);
+    st16(address + 2, (config >> 1) & 1u);
+}
+
 std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
 
@@ -356,6 +367,7 @@ void path1_vblank_hand_on();
 
 void vblank() {
     ++g_frames;
+    write_gameplay_assists();
     if (g_options.aspect_flag) {
         const std::uint16_t wide = g_options.widescreen ? 1u : 0u;
         const std::uint32_t at = g_options.aspect_flag & 0x01FFFFFEu;
@@ -571,6 +583,11 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     return true;
 }
 
+void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape) {
+    const auto aligned = address & 0x01FFFFFCu;
+    g_gameplay_assists.store(aligned | (no_random_encounters ? 1u : 0u) | (always_escape ? 2u : 0u), std::memory_order_relaxed);
+}
+
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
 std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
 void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
@@ -738,6 +755,7 @@ bool load_state(const std::uint8_t *data, std::size_t size) {
         state::Reader r(data, size);
         machine_state(r);
         g_resumed = true;
+        write_gameplay_assists();
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));
         return true;
     } catch (const std::exception &e) {

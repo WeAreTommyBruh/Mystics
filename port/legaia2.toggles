@@ -13,3 +13,7 @@
 001AB3F0 24020001 00010010 0
 # G2 boss HP bars: the battle HUD draws an enemy's HP bar only when its unit byte +0x14BB is set (bosses clear it); lb v1,0x14bb(v0) -> addiu v1,zero,1
 00234878 24030001 00010010 0
+# Skip the random-battle setup path after the field encounter check.
+002BC804 24110000 00010014 1
+# Treat the escape roll as successful. Battle flags still apply afterwards.
+0011E6B4 24100000 00010016 1

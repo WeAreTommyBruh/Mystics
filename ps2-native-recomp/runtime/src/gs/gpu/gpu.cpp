@@ -68,7 +68,7 @@ static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read th
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
 constexpr std::uint32_t kDecodedWords = 4u << 20;
-constexpr std::uint32_t kDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
+constexpr std::uint32_t kMaxDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
 constexpr std::uint32_t kDecodePrims = 64;
 
 
@@ -1421,6 +1421,7 @@ std::vector<std::uint64_t> g_tracked_tex_keys;
 std::uint64_t g_dbp_tex_key[16384] = {};
 std::vector<std::uint8_t> g_state_vram_1x;
 std::uint32_t g_override_used = 0;
+std::uint32_t g_override_capacity = 0;
 bool g_tex_overrides_enabled = false;
 bool g_tex_override_all = false;
 bool g_tex_hot_reload = false;
@@ -2533,10 +2534,10 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
     }
 
     const auto word_count = static_cast<std::uint32_t>(words.size());
-    if (g_override_used + word_count > kDecodedOverrideWords) {
+    if (word_count > g_override_capacity) return 0xFFFFFFFFu;
+    if (g_override_used + word_count > g_override_capacity) {
         g_override_used = 0;
         for (auto &kv : g_tex_index) kv.second.cached_dec = 0xFFFFFFFFu;
-        if (word_count > kDecodedOverrideWords) return 0xFFFFFFFFu;
     }
     const std::uint32_t dec_offset = kCachedWords + kDecodedWords + g_override_used;
     g_override_used += word_count;
@@ -4879,7 +4880,22 @@ bool init(Mode m) {
     g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
-    const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
+    constexpr std::uint64_t base_decoded_words = kCachedWords + kDecodedWords;
+    g_override_capacity = 0;
+    if (g_tex_overrides_enabled) {
+        // The entire decoded buffer shares one storage binding with the replacement textures.
+        WGPULimits device_limits = WGPU_LIMITS_INIT;
+        if (wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success) {
+            const auto max_words = std::min(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize) / sizeof(std::uint32_t);
+            if (max_words > base_decoded_words)
+                g_override_capacity = static_cast<std::uint32_t>(std::min<std::uint64_t>(max_words - base_decoded_words, kMaxDecodedOverrideWords));
+        }
+        if (g_override_capacity == 0) {
+            g_tex_overrides_enabled = false;
+            std::fprintf(stderr, "[gpu] no storage buffer space for texture overrides on this device\n");
+        }
+    }
+    const std::uint64_t decoded_words = base_decoded_words + g_override_capacity;
     const WGPUBufferUsage decoded_usage = WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst : 0);
     g_decoded = make_buffer(decoded_words * 4, decoded_usage);  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
     if (const char *decode = std::getenv("PS2_DECODE")) g_decode = std::atoi(decode) != 0;

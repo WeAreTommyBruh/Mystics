@@ -113,11 +113,12 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,      
 // the program's key for the same thing, shown dim at the right end of the entry
 constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
 // the player layout (Menu::set_player): the settings of a standalone game
-constexpr int kPlayerEntries = 15;
+constexpr int kPlayerEntries = 18;
 constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,    Command::resolution, Command::aspect,      Command::display_mode,
                                                      Command::vsync,     Command::renderer,   Command::anti_blur,   Command::look,
-                                                     Command::fsr,       Command::antialias,  Command::sharp_2d,    Command::volume,
-                                                     Command::speedup,   Command::change_keys, Command::quit};
+                                                     Command::fsr,       Command::antialias,  Command::sharp_2d,    Command::hd_textures,
+                                                     Command::volume,   Command::speedup,    Command::random_encounters, Command::always_escape,
+                                                     Command::change_keys, Command::quit};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -187,6 +188,9 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
     case Command::speedup: return {"Speed-up (F3 / R3)", std::to_string(v.speedup) + "x"};
     case Command::look: return {"Filtering", v.look};
+    case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
+    case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
+    case Command::hd_textures: return {"HD textures", v.hd_textures};
     case Command::antialias: return {"Anti-aliasing", v.antialias};
     case Command::fsr: return {"FSR upscaling", v.fsr ? "On" : "Off"};
     case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
@@ -303,7 +307,8 @@ Command Menu::side() const {
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer:
-    case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: return c;
+    case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::hd_textures:
+    case Command::random_encounters: case Command::always_escape: return c;
     default: return Command::none;
     }
 }

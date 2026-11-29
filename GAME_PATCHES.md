@@ -152,3 +152,15 @@ cursor index is not in main memory, so the row follows where the game draws its 
 Status: TESTED headless 2026-11-29, anti-blur off and on, 4:3 and 16:9 with the wide UI: SETTINGS in the game's letters and size,
 evenly spaced under CONTINUE and above the copyright; Down from CONTINUE puts the cursor on it, Up returns to CONTINUE and a second Up to
 NEW GAME; Cross and Start on SETTINGS leave the menu up (state stays 102). Opening the settings menu needs the window (host side).
+
+## G3. Random encounters (live setting, on by default)
+
+The field update checks for a roaming encounter at `0x002BC7FC` and enters battle setup only when the result is 1. With Random encounters off, the toggle at `0x002BC804` sets the copied result to 0 so the field update takes its ordinary movement path. Scripted battle entry points are separate.
+
+Linux comparison from the Hunter’s Wood camp state entered battle with encounters enabled and stayed in the field with encounters disabled using the same inputs.
+
+## G4. Always escape (live setting, off by default)
+
+The battle command handler copies the escape roll at `0x0011E6B4`. With Always escape on, the toggle sets that result to 0, the game's success value. The handler still applies its battle-specific escape rules.
+
+Verified on Linux. With the underlying roll forced to fail in a test run, the battle handler recorded a failed roll with the setting off and a successful roll with it on. A normal Run attempt with the setting on displayed “Successful Escape!”

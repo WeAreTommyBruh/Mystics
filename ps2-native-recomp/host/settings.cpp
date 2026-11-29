@@ -2,6 +2,7 @@
 
 #include "keymap.hpp"
 #include "ps2/os.hpp"
+#include "ps2/system.hpp"
 
 #include <SDL.h>
 
@@ -141,6 +142,9 @@ void load_settings() {
         }
         else if (name == "fsr") g_settings.fsr = value == "on";
         else if (name == "ssaa") g_settings.ssaa = value == "on";
+        else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
+        else if (name == "always_escape") g_settings.always_escape = value == "on";
+        else if (name == "hd_textures") g_settings.hd_textures = value == "on";
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
         else if (name == "anti_blur") g_settings.anti_blur = value != "off";
@@ -224,6 +228,9 @@ bool save() {
          << "filter = " << keymap::look_word(s.look) << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
+         << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
+         << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
+         << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
@@ -269,6 +276,7 @@ bool prepare(int &argc, char **&argv) {
         if (name == "title") g_standalone.title = value;
         else if (name == "serial") g_standalone.serial = value;
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+        else if (name == "gameplay_flags") g_standalone.gameplay_flags = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "memcard") g_standalone.memcard = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;
@@ -318,6 +326,18 @@ bool prepare(int &argc, char **&argv) {
     if (!g_standalone.title_extra_text.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty())
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
+    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape);
+    g_settings.hd_textures_now = s.hd_textures;
+    if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
+        const fs::path textures = user / "textures";
+        const fs::path index = textures / "textures_index.tsv";
+        std::error_code texture_error;
+        fs::create_directories(textures, texture_error);
+        if (fs::is_regular_file(index, texture_error))
+            ps2::os::set_env("PS2_TEX_OVERRIDES", ps2::os::utf8(index));
+        else
+            std::fprintf(stderr, "[standalone] HD textures need a pack index at %s\n", ps2::os::utf8(index).c_str());
+    }
     // the renderer, unless the developer's switches already choose one
     g_settings.renderer_now = s.renderer;
     if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty()) {

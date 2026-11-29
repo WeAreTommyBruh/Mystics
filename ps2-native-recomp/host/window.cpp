@@ -952,6 +952,11 @@ void player_values(quickmenu::Values &v) {
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
     if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
+    v.random_encounters = !s.no_random_encounters;
+    v.always_escape = s.always_escape;
+    v.hd_textures = s.hd_textures ? "On" : "Off";
+    if (s.hd_textures && s.renderer == pcsettings::kRendererSoftware) v.hd_textures += " (GPU required)";
+    else if (s.hd_textures != s.hd_textures_now) v.hd_textures += " (next start)";
     v.sharp_next = g_sharp_next;
     v.controller.clear();
     for (SDL_GameController *pad : g_pads)
@@ -1089,6 +1094,13 @@ void player_command(quickmenu::Command c, int step) {
         s.anti_blur = !s.anti_blur;
         ps2::set_anti_blur(s.anti_blur);  // the next frame the game draws
         break;
+    case Command::random_encounters:
+    case Command::always_escape:
+        if (c == Command::random_encounters) s.no_random_encounters = !s.no_random_encounters;
+        else s.always_escape = !s.always_escape;
+        ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape);
+        break;
+    case Command::hd_textures: s.hd_textures = !s.hd_textures; break;
     case Command::renderer: {
         // the graphics device is opened when the game starts: the choice is written now and used from the next start
         const std::vector<int> offered = pcsettings::offered_renderers();
@@ -1290,7 +1302,8 @@ void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer ||
-                            c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr)) {
+                            c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
+                            c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape)) {
         player_command(c, step);
         menu_paint();
         return;
@@ -1344,7 +1357,8 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr:
+    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::hd_textures:
+    case Command::random_encounters: case Command::always_escape:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");

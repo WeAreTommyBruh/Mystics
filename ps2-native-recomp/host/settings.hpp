@@ -45,6 +45,10 @@ struct Settings {
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
     bool fsr = false;        // FSR 1 in place of the Filtering look (look then keeps Crisp, Soft or Sharp, for when FSR is turned off)
     bool ssaa = false;       // supersampling: the inner resolution at its most (4x) whatever the resolution, averaged down to the window
+    bool no_random_encounters = false;
+    bool always_escape = false;
+    bool hd_textures = false;
+    bool hd_textures_now = false;  // the setting at startup (not written)
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
     int volume = 10;         // 0 to 10
     int renderer = kRendererAuto;
@@ -58,6 +62,7 @@ struct Standalone {
     bool dev = false;  // --dev: the developer's quick menu, keys and title
     std::string title, serial, memcard = "memcard.ps2";
     unsigned aspect_flag = 0;
+    unsigned gameplay_flags = 0;
     int render_lines = 448;
     bool wide_ui = false;
     std::string title_extra, title_extra_text;
