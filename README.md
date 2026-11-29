@@ -4,15 +4,6 @@ Mystics is a fan-project static recomp of Legaia 2: Duel Saga made with [ps2-nat
 - Screenshots of game running on debian 13.
 ![image](legaia2_collage_2.png)
 
-# Status
-
-| PLATFORM  | PLAYABLE |
-| ------------- | ------------- |
-| LINUX X86-64  | UNCERTAIN  |
-| WINDOWS X86-64  | UNCERTAIN  |
-
-- NOTE: Windows build has been tested through wine on debian 13.
-
 # How to Setup?
 No game files or built game are uploaded here. You build the game yourself from your own legal copy of the USA disc (SLUS-20414).
 
