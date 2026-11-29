@@ -53,3 +53,8 @@ This has only been tested on my main pc which is a
 - MSI MPG B550 GAMING PLUS
 - DEBIAN 13
 
+
+# Contributors
+- [WeAreTommyBruh](https://github.com/WeAreTommyBruh) - project lead, testing
+- [Claude](https://claude.com/claude-code) (Anthropic's AI, through Claude Code) - recomp work, build scripts, widescreen and settings features, docs
+- Built on [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp) by exoteric33, itself built on [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri
