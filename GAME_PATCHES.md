@@ -101,7 +101,10 @@ read at the narrower width picked up the next glyph). A textured, unblended prim
 black sides (logo screens).
 
 Status: TESTED headless 2026-11-28 at 16:9 and 1.91:1: village dialogue, world-map menu, field HUD with Skill GET, save list.
-Battle HUD not tested headless yet (no state in a battle); it draws the same kind of 2D as the field HUD.
+Battle tested headless 2026-11-29 (a battle in Hunter's Wood reached from the player's memory card save): two fixes. The Select
+Enemy hand cursor pokes out past the left edge (x -12..40), which pinned the leftmost name box to the edge while the others moved in:
+a piece under 64 pixels that pokes out past an edge no longer decides the side. The Arts list is exactly half the width at the right
+edge and was pinned there, away from the command buttons: only an element up to 40 % of the width (Skill GET is 35 %) keeps its side.
 
 ## W5. Any picture shape (Fill window)
 

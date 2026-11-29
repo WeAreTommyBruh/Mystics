@@ -852,11 +852,16 @@ void frame_end() {
             if (!full(g_runs[j]) && g_runs[i].x0 <= g_runs[j].x1 && g_runs[j].x0 <= g_runs[i].x1 && g_runs[i].y0 <= g_runs[j].y1 && g_runs[j].y0 <= g_runs[i].y1)
                 parent[find(static_cast<int>(j))] = find(static_cast<int>(i));
     }
-    std::vector<int> lo(n, 1 << 30), hi(n, -(1 << 30)), top(n, 1 << 30), low(n, -(1 << 30));
+    std::vector<int> lo(n, 1 << 30), hi(n, -(1 << 30)), top(n, 1 << 30), low(n, -(1 << 30)), side_lo(n, 1 << 30), side_hi(n, -(1 << 30));
     int height = 0;
     for (std::size_t i = 0; i < n; ++i) {
         const int r = find(static_cast<int>(i));
-        lo[r] = std::min(lo[r], g_runs[i].x0), hi[r] = std::max(hi[r], g_runs[i].x1);
+        const Run &run = g_runs[i];
+        lo[r] = std::min(lo[r], run.x0), hi[r] = std::max(hi[r], run.x1);
+        // which side an element touches leaves out a small piece (under 64 pixels) that pokes out past the edge: the hand cursor, x -12..40 next
+        // to the battle's leftmost enemy name, would pin that name box to the left edge while the others move in (a bar that runs out
+        // at the edge, like Skill GET, does so with a large run)
+        if (!((run.x0 < 0 || run.x1 > run.width) && run.x1 - run.x0 < 64)) side_lo[r] = std::min(side_lo[r], run.x0), side_hi[r] = std::max(side_hi[r], run.x1);
         top[r] = std::min(top[r], g_runs[i].y0), low[r] = std::max(low[r], g_runs[i].y1);
         height = std::max(height, g_runs[i].bottom);
     }
@@ -867,10 +872,11 @@ void frame_end() {
     for (std::size_t i = 0; i < n; ++i) {
         const Run &run = g_runs[i];
         const int r = find(static_cast<int>(i));
-        // only a narrow element keeps its side (a bar that runs out at the edge); a wide one that merely reaches it (the save list,
-        // whose cursor hand pokes out past the left edge) goes to the middle like the rest
-        const bool narrow = (hi[r] - lo[r]) * 2 <= run.width;
-        const bool left = narrow && lo[r] <= 4, right = narrow && hi[r] >= run.width - 4;
+        // only a narrow element keeps its side (a bar that runs out at the edge, Skill GET at 35 % of the width); a wider one that merely
+        // reaches it goes to the middle like the rest: the save list, whose cursor hand pokes out past the left edge, and the battle's
+        // Arts list, half the width at the right edge, which belongs beside the command buttons in the middle
+        const bool narrow = (hi[r] - lo[r]) * 5 <= run.width * 2;
+        const bool left = narrow && side_lo[r] <= 4, right = narrow && side_hi[r] >= run.width - 4;
         // a thin bar across the whole width at the very top or bottom of the picture (the world map's) keeps its width: its pieces stay,
         // its text and icons move with the rest. A piece is a tile of the bar: the world map's bars are columns of three tiles (border,
         // body, border) with the same left and right ends, which a line of text never shares exactly with another run.
