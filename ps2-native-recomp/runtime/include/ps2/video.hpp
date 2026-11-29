@@ -21,13 +21,14 @@ bool anti_blur();
 // (a standalone game fills its window). The game's own widescreen patches and the 16:9 UI (PS2_WIDE_UI) follow it. Changes at once.
 void set_display_aspect(float aspect);
 float display_aspect();
-// An extra line under a game's own title menu, for the program's settings (a standalone game's standalone.ini `title_extra`, PS2_TITLE_EXTRA
-// = state address, value, cursor sprite U, V, row U, all but the address decimal): while the game's state word holds that value its menu is
-// up; the GS finds the menu's rows and its cursor sprite by their texture coordinates. Down on the last row selects the extra line (the
-// game does not see it, and its cursor is hidden), Up or Circle goes back, Cross or Start asks the host to open its settings menu.
+// An extra row under a game's own title menu, for the program's settings (a standalone game's standalone.ini `title_extra`, PS2_TITLE_EXTRA
+// = state address, value, cursor U, V, row U, all but the address decimal; `title_extra_text`, PS2_TITLE_EXTRA_TEXT = its letters as U:V:width
+// boxes of the menu's texture): while the game's state word holds that value its menu is up; the GS finds the menu's rows and cursor by
+// their texture coordinates, moves them up half a row and draws the extra row below them in the game's own letters. Down on the last row
+// selects it (the game does not see it, and its cursor is drawn there), Up or Circle goes back, Cross or Start asks the host to open its
+// settings menu.
 struct TitleExtra {
     bool shown = false, selected = false;
-    int x = 0, y = 0, height = 0;  // where the line goes, in pixels of the game's 640-wide frame (y in the lines the game draws)
 };
 TitleExtra title_extra();
 bool take_title_extra_open();  // true once after Cross / Start on the extra line

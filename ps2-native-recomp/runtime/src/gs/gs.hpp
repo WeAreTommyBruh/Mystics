@@ -95,10 +95,12 @@ bool interlaced_odd_field();
 // the title menu's rows and cursor sprite as the last picture drew them (ps2::title_extra); title_extra_hide leaves the cursor out
 struct TitleMenuSeen {
     std::uint64_t frame = 0;  // the picture they were seen in (0: never)
-    int cursor_y = 0, last_row_y = -1, row_x = 0, row_height = 0;
+    int cursor_x = 0, cursor_y = 0, first_row_y = -1, last_row_y = -1, row_x = 0, row_height = 0, row_texels = 0;
 };
 TitleMenuSeen title_menu_seen();
-void title_extra_hide(bool hide);
+// from the pad side each picture: the title menu is up (the extra row is drawn), the extra row is chosen (the game's cursor is left out
+// and drawn before the extra row)
+void title_extra_state(bool shown, bool selected);
 
 // Base pointer and buffer width of the texture's mip levels 0 to 6 (TEX0, TEX1 MTBA, MIPTBP1/2), the same for both renderers.
 void mip_levels(const Context &c, std::uint32_t bp[7], std::uint32_t bw[7]);

@@ -73,9 +73,6 @@ public:
     bool player() const { return player_; }
     // A small panel with one line of text at the top of the window (for a few seconds after the menu is closed: "Saved", "Loaded")
     static void draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player = false);
-    // the extra line under the game's title menu (ps2::title_extra): `text` in letters `letter_height` window pixels high, on nothing,
-    // with the game's red pointer before it when it is selected; out.x / out.y are left for the caller
-    static void draw_title_line(const std::string &text, int letter_height, bool selected, Picture &out);
 
 private:
     bool open_ = false;

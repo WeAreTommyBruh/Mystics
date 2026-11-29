@@ -162,7 +162,6 @@ bool g_sharp_locked = false;
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
 bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
 std::string g_note_text;  // not empty while the note is up
-ps2::TitleExtra g_title_line;  // the extra line under the game's title menu, as last painted
 Uint32 g_note_until = 0;
 bool g_start_note = false;
 // Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
@@ -912,7 +911,6 @@ void window_pixels(int &w, int &h) {
 }
 
 void menu_paint(bool show_again);
-void draw_title_line(int w, int h);
 
 void toggle_speedup() {
     const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : pcsettings::current().speedup;
@@ -1107,7 +1105,7 @@ void player_command(quickmenu::Command c, int step) {
 // Makes the panel (the menu, or the note after it) for the window's size and hands it to the one who draws (or takes it away).
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = g_menu.is_open() || !g_note_text.empty() || g_title_line.shown;
+    g_overlay_on = g_menu.is_open() || !g_note_text.empty();
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1133,10 +1131,8 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
-    } else if (!g_note_text.empty()) {
-        quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     } else {
-        draw_title_line(w, h);
+        quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
     const quickmenu::Picture &p = g_menu_picture;
 #ifdef PS2_GPU
@@ -1484,33 +1480,9 @@ bool menu_event(const SDL_Event &e) {
     }
 }
 
-// The extra line under the game's title menu: placed where the game would put a third row, in window pixels. The picture is shown at its
-// shape in the middle of the window; with the 16:9 UI the game's 2D (the menu with it) is drawn (4/3) / shape as wide about the middle.
-void draw_title_line(int w, int h) {
-    const ps2::TitleExtra &t = g_title_line;
-    const float aspect = ps2::g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
-    const float vw = std::min(static_cast<float>(w), h * aspect), vh = vw / aspect;
-    const float squeeze = ps2::g_options.widescreen && ps2::os::env("PS2_WIDE_UI") == "1" ? (4.0f / 3.0f) / aspect : 1.0f;
-    const float lines = static_cast<float>(pcsettings::standalone().render_lines);
-    const int letters = std::max(7, static_cast<int>(t.height * 0.55f * vh / lines));  // the game's letters fill about half their row
-    quickmenu::Menu::draw_title_line("SETTINGS", letters, t.selected, g_menu_picture);
-    const int pointer_w = 9 * std::max(1, letters / 7);
-    // the game's row sprites start a little before their letters
-    const float x = 320.0f + (static_cast<float>(t.x) + 8.0f - 320.0f) * squeeze;
-    g_menu_picture.x = std::max(0, static_cast<int>((w - vw) / 2 + x / 640.0f * vw) - pointer_w);
-    g_menu_picture.y = std::max(0, static_cast<int>((h - vh) / 2 + (t.y + t.height * 0.2f) / lines * vh));
-}
-
 void show_notice() {
-    // the extra SETTINGS line under the game's title menu: shown and moved as the game's menu says, and Cross on it opens the settings
-    if (pcsettings::player_mode()) {
-        const ps2::TitleExtra t = ps2::title_extra();
-        if (t.shown != g_title_line.shown || t.selected != g_title_line.selected || t.x != g_title_line.x || t.y != g_title_line.y) {
-            g_title_line = t;
-            if (!g_menu.is_open()) menu_paint(false);
-        }
-        if (ps2::take_title_extra_open() && !g_menu.is_open()) open_menu("SETTINGS on the title screen");
-    }
+    // Cross on the SETTINGS row under the game's title menu (the runtime draws it in the game's letters) opens the settings
+    if (pcsettings::player_mode() && ps2::take_title_extra_open() && !g_menu.is_open()) open_menu("SETTINGS on the title screen");
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
         g_notice_text = n.text;

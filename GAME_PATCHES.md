@@ -139,14 +139,16 @@ Status: TESTED headless 2026-11-29: Avalon's name box shows its HP bar; a normal
 
 ## T1. SETTINGS on the title screen (runtime display and input, no change to the game's code)
 
-The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, each drawn as two textured triangles from one texture (rows from
-texel U 32, the cursor from texel 32,224). The title's state word 0x422F7C is 100 while it fades in, 101 at "press start", 102 while
-the menu is up and 0 once an entry is chosen. With `title_extra = 422F7C,102,32,224,32` in standalone.ini the runtime notes where the
-rows and cursor are drawn (gs.cpp `titlemenu`), and the program shows a SETTINGS line under the last row. Down on CONTINUE selects it:
-the game does not get that press (each held button is kept from it until let go) and its cursor is left out; Up or Circle goes back,
-Cross or Start opens the settings menu (system.cpp `title`). The game's own cursor index is not in main memory, so the line follows
-where the game draws its cursor.
+The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, drawn as textured triangles from one 1024-wide texture that also holds
+PRESS START BUTTON: rows of 32 texels (V 32 PRESS START BUTTON, 96 NEW GAME, 160 CONTINUE, 224 the cursor), drawn 16 lines high in
+the 224-line fields. The title's state word 0x422F7C is 100 while it fades in, 101 at "press start", 102 while the menu is up and 0 once
+an entry is chosen. With `title_extra` and `title_extra_text` in standalone.ini the GS (gs.cpp `titlemenu`) notes where the rows and
+cursor are drawn, moves them up half a row (the copyright text starts right below CONTINUE) and draws a third row, SETTINGS, from the
+same texture's letters (S E T from PRESS START, I N from CONTINUE, G from GAME), with the game's vertex colours. Down on CONTINUE selects
+it: the game does not get that press (each held button is kept from it until let go), its cursor is drawn on SETTINGS instead (in the
+game cursor's own blinking colour); Up or Circle goes back, Cross or Start opens the settings menu (system.cpp `title`). The game's own
+cursor index is not in main memory, so the row follows where the game draws its cursor.
 
-Status: TESTED headless 2026-11-29: Down from CONTINUE hides the game's cursor, a second Down does nothing, Up returns to CONTINUE
-and a second Up to NEW GAME; Cross and Start on SETTINGS leave the menu up (state stays 102). The SETTINGS text is drawn by the window's
-overlay, not in headless captures.
+Status: TESTED headless 2026-11-29, anti-blur off and on, 4:3 and 16:9 with the wide UI: SETTINGS in the game's letters and size,
+evenly spaced under CONTINUE and above the copyright; Down from CONTINUE puts the cursor on it, Up returns to CONTINUE and a second Up to
+NEW GAME; Cross and Start on SETTINGS leave the menu up (state stays 102). Opening the settings menu needs the window (host side).

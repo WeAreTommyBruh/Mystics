@@ -28,6 +28,7 @@
 #include <cstring>
 #include <cmath>
 #include <unordered_map>
+#include <sstream>
 #include <vector>
 
 namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
@@ -1006,10 +1007,16 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
 // The title menu's extra line (ps2::title_extra, PS2_TITLE_EXTRA): the menu's rows and cursor are sprites cut from one texture at known
 // U, V (texel units, FST): the rows start at row U, the cursor at cursor U, V. Their places are noted for the host, and while the extra line
 // is selected the cursor is left out (it would point at the row the game still has selected).
+static void draw_queue(State &s, int needed);
+
 namespace titlemenu {
+struct Glyph {
+    int u, v, w;  // a letter of the menu's texture: its left texel, the top of its row, its width (the rows are as high as the menu's)
+};
 struct Config {
     bool on = false;
     int cursor_u = 0, cursor_v = 0, row_u = 0;
+    std::vector<Glyph> text;  // PS2_TITLE_EXTRA_TEXT: the extra row's letters, cut from the menu's own texture (u:v:w ...)
 };
 const Config &config() {
     static const Config c = [] {
@@ -1017,15 +1024,24 @@ const Config &config() {
         unsigned addr = 0, value = 0;
         if (const char *spec = std::getenv("PS2_TITLE_EXTRA"))
             c.on = std::sscanf(spec, "%x,%u,%d,%d,%d", &addr, &value, &c.cursor_u, &c.cursor_v, &c.row_u) == 5;
+        if (const char *text = std::getenv("PS2_TITLE_EXTRA_TEXT")) {
+            std::istringstream in(text);
+            for (std::string word; in >> word;) {
+                Glyph g{};
+                if (std::sscanf(word.c_str(), "%d:%d:%d", &g.u, &g.v, &g.w) == 3) c.text.push_back(g);
+            }
+        }
         return c;
     }();
     return c;
 }
 std::mutex g_lock;
 TitleMenuSeen g_seen, g_now;  // the last whole picture's, and the one being drawn
-std::atomic<bool> g_hide{false};
+std::atomic<bool> g_show{false}, g_selected{false};  // from the pad side (system.cpp title): the menu is up, the extra row is chosen
+bool g_extra_due = false, g_extra_drawn = false;    // the extra row is drawn right after the game's last row, once a picture
+Vertex g_cursor_colour{};                              // the game's cursor's vertex colour (it blinks), for the one drawn on the extra row
 // a sprite of the title menu's texture: false to leave it out
-bool sprite(const State &s, int needed) {
+bool sprite(const State &s, int needed, int &lift_by) {
     std::uint64_t attr = s.prim;
     if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
     if (!(attr & 0x10u) || !(attr & 0x100u)) return true;  // textured, with UV
@@ -1033,27 +1049,97 @@ bool sprite(const State &s, int needed) {
     // a sprite, or one of the two triangles a quad is drawn with (the title menu's are): the box of its vertices and texels
     int u0 = 1 << 30, u1 = -1, v0 = 1 << 30, x0 = 1 << 30, y0 = 1 << 30, y1 = -(1 << 30);
     for (int i = 0; i < needed; ++i) {
-        u0 = std::min(u0, static_cast<int>(s.queue[i].u)), u1 = std::max(u1, static_cast<int>(s.queue[i].u)), v0 = std::min(v0, static_cast<int>(s.queue[i].v));
+        u0 = std::min(u0, static_cast<int>(s.queue[i].u)), u1 = std::max(u1, static_cast<int>(s.queue[i].u));
+        v0 = std::min(v0, static_cast<int>(s.queue[i].v));
         x0 = std::min(x0, static_cast<int>(s.queue[i].x)), y0 = std::min(y0, static_cast<int>(s.queue[i].y)), y1 = std::max(y1, static_cast<int>(s.queue[i].y));
     }
     const int h = (y1 - y0) / 16;
     u0 /= 16, v0 /= 16, x0 = (x0 - static_cast<int>(c.xyoffset & 0xFFFFu)) / 16, y0 = (y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) / 16;
     const Config &cfg = config();
+    // with the extra row the game's menu moves up half a row, so the three rows fit where its two were (Legaia 2's copyright text starts
+    // right below CONTINUE); the places noted are the game's own
+    const auto lift = [&] {
+        if (g_show.load(std::memory_order_relaxed) && g_seen.last_row_y > g_seen.first_row_y) lift_by = (g_seen.last_row_y - g_seen.first_row_y) / 2;
+    };
     if (u0 == cfg.cursor_u && v0 == cfg.cursor_v) {
         std::lock_guard<std::mutex> hold(g_lock);
-        g_now.frame = trace::g_frame + 1, g_now.cursor_y = y0;
-        return !g_hide.load(std::memory_order_relaxed);
+        g_now.frame = trace::g_frame + 1, g_now.cursor_y = y0, g_now.cursor_x = x0;
+        g_cursor_colour = s.queue[0];
+        lift();
+        return !g_selected.load(std::memory_order_relaxed);
     }
     if (u0 == cfg.row_u && (u1 / 16 - u0) > 64) {  // a row: wider than the cursor
         std::lock_guard<std::mutex> hold(g_lock);
+        // texels per line, from the row's own top and bottom vertex (Legaia 2 draws its 32-texel rows into 16-line fields)
+        int top = 0, bottom = 0;
+        for (int i = 1; i < needed; ++i) {
+            if (s.queue[i].y < s.queue[top].y) top = i;
+            if (s.queue[i].y > s.queue[bottom].y) bottom = i;
+        }
+        const int dy = static_cast<int>(s.queue[bottom].y) - static_cast<int>(s.queue[top].y);
+        const int texels = dy > 0 ? (static_cast<int>(s.queue[bottom].v) - static_cast<int>(s.queue[top].v)) * h / dy : h;
         if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h;
+        if (y0 >= g_now.last_row_y && h > 0 && texels > 0 && texels <= 4 * h) g_now.row_texels = texels;
+        if (g_now.first_row_y < 0 || y0 < g_now.first_row_y) g_now.first_row_y = y0;
+        if (std::abs(y0 - g_seen.last_row_y) <= 1 && !g_extra_drawn && !cfg.text.empty() && g_show.load(std::memory_order_relaxed)) g_extra_due = true;
+        lift();
     }
     return true;
+}
+
+// The extra row, in the game's own letters: quads cut from the menu's texture, drawn with the game's last row's registers and vertex
+// colours one row spacing below it, and the game's cursor before it when it is chosen. Goes through draw_queue, so the 16:9 UI moves it
+// with the rest of the menu.
+void draw_extra(State &s, int needed) {
+    g_extra_due = false;
+    g_extra_drawn = true;
+    TitleMenuSeen seen;
+    {
+        std::lock_guard<std::mutex> hold(g_lock);
+        seen = g_seen;
+    }
+    if (seen.first_row_y < 0 || seen.last_row_y <= seen.first_row_y) return;
+    const Config &cfg = config();
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    const int spacing = seen.last_row_y - seen.first_row_y;
+    const int y = seen.last_row_y + spacing - spacing / 2, h = seen.row_height, texels = seen.row_texels;
+    const Vertex saved[3] = {s.queue[0], s.queue[1], s.queue[2]};
+    const auto quad = [&](int x, int u, int v, int w, const Vertex *colour = nullptr) {
+        Vertex corner[4];
+        for (int i = 0; i < 4; ++i) {
+            corner[i] = saved[0];
+            if (colour) corner[i].r = colour->r, corner[i].g = colour->g, corner[i].b = colour->b, corner[i].a = colour->a;
+            const int dx = i & 1 ? w : 0;
+            corner[i].x = static_cast<std::uint32_t>((x + dx) * 16 + ofx), corner[i].y = static_cast<std::uint32_t>((y + (i & 2 ? h : 0)) * 16 + ofy);
+            corner[i].u = static_cast<std::uint32_t>((u + dx) * 16), corner[i].v = static_cast<std::uint32_t>((v + (i & 2 ? texels : 0)) * 16);
+        }
+        if (needed == 2) {  // a sprite: two corners
+            s.queue[0] = corner[0], s.queue[1] = corner[3];
+            draw_queue(s, 2);
+        } else {  // two triangles
+            s.queue[0] = corner[0], s.queue[1] = corner[1], s.queue[2] = corner[2];
+            draw_queue(s, 3);
+            s.queue[0] = corner[1], s.queue[1] = corner[2], s.queue[2] = corner[3];
+            draw_queue(s, 3);
+        }
+    };
+    // the letters start where the game's words do: 14 texels into their rows (Legaia 2), less the glyph boxes' one-texel margin
+    int x = seen.row_x + 13;
+    for (const Glyph &g : cfg.text) {
+        quad(x, g.u, g.v, g.w);
+        x += g.w;
+    }
+    if (g_selected.load(std::memory_order_relaxed)) quad(seen.cursor_x, cfg.cursor_u, cfg.cursor_v, 32, &g_cursor_colour);
+    s.queue[0] = saved[0], s.queue[1] = saved[1], s.queue[2] = saved[2];
 }
 void frame_end() {
     std::lock_guard<std::mutex> hold(g_lock);
     if (g_now.frame) g_seen = g_now;
     g_now = TitleMenuSeen{};
+    g_extra_drawn = false;
 }
 }  // namespace titlemenu
 
@@ -1061,7 +1147,38 @@ TitleMenuSeen title_menu_seen() {
     std::lock_guard<std::mutex> hold(titlemenu::g_lock);
     return titlemenu::g_seen;
 }
-void title_extra_hide(bool hide) { titlemenu::g_hide.store(hide, std::memory_order_relaxed); }
+void title_extra_state(bool shown, bool selected) {
+    titlemenu::g_show.store(shown, std::memory_order_relaxed);
+    titlemenu::g_selected.store(selected, std::memory_order_relaxed);
+}
+
+// The shape in s.queue onto the picture: the drawing the GS does for a kick (also the title menu's extra row, titlemenu::draw_extra)
+static void draw_queue(State &s, int needed) {
+    if (!trace::any() || trace::draw(s, needed)) {
+        Vertex squeezed[3];
+        std::uint64_t scissor = 0;
+        if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed, scissor)) [[unlikely]] {
+            // drawn with the moved scissor; the drawing caches its setup by g_setup_generation, so the change is announced before and
+            // after (and the 16:9 UI's own run tracking is told these are not the game's register writes)
+            Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
+            const std::uint64_t game_scissor = c.scissor;
+            c.scissor = scissor;
+            ++g_setup_generation;
+            if (cpu_raster()) raster::draw(s, squeezed, needed);
+#ifdef PS2_GPU
+            if (gpu_on()) gpu::draw(s, squeezed, needed);
+#endif
+            c.scissor = game_scissor;
+            ++g_setup_generation;
+            wideui::g_run_generation = g_setup_generation;
+        } else {
+            if (cpu_raster()) raster::draw(s, s.queue, needed);
+#ifdef PS2_GPU
+            if (gpu_on()) gpu::draw(s, s.queue, needed);
+#endif
+        }
+    }
+}
 
 // Inlined into the PACKED run (write_packed_run): as a call of its own it cost the ship about 0.15 ms of the drawing thread a frame.
 [[gnu::always_inline]] static inline void kick(bool draw) {
@@ -1074,33 +1191,18 @@ void title_extra_hide(bool hide) { titlemenu::g_hide.store(hide, std::memory_ord
                                               static_cast<unsigned>((s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u].alpha >> 32) & 0xFFu));
         draw = false;
     }
-    if (draw && (prim == 6 || (prim >= 3 && prim <= 5)) && titlemenu::config().on && !titlemenu::sprite(s, needed)) [[unlikely]] draw = false;
+    int lift_by = 0;  // lines the title menu's row is drawn higher (titlemenu::sprite); the game's vertices stay as they are
+    if (draw && (prim == 6 || (prim >= 3 && prim <= 5)) && titlemenu::config().on && !titlemenu::sprite(s, needed, lift_by)) [[unlikely]] draw = false;
     if (draw) {
-        if (!trace::any() || trace::draw(s, needed)) {
-            Vertex squeezed[3];
-            std::uint64_t scissor = 0;
-            if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed, scissor)) [[unlikely]] {
-                // drawn with the moved scissor; the drawing caches its setup by g_setup_generation, so the change is announced before and
-                // after (and the 16:9 UI's own run tracking is told these are not the game's register writes)
-                Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
-                const std::uint64_t game_scissor = c.scissor;
-                c.scissor = scissor;
-                ++g_setup_generation;
-                if (cpu_raster()) raster::draw(s, squeezed, needed);
-#ifdef PS2_GPU
-                if (gpu_on()) gpu::draw(s, squeezed, needed);
-#endif
-                c.scissor = game_scissor;
-                ++g_setup_generation;
-                wideui::g_run_generation = g_setup_generation;
-            } else {
-                if (cpu_raster()) raster::draw(s, s.queue, needed);
-#ifdef PS2_GPU
-                if (gpu_on()) gpu::draw(s, s.queue, needed);
-#endif
-            }
-        }
+        if (lift_by) [[unlikely]] {
+            const Vertex game[3] = {s.queue[0], s.queue[1], s.queue[2]};
+            for (int i = 0; i < needed; ++i) s.queue[i].y -= static_cast<std::uint32_t>(lift_by * 16);
+            draw_queue(s, needed);
+            s.queue[0] = game[0], s.queue[1] = game[1], s.queue[2] = game[2];
+        } else
+            draw_queue(s, needed);
         ++g_primitives;
+        if (titlemenu::g_extra_due) [[unlikely]] titlemenu::draw_extra(s, needed);
     }
     switch (prim) {
     case 2:

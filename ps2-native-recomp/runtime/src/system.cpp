@@ -249,10 +249,7 @@ void frame(PadSample &pad, unsigned &apply) {
     if (g_kept & (kUp | kDown)) pad.axes[3] = 0x80;
     g_extra.shown = up;
     g_extra.selected = selected;
-    g_extra.x = seen.row_x;
-    g_extra.y = seen.last_row_y + seen.row_height * 3 / 4;  // the rows are 3/4 of their height apart
-    g_extra.height = seen.row_height;
-    gs::title_extra_hide(selected);
+    gs::title_extra_state(up, selected);
 }
 }  // namespace title
 

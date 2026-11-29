@@ -500,17 +500,6 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
 }
 
-void Menu::draw_title_line(const std::string &text, int letter_height, bool selected, Picture &out) {
-    const int s = std::max(1, letter_height / 7);
-    const int pointer_w = 9 * s;  // the pointer, then a gap
-    out.width = pointer_w + static_cast<int>(text.size()) * 6 * s + s;
-    out.height = 8 * s + s;
-    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, 0u);
-    Canvas c{out};
-    if (selected) c.pointer(0, 0, s, rgba(208, 40, 32, 255));
-    c.shaded(pointer_w, 0, s, text, rgba(236, 236, 236, 255));
-}
-
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player) {
     const Theme &t = player ? kPlayerTheme : kDevTheme;
     const int pad = 5;
