@@ -14,10 +14,12 @@ processor code to C++ once, ahead of time, instead of emulating it while you pla
 ## What's in this repo
 
 - **No game code or data of any kind.** No disc image, no extracted executable, no C++
-  translated from the game's code, no built game program, no save data, no screenshots or
-  recordings of the game running. All of that is produced locally by the scripts here, from your
+  translated from the game's code, no built game program, no save data, no recordings of the game
+  running. All of that is produced locally by the scripts here, from your
   own disc image, and `.gitignore` keeps it all out of git (`/analysis/`, `/dist/`, the built game in the root folder,
   `/screenshots/`, `*.iso`, `ps2-native-recomp/{games,generated,build}/`, memory cards, states).
+  The only pictures of the game are the two screenshot collages shown in the README
+  (`legaia2_collage*.png`), to show what the port looks like.
 - **`ps2-native-recomp/`** — a vendored copy of the open-source recompiler/runtime this project is
   built on (MIT), with a handful of small, game-independent additions made here (a standalone
   game mode, a settings menu, a renderer choice, an anti-blur option). See

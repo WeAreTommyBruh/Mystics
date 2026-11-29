@@ -21,7 +21,7 @@
 # Packaged builds: a built game is the game's code.
 *.zip
 
-# Pictures/recordings taken from a running game.
+# Pictures/recordings taken from a running game (except the README's screenshot collages, allowed below).
 /screenshots/
 *.ppm
 *.png
