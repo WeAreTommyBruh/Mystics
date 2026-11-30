@@ -64,6 +64,8 @@ struct Standalone {
     std::string title, serial, memcard = "memcard.ps2";
     unsigned aspect_flag = 0;
     unsigned gameplay_flags = 0;
+    // party_names: the first character's name in EE RAM, the distance to the next one's, how many characters, letters in a name
+    unsigned party_name_address = 0, party_name_stride = 0, party_name_count = 0, party_name_chars = 0;
     int render_lines = 448;
     bool wide_ui = false;
     std::string title_extra, title_extra_text;

@@ -7,6 +7,7 @@
 // its saved pictures and its save states never see it.
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -18,7 +19,11 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur, speedup, antialias, fsr, hd_textures, random_encounters, always_escape, exp_multiplier
+    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur, speedup, antialias, fsr, hd_textures, random_encounters, always_escape,
+    exp_multiplier,
+    rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
+    display_settings, graphics_settings, gameplay_settings, back,
+    name_edit   // names page: the highlighted character's name is being typed (editing() is true from now on)
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -39,6 +44,9 @@ struct Values {
     // the settings menu (player layout)
     bool random_encounters = true, always_escape = false;
     int exp_multiplier = 1;
+    // the names page: each character's name as the game has it, and the name being typed on the highlighted line
+    std::vector<std::string> names;
+    std::string name_edit;
     std::string hd_textures;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
     bool widescreen = false, fill = false, vsync = false, anti_blur = false, fsr = false;
@@ -68,7 +76,12 @@ public:
     bool capturing() const { return capturing_; }        // a line waits for the next key or mouse button
     int key_row() const { return selected_; }            // the highlighted line (a button of the controller, in the order of keys.ini)
     void stop_capture() { capturing_ = false; }
-    bool back();                                         // from the keys page to the main page; false when already there              // the mouse: highlight the entry under the pointer (window pixels); false when none is
+    // --- the names page (Rename characters): one line per character ---
+    bool on_names_page() const { return page_ == Page::names; }
+    bool editing() const { return editing_; }            // the highlighted line's name is being typed
+    int name_row() const { return selected_; }           // the highlighted character
+    void stop_edit() { editing_ = false; }
+    bool back();                                         // return to the parent page; false on the main page
     void draw(int window_width, int window_height, const Values &values, Picture &out);
     // The player layout: the settings menu of a standalone game, drawn in the look of the game's own windows (a dark see-through box,
     // white text with a shadow, a pointer before the chosen line) instead of the developer's quick menu
@@ -80,20 +93,24 @@ public:
 private:
     bool open_ = false;
     bool player_ = false;
-    int entries() const;
+    std::span<const Command> commands() const;
     Command command(int index) const;
     int selected_ = 0;
     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
-    enum class Page { main, keys } page_ = Page::main;
-    int main_selected_ = 0;    // the main page's highlight while the keys page is shown
+    enum class Page { main, display, graphics, gameplay, keys, names } page_ = Page::main;
+    int main_selected_ = 0;
+    int gameplay_selected_ = 0;
     int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
     int keys_shown_ = 0;       // lines the last drawing showed
     bool capturing_ = false;
+    bool editing_ = false;
+    int name_rows_ = 0;
     bool defaults_armed_ = false;  // "Put back the default keys" was chosen once
     void fit();                // scrolls the keys page so that the highlighted line is shown
     int count() const;         // lines that can be highlighted on the current page
     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
     void draw_player(int window_width, int window_height, const Values &values, Picture &out);
+    void draw_names(int window_width, int window_height, const Values &values, Picture &out);
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;

@@ -287,6 +287,17 @@ bool prepare(int &argc, char **&argv) {
         else if (name == "serial") g_standalone.serial = value;
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "gameplay_flags") g_standalone.gameplay_flags = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+        else if (name == "party_names") {
+            unsigned v[4] = {};
+            std::istringstream fields(value);
+            std::string field;
+            for (unsigned &x : v)
+                if (std::getline(fields, field, ',')) x = static_cast<unsigned>(std::strtoul(field.c_str(), nullptr, 16));
+            g_standalone.party_name_address = v[0];
+            g_standalone.party_name_stride = v[1];
+            g_standalone.party_name_count = std::min(v[2], 16u);
+            g_standalone.party_name_chars = std::min(v[3], 31u);
+        }
         else if (name == "memcard") g_standalone.memcard = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;

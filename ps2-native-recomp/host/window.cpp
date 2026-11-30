@@ -38,10 +38,12 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -146,6 +148,10 @@ bool g_beep_on = true;
 quickmenu::Menu g_menu;
 std::atomic<bool> g_menu_hold{false};
 std::string g_key_note;  // the keys page's message line: what the last change did
+// the names page: the name being typed, and names written since the menu opened (the game writes them at its next vertical blank,
+// which comes only once the menu lets it go on)
+std::string g_name_edit;
+std::map<int, std::string> g_new_names;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
@@ -934,6 +940,27 @@ void apply_inner_scale(const pcsettings::Settings &s) {
     }
 }
 
+// The party's names as the game has them (standalone.ini party_names), with those written since the menu opened
+std::vector<std::string> party_names() {
+    const pcsettings::Standalone &st = pcsettings::standalone();
+    std::vector<std::string> names;
+    for (unsigned i = 0; i < st.party_name_count; ++i) {
+        if (const auto at = g_new_names.find(static_cast<int>(i)); at != g_new_names.end()) {
+            names.push_back(at->second);
+            continue;
+        }
+        char name[32] = {};
+        if (!ps2::read_ee(st.party_name_address + i * st.party_name_stride, name, st.party_name_chars)) break;
+        std::string shown;
+        for (unsigned j = 0; j < st.party_name_chars && name[j]; ++j) shown += name[j] >= 32 && name[j] <= 126 ? name[j] : '?';
+        names.push_back(shown);
+    }
+    return names;
+}
+
+// The letters a name can have: the game's own name entry has these among its own (plus accented letters and symbols ours does not)
+constexpr std::string_view kNameLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:;!?'+-=&()";
+
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
     v.resolution = pcsettings::resolution_name(s.resolution);
@@ -956,6 +983,8 @@ void player_values(quickmenu::Values &v) {
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
     v.exp_multiplier = s.exp_multiplier;
+    v.names = party_names();
+    v.name_edit = g_name_edit;
     v.hd_textures = s.hd_textures ? "On" : "Off";
     if (s.hd_textures && s.renderer == pcsettings::kRendererSoftware) v.hd_textures += " (GPU required)";
     else if (s.hd_textures != s.hd_textures_now) v.hd_textures += " (next start)";
@@ -1204,6 +1233,7 @@ void open_menu(const char *why) {
     reload_keys_if_changed();
     g_note_text.clear();
     g_key_note.clear();
+    g_new_names.clear();  // the game has written them by now
     g_menu.set_player(pcsettings::player_mode());
     g_menu.open();
     g_menu.set_key_rows(keymap::kChangeableCount);
@@ -1303,6 +1333,66 @@ bool capture_event(const SDL_Event &e) {
     return true;
 }
 
+// The names page takes a name: typed letters (SDL text input) or, on a controller, Up / Down through the letters of the last one, Right
+// for one more and Left for one less. Enter or Cross writes it into the game, Esc or Circle leaves it as it was. Always true for the
+// events that belong to input (nothing reaches the game).
+bool name_event(const SDL_Event &e) {
+    const pcsettings::Standalone &st = pcsettings::standalone();
+    const std::size_t most = st.party_name_chars;
+    const auto finish = [](bool write) {
+        const pcsettings::Standalone &st = pcsettings::standalone();
+        const int row = g_menu.name_row();
+        g_menu.stop_edit();
+        SDL_StopTextInput();
+        if (write && !g_name_edit.empty()) {
+            std::vector<std::uint8_t> bytes(st.party_name_chars + 1, 0);  // the name and the zeros after it
+            std::copy(g_name_edit.begin(), g_name_edit.end(), bytes.begin());
+            ps2::write_ee_later(st.party_name_address + static_cast<unsigned>(row) * st.party_name_stride, std::move(bytes));
+            g_new_names[row] = g_name_edit;
+            std::fprintf(stderr, "[menu] character %d is named %s\n", row + 1, g_name_edit.c_str());
+        }
+        g_name_edit.clear();
+        menu_paint();
+    };
+    const auto letter = [&](int step) {
+        if (g_name_edit.empty()) g_name_edit = "A";
+        const std::size_t at = kNameLetters.find(g_name_edit.back());
+        const int n = static_cast<int>(kNameLetters.size());
+        const int now = at == std::string_view::npos ? 0 : (static_cast<int>(at) + step + n) % n;
+        g_name_edit.back() = kNameLetters[static_cast<std::size_t>(now)];
+    };
+    switch (e.type) {
+    case SDL_TEXTINPUT:
+        for (const char *p = e.text.text; *p; ++p)
+            if (g_name_edit.size() < most && kNameLetters.find(*p) != std::string_view::npos) g_name_edit += *p;
+        break;
+    case SDL_KEYDOWN:
+        switch (e.key.keysym.scancode) {
+        case SDL_SCANCODE_BACKSPACE: if (!g_name_edit.empty()) g_name_edit.pop_back(); break;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: if (!e.key.repeat) finish(true); return true;
+        case SDL_SCANCODE_ESCAPE: if (!e.key.repeat) finish(false); return true;
+        default: return true;
+        }
+        break;
+    case SDL_CONTROLLERBUTTONDOWN:
+        switch (e.cbutton.button) {
+        case SDL_CONTROLLER_BUTTON_DPAD_UP: letter(-1); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_DOWN: letter(1); break;
+        case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: if (g_name_edit.size() < most) g_name_edit += 'A'; break;
+        case SDL_CONTROLLER_BUTTON_DPAD_LEFT: if (!g_name_edit.empty()) g_name_edit.pop_back(); break;
+        case SDL_CONTROLLER_BUTTON_A: finish(true); return true;
+        case SDL_CONTROLLER_BUTTON_B: finish(false); return true;
+        default: return true;
+        }
+        break;
+    case SDL_KEYUP: case SDL_TEXTEDITING: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEMOTION: case SDL_MOUSEWHEEL:
+    case SDL_CONTROLLERBUTTONUP: case SDL_CONTROLLERAXISMOTION: return true;
+    default: return false;
+    }
+    menu_paint();
+    return true;
+}
+
 // what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
 void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
@@ -1316,7 +1406,8 @@ void menu_command(quickmenu::Command c, int step) {
         return;
     }
     switch (c) {
-    case Command::none: menu_paint(); return;  // (Quit asked once: the entry shows the question)
+    case Command::display_settings: case Command::graphics_settings: case Command::gameplay_settings: case Command::back:
+    case Command::none: menu_paint(); return;
     case Command::resume: close_menu("Resume"); return;
     case Command::save:
         close_menu("Quick save");
@@ -1351,6 +1442,15 @@ void menu_command(quickmenu::Command c, int step) {
     case Command::fullscreen: toggle_fullscreen(); break;
     case Command::change_keys: g_key_note.clear(); break;  // (the menu has switched to its keys page)
     case Command::key_edit: g_key_note.clear(); break;     // (the highlighted line waits for a key now)
+    case Command::rename: g_name_edit.clear(); break;       // (the menu has switched to its names page)
+    case Command::name_edit: {
+        // the highlighted line takes the typed letters now (name_event)
+        const std::vector<std::string> names = party_names();
+        const int row = g_menu.name_row();
+        g_name_edit = row < static_cast<int>(names.size()) ? names[static_cast<std::size_t>(row)] : "";
+        SDL_StartTextInput();
+        break;
+    }
     case Command::key_defaults: {
         std::vector<int> changed;
         keymap::restore_default_inputs(g_keys, changed);
@@ -1427,6 +1527,7 @@ bool menu_event(const SDL_Event &e) {
         else close_menu(why);
     };
     if (g_menu.capturing()) return capture_event(e);
+    if (g_menu.editing()) return name_event(e);
     switch (e.type) {
     case SDL_KEYDOWN: {
         const SDL_Scancode k = e.key.keysym.scancode;

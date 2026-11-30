@@ -172,3 +172,7 @@ Party records start at `0x3FDCA8`, `0x1D8` bytes each (Lang, Maya, Kazan, Sharon
 With a multiplier above 1x, the reward routine at `0x26650C`–`0x266544` scales the battle EXP pool at `gp - 0x1718` before dividing it among the party. The results screen reads that same pool. The toggle reads its enable flag at `0x10018` and multiplier at `0x1001A`, both written by the runtime at vertical blank. The original character EXP cap and separate Ra-Seru EXP pool still apply.
 
 Verified on Linux with the same Avalon boss save state at 1x and 3x. The results banner and Lang’s EXP gain both showed 10,000 at 1x and 30,000 at 3x. Ra-Seru EXP and the money reward matched between runs.
+
+## G6. Rename characters (Settings page)
+
+The name entry the game shows when a character joins allows 6 letters and writes the name into the character's record at +0x1AC (Lang's at `0x3FDE54`). Settings > Gameplay > Rename characters reads each name from there (`party_names` in `port/standalone.ini`) and writes the new one with zeros after it at the next vertical blank. The name is then part of the record and is saved with the game. Typed names use the ASCII letters, digits and symbols that the game's own name grid also has.

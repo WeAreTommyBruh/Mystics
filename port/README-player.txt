@@ -13,6 +13,9 @@ Starting
 Settings (F1, or hold Select and press Start / Guide on a controller, or SETTINGS under
 NEW GAME / CONTINUE on the title screen)
 ------------------------------------------------------------------
+  Display settings holds Resolution, Aspect ratio, Display and VSync. Graphics holds
+  the renderer and picture filters. Gameplay holds Speed-up and gameplay options.
+
   Resolution      640x480, 1280x720, 1920x1080, 2560x1440, 3840x2160 (those your screen
                   can show). The game is drawn at up to 4x its own resolution (896 real
                   lines, as the game draws half-height frames); higher settings show that

@@ -135,6 +135,17 @@ void write_gameplay_assists() {
     st16(address + 6, static_cast<std::uint16_t>(exp));
 }
 
+// write_ee_later's bytes, written by the game's thread at the next vertical blank
+std::mutex g_ee_writes_lock;
+std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> g_ee_writes;
+
+void write_ee_requests() {
+    std::lock_guard<std::mutex> hold(g_ee_writes_lock);
+    for (const auto &[address, bytes] : g_ee_writes)
+        if (address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
+    g_ee_writes.clear();
+}
+
 std::atomic<std::uint32_t> g_video_options{0};
 std::atomic<std::uint32_t> g_video_scale{1};
 
@@ -372,6 +383,7 @@ void path1_vblank_hand_on();
 void vblank() {
     ++g_frames;
     write_gameplay_assists();
+    write_ee_requests();
     if (g_options.aspect_flag) {
         const std::uint16_t wide = g_options.widescreen ? 1u : 0u;
         const std::uint32_t at = g_options.aspect_flag & 0x01FFFFFEu;
@@ -591,6 +603,18 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
     const auto aligned = address & 0x01FFFFFCu;
     g_exp_multiplier.store(std::clamp(exp_multiplier, 1u, 0xFFFFu), std::memory_order_relaxed);
     g_gameplay_assists.store(aligned | (no_random_encounters ? 1u : 0u) | (always_escape ? 2u : 0u), std::memory_order_relaxed);
+}
+
+bool read_ee(std::uint32_t address, void *out, std::size_t size) {
+    address &= 0x1FFFFFFFu;
+    if (address >= kRamSize || size > kRamSize - address) return false;
+    std::memcpy(out, PS2_RAM + address, size);
+    return true;
+}
+
+void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes) {
+    std::lock_guard<std::mutex> hold(g_ee_writes_lock);
+    g_ee_writes.emplace_back(address & 0x1FFFFFFFu, std::move(bytes));
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }

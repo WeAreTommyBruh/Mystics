@@ -29,7 +29,9 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 ## Gameplay settings
 
-Open **Settings** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
+Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
+
+**Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 
 ## HD texture packs
 

@@ -113,12 +113,13 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,      
 // the program's key for the same thing, shown dim at the right end of the entry
 constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
 // the player layout (Menu::set_player): the settings of a standalone game
-constexpr int kPlayerEntries = 19;
-constexpr Command kPlayerCommands[kPlayerEntries] = {Command::resume,    Command::resolution, Command::aspect,      Command::display_mode,
-                                                     Command::vsync,     Command::renderer,   Command::anti_blur,   Command::look,
-                                                     Command::fsr,       Command::antialias,  Command::sharp_2d,    Command::hd_textures,
-                                                     Command::volume,   Command::speedup,    Command::random_encounters, Command::always_escape,
-                                                     Command::exp_multiplier, Command::change_keys, Command::quit};
+constexpr Command kPlayerCommands[] = {Command::resume, Command::display_settings, Command::graphics_settings,
+                                       Command::gameplay_settings, Command::volume, Command::change_keys, Command::quit};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
+constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
+                                         Command::antialias, Command::sharp_2d, Command::hd_textures, Command::back};
+constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
+                                         Command::exp_multiplier, Command::rename, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -179,6 +180,10 @@ struct Canvas {
 std::pair<std::string, std::string> player_entry(Command c, const Values &v, bool quit_armed) {
     static const char *const kSharp[] = {"Soft", "Sharp", "Sharpest"};
     switch (c) {
+    case Command::display_settings: return {"Display settings >", ""};
+    case Command::graphics_settings: return {"Graphics >", ""};
+    case Command::gameplay_settings: return {"Gameplay >", ""};
+    case Command::back: return {"Back", ""};
     case Command::resume: return {"Return to game", ""};
     case Command::resolution: return {"Resolution", v.resolution};
     case Command::aspect: return {"Aspect ratio", !v.widescreen ? "4:3" : v.fill ? "Fill window" : "16:9"};
@@ -191,12 +196,13 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
+    case Command::rename: return {"Rename characters >", ""};
     case Command::hd_textures: return {"HD textures", v.hd_textures};
     case Command::antialias: return {"Anti-aliasing", v.antialias};
     case Command::fsr: return {"FSR upscaling", v.fsr ? "On" : "Off"};
     case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
     case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
-    case Command::change_keys: return {"Keyboard and mouse controls", ""};
+    case Command::change_keys: return {"Keyboard and mouse controls >", ""};
     case Command::quit: return {quit_armed ? "Quit the game?  Press again to quit" : "Quit game", ""};
     default: return {"", ""};
     }
@@ -228,10 +234,23 @@ std::string entry_text(int i, const Values &v, bool quit_armed) {
 
 }  // namespace
 
-int Menu::entries() const { return player_ ? kPlayerEntries : kEntries; }
-Command Menu::command(int index) const { return player_ ? kPlayerCommands[index] : kCommands[index]; }
+std::span<const Command> Menu::commands() const {
+    if (!player_) return kCommands;
+    switch (page_) {
+    case Page::display: return kDisplayCommands;
+    case Page::graphics: return kGraphicsCommands;
+    case Page::gameplay: return kGameplayCommands;
+    default: return kPlayerCommands;
+    }
+}
 
-int Menu::count() const { return page_ == Page::keys ? key_rows_ + 2 : entries(); }
+Command Menu::command(int index) const { return commands()[index]; }
+
+int Menu::count() const {
+    if (page_ == Page::keys) return key_rows_ + 2;
+    if (page_ == Page::names) return name_rows_ + 1;
+    return static_cast<int>(commands().size());
+}
 
 void Menu::fit() {
     const int shown = std::min(key_rows_, kVisibleRows);
@@ -243,10 +262,11 @@ void Menu::fit() {
 }
 
 bool Menu::back() {
-    if (page_ != Page::keys) return false;
-    page_ = Page::main;
-    selected_ = main_selected_;
+    if (page_ == Page::main) return false;
+    selected_ = page_ == Page::names ? gameplay_selected_ : main_selected_;
+    page_ = page_ == Page::names ? Page::gameplay : Page::main;
     capturing_ = false;
+    editing_ = false;
     defaults_armed_ = false;
     return true;
 }
@@ -256,6 +276,7 @@ void Menu::open() {
     quit_armed_ = false;
     page_ = Page::main;
     capturing_ = false;
+    editing_ = false;
     defaults_armed_ = false;
     top_ = 0;
     selected_ = 0;  // always starts on Resume, so a second press of the key that opened it gives the game back
@@ -286,7 +307,36 @@ Command Menu::choose() {
         back();
         return Command::none;
     }
+    if (page_ == Page::names) {
+        if (selected_ < name_rows_) {
+            editing_ = true;
+            return Command::name_edit;
+        }
+        back();
+        return Command::none;
+    }
     const Command c = command(selected_);
+    if (c == Command::back) {
+        back();
+        return Command::none;
+    }
+    if (c == Command::display_settings || c == Command::graphics_settings || c == Command::gameplay_settings) {
+        main_selected_ = selected_;
+        selected_ = 0;
+        switch (c) {
+        case Command::display_settings: page_ = Page::display; break;
+        case Command::graphics_settings: page_ = Page::graphics; break;
+        default: page_ = Page::gameplay; break;
+        }
+        return Command::none;
+    }
+    if (c == Command::rename) {
+        gameplay_selected_ = selected_;
+        page_ = Page::names;
+        selected_ = 0;
+        editing_ = false;
+        return c;
+    }
     if (c == Command::change_keys) {
         main_selected_ = selected_;
         page_ = Page::keys;
@@ -303,7 +353,7 @@ Command Menu::choose() {
 }
 
 Command Menu::side() const {
-    if (page_ == Page::keys) return Command::none;
+    if (page_ == Page::keys || page_ == Page::names) return Command::none;
     const Command c = command(selected_);
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
@@ -325,7 +375,7 @@ bool Menu::select_at(int x, int y) {
         selected_ = now;
         return true;
     }
-    if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + entries() * entry_h_) return false;
+    if (editing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + count() * entry_h_) return false;
     const int now = (y - entry_y_) / entry_h_;
     if (now != selected_) quit_armed_ = false;
     selected_ = now;
@@ -405,6 +455,10 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
         draw_keys(window_width, window_height, values, out);
         return;
     }
+    if (page_ == Page::names) {
+        draw_names(window_width, window_height, values, out);
+        return;
+    }
     if (player_) {
         draw_player(window_width, window_height, values, out);
         return;
@@ -457,14 +511,21 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    static const std::string kTitleText = "Settings", kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";
+    const char *title = "Settings";
+    switch (page_) {
+    case Page::display: title = "Display settings"; break;
+    case Page::graphics: title = "Graphics"; break;
+    case Page::gameplay: title = "Gameplay"; break;
+    default: break;
+    }
+    static const std::string kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";
     constexpr int kNameChars = 28, kValueChars = 24;
     const std::string controller = values.controller.empty() ? "No controller connected" : "Controller: " + values.controller;
     const int chars = std::max({static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars, static_cast<int>(std::min<std::size_t>(controller.size(), 46))});
     // in font pixels first, then as big as fits in about 3/4 of the window: the game's own windows are large and few
     const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
     const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
-    const int units_h = pad + 8 + 12 + kPlayerEntries * bar_h + gap + 11 + 12 + 8 + pad;
+    const int units_h = pad + 8 + 12 + count() * bar_h + gap + 11 + 12 + 8 + pad;
     const int s = std::clamp(std::min(window_height * 3 / 4 / units_h, window_width * 9 / 10 / units_w), 1, 8);
     out.width = units_w * s;
     out.height = units_h * s;
@@ -474,7 +535,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     int y = pad * s;
-    c.shaded((pad + bar_pad) * s, y, s, kTitleText, t.title);
+    c.shaded((pad + bar_pad) * s, y, s, title, t.title);
     y += 8 * s + 6 * s;
     c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
     y += 6 * s;
@@ -483,8 +544,8 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     entry_w_ = out.width - 2 * pad * s;
     entry_h_ = bar_h * s;
     const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
-    for (int i = 0; i < kPlayerEntries; ++i) {
-        const Command cmd = kPlayerCommands[i];
+    for (int i = 0; i < count(); ++i) {
+        const Command cmd = command(i);
         const bool lit = i == selected_;
         if (lit) {
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
@@ -504,6 +565,59 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
     y += 12 * s;
     c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
+}
+
+void Menu::draw_names(int window_width, int window_height, const Values &values, Picture &out) {
+    const Theme &t = player_ ? kPlayerTheme : kDevTheme;
+    static const std::string kTitleText = "Rename characters";
+    const std::string hint = editing_ ? "Type a name   Enter / Cross: OK   Esc / Circle: cancel" : "Enter / Cross: rename   Esc / Circle: back",
+                      pad_hint = "Controller: Up / Down change a letter, Right adds one, Left removes one";
+    name_rows_ = static_cast<int>(values.names.size());
+    selected_ = std::clamp(selected_, 0, name_rows_);
+    const int chars = std::max({static_cast<int>(hint.size()), static_cast<int>(pad_hint.size()), 40});
+    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
+    const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
+    const int units_h = pad + 8 + 12 + (name_rows_ + 1) * bar_h + gap + 11 + 12 + 8 + pad;
+    const int s = std::clamp(std::min(window_height * 3 / 4 / units_h, window_width * 9 / 10 / units_w), 1, 8);
+    out.width = units_w * s;
+    out.height = units_h * s;
+    out.x = std::max(0, (window_width - out.width) / 2);
+    out.y = std::max(0, (window_height - out.height) / 2);
+    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+    Canvas c{out};
+    c.frame(out.width, s, t.frame);
+    int y = pad * s;
+    c.shaded((pad + bar_pad) * s, y, s, kTitleText, t.title);
+    y += 8 * s + 6 * s;
+    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+    y += 6 * s;
+    entry_x_ = out.x + pad * s;
+    entry_y_ = out.y + y;
+    entry_w_ = out.width - 2 * pad * s;
+    entry_h_ = bar_h * s;
+    const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
+    for (int i = 0; i <= name_rows_; ++i) {
+        const bool lit = i == selected_;
+        if (lit) {
+            c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
+            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
+        }
+        const std::uint32_t color = lit ? t.bar_text : t.text;
+        if (i == name_rows_) {
+            c.shaded(name_x, y + 3 * s, s, "Back", color);
+        } else {
+            c.shaded(name_x, y + 3 * s, s, "Character " + std::to_string(i + 1), color);
+            const std::string shown = lit && editing_ ? values.name_edit + "_" : values.names[static_cast<std::size_t>(i)];
+            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 3 * s, s, shown, lit ? t.bar_text : t.bar_dim);
+        }
+        y += bar_h * s;
+    }
+    y += gap * s;
+    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+    y += 6 * s;
+    c.shaded((pad + bar_pad) * s, y, s, hint, t.dim);
+    y += 12 * s;
+    c.shaded((pad + bar_pad) * s, y, s, pad_hint, t.dim);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player) {
