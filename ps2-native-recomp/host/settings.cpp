@@ -204,7 +204,15 @@ int scale_for(int index) {
 
 int effective_look(const Settings &s) { return s.fsr ? 6 | (s.look & 1) : s.look; }
 
-int inner_scale(const Settings &s) { return s.ssaa ? 4 : scale_for(s.resolution); }
+int inner_scale(const Settings &s) {
+    if (s.fsr) {
+        const Resolution &r = kResolutions[s.resolution];
+        // Leave room for FSR to enlarge the 640-pixel scanout in a 4:3 viewport as well.
+        const int width = std::min(r.width, r.height * 4 / 3);
+        return std::clamp(std::min((width - 1) / 640, (r.height - 1) / g_standalone.render_lines), 1, 4);
+    }
+    return s.ssaa ? 4 : scale_for(s.resolution);
+}
 
 std::vector<int> offered_resolutions() {
     std::vector<int> offered;

@@ -21,6 +21,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Integer upscaling only (see B1).
 
 ## Standalone / settings limitations
+- FSR lowers the internal scale to leave room for upscaling and pauses SSAA while enabled. If the window is resized below the source dimensions, the renderer can fall back to downsampling. FXAA can run in either case.
 - Controller buttons cannot be remapped in the menu (the framework maps SDL's standard layout to the PS2 pad); keyboard and mouse can.
 - Volume is one master level: music and sound effects are mixed together by the emulated SPU2.
 - "Text and menus" sharpness applies from the next start (the GPU reads it when it starts).

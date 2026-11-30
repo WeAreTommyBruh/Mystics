@@ -221,7 +221,7 @@ fn smooth_at(p: vec2<f32>) -> vec3<f32> {
 
 // A picture bigger than the window (an upscaled one in a smaller window): the looks above enlarge, and reading a few source pixels
 // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
-// the source area it covers (2 to 6 smooth reads each way), the clean reduction that upscaling is for; it needs no edge smoothing.
+// the source area it covers (2 to 6 smooth reads each way), the clean reduction that supersampling is for.
 fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     let size = vec2<f32>(f32(blit.width), f32(blit.height));
     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
@@ -352,9 +352,12 @@ fn fsr_scene(uv: vec2<f32>) -> vec3<f32> {
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
     if (blit.width > blit.out_width + blit.out_width / 16u || blit.height > blit.out_height + blit.out_height / 16u) {
-        return vec4<f32>(clamp(reduced_scene(in.uv), vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    }
-    if ((blit.options & 6u) == 6u) {
+        c = reduced_scene(in.uv);
+        if ((blit.options & 1u) != 0u) {
+            let plain = scene(in.uv);
+            c += edge_aa(in.uv, plain) - plain;
+        }
+    } else if ((blit.options & 6u) == 6u) {
         c = fsr_scene(in.uv);
         if ((blit.options & 1u) != 0u) { c = c + (edge_aa(in.uv, scene(in.uv)) - scene(in.uv)); }
     } else if ((blit.options & 4u) != 0u) {
