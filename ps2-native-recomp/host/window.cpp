@@ -950,7 +950,8 @@ void player_values(quickmenu::Values &v) {
     v.antialias = std::string(s.ssaa ? "SSAA" : "") + (s.ssaa && (g_look & 1) ? " + " : "") + ((g_look & 1) ? "FXAA" : "");
     if (v.antialias.empty()) v.antialias = "Off";
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
-    if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
+    if (s.ssaa && s.fsr) v.antialias += " (SSAA paused by FSR)";
+    else if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
@@ -1069,6 +1070,7 @@ void player_command(quickmenu::Command c, int step) {
         s.fsr = !s.fsr;
         g_look = pcsettings::effective_look(s);
         ps2::set_video_options(static_cast<std::uint32_t>(g_look));
+        apply_inner_scale(s);
         break;
     case Command::antialias: {
         // Off -> FXAA -> SSAA -> SSAA + FXAA: FXAA is the look's smooth edges (bit 0), SSAA the inner resolution at its most

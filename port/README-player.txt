@@ -33,7 +33,7 @@ Settings (F1, or hold Select and press Start / Guide on a controller)
                   over each new one), for a sharper picture without ghosting. Off: as on PS2.
   Filtering       how the picture is enlarged onto your screen: Crisp, Soft or Sharp
   FSR upscaling   On: AMD FidelityFX Super Resolution 1 (edge-aware upscaling plus
-                  sharpening) in place of Filtering
+                  sharpening). FSR lowers the internal resolution and pauses SSAA.
   Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (draws the game at 4x its resolution
                   and shrinks it to your screen; from 1080p up the game is already drawn at
                   4x, the most there is), or SSAA + FXAA
