@@ -305,7 +305,7 @@ private:
     }
 
     // Both versions of a switched instruction, chosen by the game variable when it runs. Only plain instructions can be
-    // switched (no branch, no delay slot).
+    // switched, including plain instructions in a delay slot.
     void toggled(const Insn &i, const Toggle &t) {
         const Insn alt = decode(t.word, i.pc);
         if (flow(alt.op) != Flow::None || alt.op == Invalid) throw std::runtime_error(std::format("toggle at {:08X}: the other version is not a plain instruction", i.pc));
@@ -399,7 +399,10 @@ private:
         if (ds.op == Invalid) return std::format("stop(c, {}, \"unsupported delay slot\"); return;", pc(ds.pc));
         std::string text;
         capture_ = &text;
-        simple(ds);
+        if (const auto t = options_.toggles.find(ds.pc); t != options_.toggles.end())
+            toggled(ds, t->second);
+        else
+            simple(ds);
         capture_ = nullptr;
         return text;
     }
@@ -475,7 +478,7 @@ private:
         }
         if (!has_delay_slot(x.op)) {
             if (x.op != Syscall) {
-                if (!collecting_) simple(x);
+                if (!collecting_) line(delay(x));
             } else if (collecting_) {
                 if (next.known()) resumes_.insert(next.pc);
             } else {

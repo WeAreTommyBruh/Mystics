@@ -144,6 +144,7 @@ void load_settings() {
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
+        else if (name == "exp_multiplier") g_settings.exp_multiplier = std::clamp(number, 1, 10);
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
@@ -238,6 +239,7 @@ bool save() {
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
+         << "exp_multiplier = " << s.exp_multiplier << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
@@ -334,7 +336,7 @@ bool prepare(int &argc, char **&argv) {
     if (!g_standalone.title_extra_text.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty())
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
-    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape);
+    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, static_cast<unsigned>(s.exp_multiplier));
     g_settings.hd_textures_now = s.hd_textures;
     if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const fs::path textures = user / "textures";

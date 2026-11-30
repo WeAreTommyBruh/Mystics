@@ -164,3 +164,11 @@ Linux comparison from the Hunter’s Wood camp state entered battle with encount
 The battle command handler copies the escape roll at `0x0011E6B4`. With Always escape on, the toggle sets that result to 0, the game's success value. The handler still applies its battle-specific escape rules.
 
 Verified on Linux. With the underlying roll forced to fail in a test run, the battle handler recorded a failed roll with the setting off and a successful roll with it on. A normal Run attempt with the setting on displayed “Successful Escape!”
+
+## G5. EXP multiplier (live setting, 1x by default)
+
+Party records start at `0x3FDCA8`, `0x1D8` bytes each (Lang, Maya, Kazan, Sharon, Ayne). +0x94 is the total EXP, +0x98 the Ra-Seru's EXP, +0x1AA / +0x1AB the levels and +0x1AC the name. After a won battle the results code at `0x26650C` divides the battle's EXP pool by the party's size (rounded up) into the battle unit's +0xB04, and each member's share goes to the member's result slot +0x14 (s5). `0x266C80`–`0x266C94` caps that share at 9,999,999, then `0x266CA4` adds it to the record's +0x94. `0x266D08` caps the record's total EXP again.
+
+With a multiplier above 1x, the reward routine at `0x26650C`–`0x266544` scales the battle EXP pool at `gp - 0x1718` before dividing it among the party. The results screen reads that same pool. The toggle reads its enable flag at `0x10018` and multiplier at `0x1001A`, both written by the runtime at vertical blank. The original character EXP cap and separate Ra-Seru EXP pool still apply.
+
+Verified on Linux with the same Avalon boss save state at 1x and 3x. The results banner and Lang’s EXP gain both showed 10,000 at 1x and 30,000 at 3x. Ra-Seru EXP and the money reward matched between runs.

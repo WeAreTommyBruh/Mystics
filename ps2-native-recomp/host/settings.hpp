@@ -47,6 +47,7 @@ struct Settings {
     bool ssaa = false;       // supersampling: the inner resolution at its most (4x) whatever the resolution, averaged down to the window
     bool no_random_encounters = false;
     bool always_escape = false;
+    int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest

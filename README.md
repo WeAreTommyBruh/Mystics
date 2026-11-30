@@ -29,7 +29,7 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 ## Gameplay settings
 
-Open **Settings** to switch **Random encounters** off or **Always escape** on. Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
+Open **Settings** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
 
 ## HD texture packs
 

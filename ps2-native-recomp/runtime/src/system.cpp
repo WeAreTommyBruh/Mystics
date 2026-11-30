@@ -120,15 +120,19 @@ std::mutex g_state_mutex;
 std::string g_state_path;
 void (*g_state_complete)(bool, bool) = nullptr;
 
-// The aligned EE address and both switch values travel together from the host thread.
+// The aligned EE address and both switch values travel together from the host thread; the EXP multiplier on its own.
 std::atomic<std::uint32_t> g_gameplay_assists{0};
+std::atomic<std::uint32_t> g_exp_multiplier{1};
 
 void write_gameplay_assists() {
     const auto config = g_gameplay_assists.load(std::memory_order_relaxed);
     const auto address = config & ~3u;
     if (address == 0) return;
+    const auto exp = g_exp_multiplier.load(std::memory_order_relaxed);
     st16(address, config & 1u);
     st16(address + 2, (config >> 1) & 1u);
+    st16(address + 4, exp > 1 ? 1u : 0u);
+    st16(address + 6, static_cast<std::uint16_t>(exp));
 }
 
 std::atomic<std::uint32_t> g_video_options{0};
@@ -583,8 +587,9 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     return true;
 }
 
-void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape) {
+void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier) {
     const auto aligned = address & 0x01FFFFFCu;
+    g_exp_multiplier.store(std::clamp(exp_multiplier, 1u, 0xFFFFu), std::memory_order_relaxed);
     g_gameplay_assists.store(aligned | (no_random_encounters ? 1u : 0u) | (always_escape ? 2u : 0u), std::memory_order_relaxed);
 }
 
