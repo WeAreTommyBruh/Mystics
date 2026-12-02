@@ -1199,14 +1199,18 @@ struct Footprint {
 
 fn texture_footprint(s: Setup, stq: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> Footprint {
     let q = stq.z;
-    if (abs(q) < 1e-8) {
+    if (!has(s, F_FST) && abs(q) < 1e-8) {
         return Footprint(vec2<f32>(0.0), 1.0, 1u);
     }
     // Differentiate perspective-correct ST/Q and express the change across one raster sample in texels.
-    let st = stq.xy / q;
-    let scale = vec2<f32>(f32(1u << s.tw), f32(1u << s.th)) / (q * f32(SCALE));
-    let du = (dx.xy - st * dx.z) * scale;
-    let dv = (dy.xy - st * dy.z) * scale;
+    var du = dx.xy / (16.0 * f32(SCALE));
+    var dv = dy.xy / (16.0 * f32(SCALE));
+    if (!has(s, F_FST)) {
+        let st = stq.xy / q;
+        let scale = vec2<f32>(f32(1u << s.tw), f32(1u << s.th)) / (q * f32(SCALE));
+        du = (dx.xy - st * dx.z) * scale;
+        dv = (dy.xy - st * dy.z) * scale;
+    }
     let xx = du.x * du.x + dv.x * dv.x;
     let yy = du.y * du.y + dv.y * dv.y;
     let xy = du.x * du.y + dv.x * dv.y;
@@ -1564,7 +1568,8 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let upright = x0 == x1 || x1 == x2 || x2 == x0;
             let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
             let rect = flat && upright && level && has(s, F_TME);
-            filter_texture = allow_filter && select(TEXTURE_FILTER != 0u && !has(s, F_FST), SHARP == 3u, rect);
+            let ui = rect || (level && has(s, F_FST) && !has(s, F_ZTE));
+            filter_texture = allow_filter && select(TEXTURE_FILTER != 0u, SHARP == 3u, ui);
             let scaled_rect = SCALE > 1u && rect;
             let a0 = scaled_rect && (x1 == x2 || y1 == y2);
             let a1 = scaled_rect && (x2 == x0 || y2 == y0);
@@ -1632,7 +1637,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t1 = vertex_tex(p, 1u);
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
-            if (TEXTURE_FILTER > 1u && filter_texture && !rect) {
+            if (TEXTURE_FILTER > 1u && filter_texture && !ui) {
                 let dx = ((t0.xyz - t2.xyz) * (y1 - y2) + (t1.xyz - t2.xyz) * (y2 - y0)) * inv;
                 let dy = ((t0.xyz - t2.xyz) * (x2 - x1) + (t1.xyz - t2.xyz) * (x0 - x2)) * inv;
                 footprint = texture_footprint(s, t.xyz, dx, dy);
