@@ -5355,14 +5355,20 @@ void draw(const State &st, const Vertex *v, int count) {
         }
     }
     // Only uploaded textures can use overrides. Feedback and depth reads keep their original taps.
-    const bool filter_3d = g_texture_filter && rec[1] == 0u && !fst;
+    const bool filter_3d = g_texture_filter && rec[1] == 0u;
     const bool filter_ui = g_sharp_2d == 3 && !hw::enabled() && rec[1] <= 1u;
-    if ((filter_3d || filter_ui) && (flags & 2u) && !rendered(tex)) {
+    if ((filter_3d || filter_ui) && (flags & 2u)) {
+        Range sampled = tex;
+        int bounds[4];
+        // A small UI sprite can sample an uploaded atlas even when unrelated pages in the texture allocation were rendered.
+        if (rec[1] == 1u && !cache.mip_top && texel_rect(setup, v, count, prim, fst, bounds))
+            sampled = pages(setup[12], setup[13], setup[14], bounds[0], bounds[1], bounds[2], bounds[3]);
         const Range frame = region(setup[1], setup[2], setup[3], minx, miny, maxx, maxy);
         const Range depth = region(setup[5], setup[2], setup[6], minx, miny, maxx, maxy);
-        const bool touches_batch = !b.prims.empty() && (tex.overlaps(b.fb_range.lo, b.fb_range.hi) ||
-                                                        (b.zwrite && tex.overlaps(b.z_range.lo, b.z_range.hi)));
-        if (!touches_batch && !tex.overlaps(frame.lo, frame.hi) && (!zte || !tex.overlaps(depth.lo, depth.hi)))
+        const bool touches_batch = !b.prims.empty() && (sampled.overlaps(b.fb_range.lo, b.fb_range.hi) ||
+                                                        (b.zwrite && sampled.overlaps(b.z_range.lo, b.z_range.hi)));
+        if (!touches_batch && !sampled.overlaps(frame.lo, frame.hi) && (!zte || !sampled.overlaps(depth.lo, depth.hi)) &&
+            !rendered(sampled))
             rec[1] |= kFilterTexture;
     }
     rec[0] = setup_index;
