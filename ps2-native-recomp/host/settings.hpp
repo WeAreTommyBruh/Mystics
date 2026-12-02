@@ -53,7 +53,7 @@ struct Settings {
     bool vsync = true;
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
     bool fsr = false;        // FSR 1 in place of the Filtering look (look then keeps Crisp, Soft or Sharp, for when FSR is turned off)
-    bool ssaa = false;       // supersampling: the inner resolution at its most (4x) whatever the resolution, averaged down to the window
+    bool ssaa = false;       // supersampling: raise the inner resolution by one step, up to 4x
     bool no_random_encounters = false;
     bool always_escape = false;
     int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle

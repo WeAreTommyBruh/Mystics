@@ -964,7 +964,9 @@ constexpr std::string_view kNameLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
     v.resolution = pcsettings::resolution_name(s.resolution);
-    v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless" : "Full screen";
+    if (s.renderer_now == pcsettings::kRendererSoftware) v.resolution += " (1x software)";
+    else v.resolution += " (" + std::to_string(pcsettings::inner_scale(s)) + "x render)";
+    v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless (desktop)" : "Full screen";
     v.widescreen = s.widescreen;
     v.fill = s.fill;
     v.vsync = s.vsync;
@@ -1108,7 +1110,7 @@ void player_command(quickmenu::Command c, int step) {
         apply_inner_scale(s);
         break;
     case Command::antialias: {
-        // Off -> FXAA -> SSAA -> SSAA + FXAA: FXAA is the look's smooth edges (bit 0), SSAA the inner resolution at its most
+        // Off -> FXAA -> SSAA -> SSAA + FXAA: FXAA is the look's smooth edges (bit 0), SSAA raises the inner resolution one step
         const int at = cycle((g_look & 1) + (s.ssaa ? 2 : 0), 4);
         s.look = (s.look & ~1) | (at & 1);
         s.ssaa = at >= 2;
