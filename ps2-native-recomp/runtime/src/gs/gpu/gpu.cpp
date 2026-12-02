@@ -63,7 +63,7 @@ constexpr std::uint32_t kPrimWords = 28;
 static_assert(kPrimWords == tiles::kPrimWords, "the tile lists (tiles.cpp) read the shape records");
 // word 1 of a shape: its kind (0 triangle, 1 sprite, 2 line, 3 point) in the low byte, and kUpscaledSource when its texture is an
 // upscaled picture the GS drew (gs.wgsl reads both)
-constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u;
+constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u, kFilterTexture = 0x200u;
 static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read the shape records");
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
@@ -110,6 +110,7 @@ std::uint32_t g_picture_epoch = 0;  // counts what changes the picture without t
 bool g_have_previous = false;
 std::uint32_t g_scale = 1, g_copy_words = 1u << 20, g_field_words = 1u << 19;
 std::uint32_t g_sharp_2d = 1;
+std::uint32_t g_texture_filter = 0;
 bool g_scale_edges = true;  // PS2_SCALE_EDGES=0: upscaled 2D pieces drawn as triangles may read past their texels (EDGE_CLAMP in gs.wgsl)
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
@@ -4850,9 +4851,14 @@ bool init(Mode m) {
     }
     if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 4u);
     ps2::set_video_scale(g_scale);
+    const auto filter = std::atoi(os::env("PS2_TEXTURE_FILTER").c_str());
+    if (!hw::enabled() && (filter == 1 || filter == 2 || filter == 4 || filter == 8)) {
+        g_texture_filter = static_cast<std::uint32_t>(filter);
+        std::fprintf(stderr, "[gpu] texture filtering: %s (%d taps max)\n", filter == 1 ? "bilinear" : "anisotropic", filter);
+    }
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
     // default), 2 sharpest
-    if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 2u);
+    if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = static_cast<std::uint32_t>(std::clamp(std::atoi(sharp), 0, 3));
     g_scale_edges = os::env("PS2_SCALE_EDGES") != "0";
     g_copy_words = (1u << 20) * g_scale * g_scale;
     if (const int tile = std::atoi(os::env("PS2_TILE").c_str()); tile == 4 || tile == 8 || tile == 16) g_tile = tile;
@@ -4996,6 +5002,7 @@ static bool compile_pipelines() {
     const bool has_fma = shader_text.empty() || shader_text.find("override EXPLICIT_FMA") != std::string::npos;
     const bool has_mip = shader_text.empty() || shader_text.find("override HAS_MIP") != std::string::npos;
     const bool has_sharp = shader_text.empty() || shader_text.find("override SHARP") != std::string::npos;
+    const bool has_texture_filter = shader_text.empty() || shader_text.find("override TEXTURE_FILTER") != std::string::npos;
     const bool has_edges = shader_text.empty() || shader_text.find("override EDGE_CLAMP") != std::string::npos;
     const bool has_strips = shader_text.empty() || shader_text.find("override STRIPS") != std::string::npos;
     const bool has_split = shader_text.empty() || shader_text.find("override SPLIT") != std::string::npos;
@@ -5022,7 +5029,7 @@ static bool compile_pipelines() {
         cd.compute.module = module;
         cd.compute.entryPoint = view(kEntryPoints[entry]);
         // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
-        WGPUConstantEntry constants[9];
+        WGPUConstantEntry constants[10];
         std::size_t count = 0;
         const auto set = [&](bool declared, const char *key, double value) {
             if (!declared) return;
@@ -5035,6 +5042,7 @@ static bool compile_pipelines() {
         set(has_tile, "TILE", static_cast<double>(tile));
         set(has_fma, "EXPLICIT_FMA", explicit_fma ? 1.0 : 0.0);
         set(has_sharp, "SHARP", static_cast<double>(sharp));
+        set(has_texture_filter, "TEXTURE_FILTER", static_cast<double>(g_texture_filter));
         set(has_edges, "EDGE_CLAMP", edges ? 1.0 : 0.0);
         set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
         set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
@@ -5345,6 +5353,17 @@ void draw(const State &st, const Vertex *v, int count) {
                 (!b.prims.empty() && used.overlaps(b.fb_range.lo, b.fb_range.hi)))
                 rec[1] |= kUpscaledSource;
         }
+    }
+    // Only uploaded textures can use overrides. Feedback and depth reads keep their original taps.
+    const bool filter_3d = g_texture_filter && rec[1] == 0u && !fst;
+    const bool filter_ui = g_sharp_2d == 3 && !hw::enabled() && rec[1] <= 1u;
+    if ((filter_3d || filter_ui) && (flags & 2u) && !rendered(tex)) {
+        const Range frame = region(setup[1], setup[2], setup[3], minx, miny, maxx, maxy);
+        const Range depth = region(setup[5], setup[2], setup[6], minx, miny, maxx, maxy);
+        const bool touches_batch = !b.prims.empty() && (tex.overlaps(b.fb_range.lo, b.fb_range.hi) ||
+                                                        (b.zwrite && tex.overlaps(b.z_range.lo, b.z_range.hi)));
+        if (!touches_batch && !tex.overlaps(frame.lo, frame.hi) && (!zte || !tex.overlaps(depth.lo, depth.hi)))
+            rec[1] |= kFilterTexture;
     }
     rec[0] = setup_index;
     rec[2] = static_cast<std::uint32_t>(minx) | (static_cast<std::uint32_t>(miny) << 16);

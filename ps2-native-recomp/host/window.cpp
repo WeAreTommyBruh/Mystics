@@ -985,9 +985,14 @@ void player_values(quickmenu::Values &v) {
     v.exp_multiplier = s.exp_multiplier;
     v.names = party_names();
     v.name_edit = g_name_edit;
+    v.texture_filter = pcsettings::kTextureFilters[s.texture_filter].label;
+    if (s.renderer == pcsettings::kRendererSoftware) v.texture_filter += " (GPU required)";
+    else if (s.texture_filter != s.texture_filter_now || s.renderer_now == pcsettings::kRendererSoftware)
+        v.texture_filter += " (next start)";
     v.hd_textures = s.hd_textures ? "On" : "Off";
     if (s.hd_textures && s.renderer == pcsettings::kRendererSoftware) v.hd_textures += " (GPU required)";
     else if (s.hd_textures != s.hd_textures_now) v.hd_textures += " (next start)";
+    v.sharp_now = g_sharp_now;
     v.sharp_next = g_sharp_next;
     v.controller.clear();
     for (SDL_GameController *pad : g_pads)
@@ -1114,7 +1119,7 @@ void player_command(quickmenu::Command c, int step) {
     }
     case Command::sharp_2d:
         // the 2D filter is read when the graphics start: the menu shows the choice, the next start uses it
-        g_sharp_next = cycle(g_sharp_next, 3);
+        g_sharp_next = cycle(g_sharp_next, 4);
         s.sharp_2d = g_sharp_next;
         break;
     case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
@@ -1134,6 +1139,9 @@ void player_command(quickmenu::Command c, int step) {
         else s.exp_multiplier = std::clamp(s.exp_multiplier + (step < 0 ? -1 : 1), 1, 10);
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape,
                                   static_cast<unsigned>(s.exp_multiplier));
+        break;
+    case Command::texture_filter:
+        s.texture_filter = cycle(s.texture_filter, pcsettings::kTextureFilterCount);
         break;
     case Command::hd_textures: s.hd_textures = !s.hd_textures; break;
     case Command::renderer: {
@@ -1399,7 +1407,7 @@ void menu_command(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::volume || c == Command::renderer ||
                             c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
-                            c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
         menu_paint();
@@ -1464,7 +1472,7 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::hd_textures:
+    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier:
         break;  // the settings menu's (player_command)
     case Command::quit:
@@ -2263,7 +2271,7 @@ bool open_window(bool fullscreen) {
     // the 2D art filter the same way: PS2_SHARP_2D, else the 'sharp_2d' line of keys.ini, else sharp (gpu.cpp reads it at its start)
     g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
     if (!g_sharp_locked && g_keys.sharp_2d >= 0) ps2::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
-    g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2);
+    g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 3);
     g_sharp_next = g_sharp_locked ? g_sharp_now : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : g_sharp_now);
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__

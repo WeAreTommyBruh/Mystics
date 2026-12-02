@@ -35,20 +35,24 @@ NEW GAME / CONTINUE on the title screen)
                   releases, x64) placed beside Legaia2.exe.
   Anti-blur       On: removes the blur the game adds for TVs (it blends the previous frame
                   over each new one), for a sharper picture without ghosting. Off: as on PS2.
-  Filtering       how the picture is enlarged onto your screen: Crisp, Soft or Sharp
+  Screen filtering  how the picture is enlarged onto your screen: Crisp, Soft or Sharp
+  3D texture filtering  Game default, Bilinear, or Anisotropic 2x, 4x or 8x. Applies at
+                  the next start with the GPU compute renderer. Bilinear smooths 3D
+                  textures. Anisotropic filtering adds samples along angled surfaces.
   FSR upscaling   On: AMD FidelityFX Super Resolution 1 (edge-aware upscaling plus
                   sharpening) in place of Filtering
   Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (draws the game at 4x its resolution
                   and shrinks it to your screen; from 1080p up the game is already drawn at
                   4x, the most there is), or SSAA + FXAA
-  Text and menus  sharpness of 2D art at higher resolutions (used from the next start)
+  UI filtering    Soft, Sharp, Sharpest or Bilinear. Bilinear smooths eligible 2D art
+                  on the GPU compute renderer. Applies at the next start.
   Volume
   Speed-up        2x, 3x or 4x: how fast F3 (or clicking the right stick, R3, on a controller)
                   runs the game while it is on; press it again for normal speed. The real
                   speed is what your PC can draw (about 2.5-3x on a Radeon RX 5600 XT); the
                   sound is cut short while it is on.
   Keyboard and mouse controls   change any key
-Every change is used at once and kept in userdata/settings.ini.
+Changes are saved in userdata/settings.ini. Options marked for the next start apply after restarting.
 
 Controls
 --------

@@ -146,7 +146,8 @@ void load_settings() {
         else if (name == "always_escape") g_settings.always_escape = value == "on";
         else if (name == "exp_multiplier") g_settings.exp_multiplier = std::clamp(number, 1, 10);
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
-        else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 2);
+        else if (name == "texture_filter") g_settings.texture_filter = std::clamp(number, 0, kTextureFilterCount - 1);
+        else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 3);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
         else if (name == "anti_blur") g_settings.anti_blur = value != "off";
         else if (name == "speedup") g_settings.speedup = std::clamp(number, 2, 4);
@@ -241,6 +242,7 @@ bool save() {
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
          << "exp_multiplier = " << s.exp_multiplier << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
+         << "texture_filter = " << s.texture_filter << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
@@ -361,6 +363,9 @@ bool prepare(int &argc, char **&argv) {
     }
     // the renderer, unless the developer's switches already choose one
     g_settings.renderer_now = s.renderer;
+    g_settings.texture_filter_now = s.texture_filter;
+    if (ps2::os::env("PS2_TEXTURE_FILTER").empty())
+        ps2::os::set_env("PS2_TEXTURE_FILTER", std::to_string(kTextureFilters[s.texture_filter].taps));
     if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty()) {
         switch (s.renderer) {
         case kRendererVulkan: ps2::os::set_env("PS2_GPU_BACKEND", "vulkan"); break;

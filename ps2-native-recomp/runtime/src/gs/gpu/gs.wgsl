@@ -29,6 +29,8 @@ override EXPLICIT_FMA: bool = false;
 // the host builds the draw program twice: HAS_MIP = false (plain, the one every draw without mipmap words uses, built at start) and
 // HAS_MIP = true (built in the background, used by the batches that carry a mipmap table). With false every use below folds away.
 override HAS_MIP: bool = false;
+// Maximum bilinear taps along the long axis of a 3D texture's pixel footprint. Zero keeps the GS filter.
+override TEXTURE_FILTER: u32 = 0u;
 
 // Where a*b+c is fused into one rounding differs between shader compilers: FXC and the graphics drivers fuse their own way and
 // Microsoft's DXC another, which moved a colour or a texel position by the last bit on a few pixels (docs/speed.md, section DXC).
@@ -1045,6 +1047,10 @@ fn mip_pick(s: Setup, q: f32) -> Pick {
     if ((s.mip & 1u) == 0u) {
         lod = log2(1.0 / abs(q)) * f32(1u << ((s.mip >> 8u) & 3u)) + lk;
     }
+    return mip_pick_lod(s, lod);
+}
+
+fn mip_pick_lod(s: Setup, lod: f32) -> Pick {
     let mxl = (s.mip >> 1u) & 7u;
     let mmin = (s.mip >> 5u) & 7u;
     if (!(lod > 0.0)) {
@@ -1185,7 +1191,43 @@ fn early(s: Setup, x: i32, y: i32, k: u32, zin: u32) -> bool {
     return true;
 }
 
-fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
+struct Footprint {
+    axis: vec2<f32>,
+    width: f32,
+    taps: u32,
+}
+
+fn texture_footprint(s: Setup, stq: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> Footprint {
+    let q = stq.z;
+    if (abs(q) < 1e-8) {
+        return Footprint(vec2<f32>(0.0), 1.0, 1u);
+    }
+    // Differentiate perspective-correct ST/Q and express the change across one raster sample in texels.
+    let st = stq.xy / q;
+    let scale = vec2<f32>(f32(1u << s.tw), f32(1u << s.th)) / (q * f32(SCALE));
+    let du = (dx.xy - st * dx.z) * scale;
+    let dv = (dy.xy - st * dy.z) * scale;
+    let xx = du.x * du.x + dv.x * dv.x;
+    let yy = du.y * du.y + dv.y * dv.y;
+    let xy = du.x * du.y + dv.x * dv.y;
+    let delta = length(vec2<f32>(xx - yy, 2.0 * xy));
+    let major = sqrt(max(0.0, (xx + yy + delta) * 0.5));
+    if (!(major > 1.0 && major < 65536.0)) {
+        return Footprint(vec2<f32>(0.0), 1.0, 1u);
+    }
+    // The product of the principal lengths equals the absolute determinant of the Jacobian.
+    let minor = abs(du.x * dv.y - du.y * dv.x) / major;
+    let width = max(max(1.0, minor), major / f32(TEXTURE_FILTER));
+    let taps = u32(ceil(major / width));
+    var axis = select(vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 0.0), xx >= yy);
+    if (abs(xy) > (xx + yy) * 1e-6) {
+        let major_sq = major * major;
+        axis = normalize(select(vec2<f32>(xy, major_sq - xx), vec2<f32>(major_sq - yy, xy), xx >= yy));
+    }
+    return Footprint(axis * major, width, min(taps, TEXTURE_FILTER));
+}
+
+fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footprint: Footprint) {
     let ux = u32(x);
     let uy = u32(y);
     let z = min(at.z, s.zmax);
@@ -1235,11 +1277,18 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
         var p = Pick(0u, 0.0, 0u);
         if (HAS_MIP && s.mip != 0u) {
             p = mip_pick(s, q);
+            if (TEXTURE_FILTER > 1u && footprint.taps > 1u && (s.mip & 1u) == 0u && mip_levels(s)) {
+                let bias = f32(bitcast<i32>(((s.mip >> 16u) & 0xFFFu) << 20u) >> 20u) / 16.0;
+                p = mip_pick_lod(s, log2(footprint.width) + bias);
+            }
             if (p.linear != 0u) {
                 base.flags = base.flags | F_BILINEAR;
             } else {
                 base.flags = base.flags & ~F_BILINEAR;
             }
+        }
+        if (filter_texture) {
+            base.flags = base.flags | F_BILINEAR;
         }
         let levels = select(1u, 2u, p.frac > 0.0);
         var t = 0u;
@@ -1258,7 +1307,22 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr) {
                     lv = nv * f32(1u << l.th);
                 }
             }
-            let c = sample(l, lu, lv, k);
+            var c = 0u;
+            if (TEXTURE_FILTER > 1u) {
+                let taps = footprint.taps;
+                let axis = footprint.axis / f32(1u << n);
+                var sum = vec4<f32>(0.0);
+                for (var j = 0u; j < taps; j = j + 1u) {
+                    let offset = axis * ((f32(j) + 0.5) / f32(taps) - 0.5);
+                    c = sample(l, lu + offset.x, lv + offset.y, k);
+                    sum += unpack4x8unorm(c);
+                }
+                if (taps > 1u) {
+                    c = pack4x8unorm(sum / f32(taps));
+                }
+            } else {
+                c = sample(l, lu, lv, k);
+            }
             if (i == 0u) {
                 t = c;
             } else {
@@ -1468,7 +1532,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
     var at: Attr;
+    var filter_texture = false;
+    var footprint = Footprint(vec2<f32>(0.0), 1.0, 1u);
     sharp_sprite = false;
+    let allow_filter = (data[p + 1u] & 0x200u) != 0u;
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1496,10 +1563,12 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let flat = y0 == y1 || y1 == y2 || y2 == y0;
             let upright = x0 == x1 || x1 == x2 || x2 == x0;
             let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
-            let rect = SCALE > 1u && flat && upright && level && has(s, F_TME);
-            let a0 = rect && (x1 == x2 || y1 == y2);
-            let a1 = rect && (x2 == x0 || y2 == y0);
-            let a2 = rect && (x0 == x1 || y0 == y1);
+            let rect = flat && upright && level && has(s, F_TME);
+            filter_texture = allow_filter && select(TEXTURE_FILTER != 0u && !has(s, F_FST), SHARP == 3u, rect);
+            let scaled_rect = SCALE > 1u && rect;
+            let a0 = scaled_rect && (x1 == x2 || y1 == y2);
+            let a1 = scaled_rect && (x2 == x0 || y2 == y0);
+            let a2 = scaled_rect && (x0 == x1 || y0 == y1);
             let ce0 = cross2(x1 - cx, y2 - cy, x2 - cx, y1 - cy) * inv;
             let ce1 = cross2(x2 - cx, y0 - cy, x0 - cx, y2 - cy) * inv;
             let ce2 = cross2(x0 - cx, y1 - cy, x1 - cx, y0 - cy) * inv;
@@ -1513,7 +1582,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let rx1 = max(x0, max(x1, x2));
             let ry0 = min(y0, min(y1, y2));
             let ry1 = max(y0, max(y1, y2));
-            if (rect && (cx < rx0 || cx >= rx1 || cy < ry0 || cy >= ry1)) {
+            if (scaled_rect && (cx < rx0 || cx >= rx1 || cy < ry0 || cy >= ry1)) {
                 return;
             }
             // Inside the rectangle the diagonal decides at the sample (the two halves meet there at the finer resolution); a sample
@@ -1522,7 +1591,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             // beyond the shape. Both halves see the same rectangle, so each such sample is taken by exactly one of them; a sliver
             // whose straight edge passes a pixel centre does not spread into the rows beyond it (lines along the rain ripples).
             let inside = px >= rx0 && px < rx1 && py >= ry0 && py < ry1;
-            let at_s = !rect || inside;
+            let at_s = !scaled_rect || inside;
             let in0 = a0 || edge_in(select(ce0, s0, at_s), inclusive & 1u);
             let in1 = a1 || edge_in(select(ce1, s1, at_s), inclusive & 2u);
             let in2 = a2 || edge_in(select(ce2, c2, at_s), inclusive & 4u);
@@ -1541,7 +1610,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             // at 1x `rect` is false. An upscaled picture read back by its own samples (a full-screen effect drawn in strips) is left
             // alone, as for sprites: its samples lie inside the native pixels it covers, and flattening them would make each strip's
             // last column blocky.
-            if (rect && EDGE_CLAMP && !upscaled_source) {
+            if (scaled_rect && EDGE_CLAMP && !upscaled_source) {
                 let ax = ceil(rx0);
                 let ay = ceil(ry0);
                 qx = clamp(qx, ax, max(ax, ceil(rx1) - 1.0));
@@ -1563,6 +1632,11 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let t1 = vertex_tex(p, 1u);
             let t2 = vertex_tex(p, 2u);
             var t = weighted4(t0, t1, t2, w0, w1, w2);
+            if (TEXTURE_FILTER > 1u && filter_texture && !rect) {
+                let dx = ((t0.xyz - t2.xyz) * (y1 - y2) + (t1.xyz - t2.xyz) * (y2 - y0)) * inv;
+                let dy = ((t0.xyz - t2.xyz) * (x2 - x1) + (t1.xyz - t2.xyz) * (x0 - x2)) * inv;
+                footprint = texture_footprint(s, t.xyz, dx, dy);
+            }
             t.w = bary1(t0.w, t1.w, t2.w, w1, w2);
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, tz);
         }
@@ -1593,7 +1667,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
                 dv = dv / q * f32(1u << s.th);
             }
             // one texel to one pixel at the PS2's resolution (within 2 %): 2D art drawn at its own size
-            sharp_sprite = SHARP != 0u && SCALE > 1u && abs(abs(du) - abs(dx)) <= abs(dx) * 0.02 && abs(abs(dv) - abs(dy)) <= abs(dy) * 0.02;
+            sharp_sprite = SHARP > 0u && SHARP < 3u && SCALE > 1u && abs(abs(du) - abs(dx)) <= abs(dx) * 0.02 && abs(abs(dv) - abs(dy)) <= abs(dy) * 0.02;
             // The GS samples a pixel at its top left corner, and 2D art is laid out for that: a sprite from x.5 with texels from u.5
             // puts every pixel on a texel centre. Upscaled, the samples x, x + 1/SCALE ... spread from that corner
             // across the pixel, so half of them fell between two texels and blended them: text was soft and half a pixel off. Each
@@ -1604,11 +1678,13 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let is_hd_override = s.dec != 0xFFFFFFFFu && ((s.dec >> 28u) & 7u) > 0u;
             let direct = s.tpsm == 0x00u || s.tpsm == 0x01u || s.tpsm == 0x02u || s.tpsm == 0x0Au || s.tpsm >= 0x30u;
             // (a bilinear read of an upscaled picture is exact one to one by itself: snapped, all its samples would read the same spot)
-            let point = has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
+            filter_texture = SHARP == 3u && allow_filter;
             let near_x = abs(abs(du) - abs(dx)) <= abs(dx) * 0.05;
             let near_y = abs(abs(dv) - abs(dy)) <= abs(dy) * 0.05;
             let exact = abs(du) >= abs(dx) * 0.999 && abs(dv) >= abs(dy) * 0.999;
             rt_copy = SCALE > 1u && has(s, F_TME) && direct && s.dec == 0xFFFFFFFFu && near_x && near_y && !exact;
+            filter_texture = filter_texture && !rt_copy;
+            let point = !filter_texture && has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
             if (point && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }
@@ -1701,7 +1777,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             at = Attr(c.x, c.y, c.z, c.w, t.x, t.y, t.z, t.w, data[p + 24u]);
         }
     }
-    plot(s, x, y, k, at);
+    plot(s, x, y, k, at, filter_texture, footprint);
 }
 
 @compute @workgroup_size(64)

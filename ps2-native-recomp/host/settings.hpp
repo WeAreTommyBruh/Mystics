@@ -35,6 +35,15 @@ enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayMode
 // (Direct3D 12 then Vulkan on Windows, the best API elsewhere); Software draws with the runtime's C++ GS on the CPU, shown through SDL.
 enum Renderer { kRendererAuto = 0, kRendererVulkan, kRendererOpenGL, kRendererSoftware, kRendererD3D12, kRendererCount };
 
+struct TextureFilter {
+    const char *label;
+    int taps;
+};
+inline constexpr TextureFilter kTextureFilters[] = {
+    {"Game default", 0}, {"Bilinear", 1}, {"Anisotropic 2x", 2}, {"Anisotropic 4x", 4}, {"Anisotropic 8x", 8},
+};
+inline constexpr int kTextureFilterCount = static_cast<int>(sizeof kTextureFilters / sizeof kTextureFilters[0]);
+
 struct Settings {
     std::string disc;        // the disc image last used
     int resolution = 1;      // index into kResolutions
@@ -50,7 +59,9 @@ struct Settings {
     int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
-    int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest
+    int texture_filter = 0;
+    int texture_filter_now = 0;
+    int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest, 3 bilinear
     int volume = 10;         // 0 to 10
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default

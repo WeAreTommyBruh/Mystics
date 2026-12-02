@@ -117,7 +117,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::gameplay_settings, Command::volume, Command::change_keys, Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
-                                         Command::antialias, Command::sharp_2d, Command::hd_textures, Command::back};
+                                         Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
                                          Command::exp_multiplier, Command::rename, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
@@ -178,7 +178,7 @@ struct Canvas {
 
 // the player layout: an entry's name and its value (empty for the entries that only do something)
 std::pair<std::string, std::string> player_entry(Command c, const Values &v, bool quit_armed) {
-    static const char *const kSharp[] = {"Soft", "Sharp", "Sharpest"};
+    static const char *const kSharp[] = {"Soft", "Sharp", "Sharpest", "Bilinear"};
     switch (c) {
     case Command::display_settings: return {"Display settings >", ""};
     case Command::graphics_settings: return {"Graphics >", ""};
@@ -192,15 +192,17 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::renderer: return {"Renderer", v.renderer};
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
     case Command::speedup: return {"Speed-up (F3 / R3)", std::to_string(v.speedup) + "x"};
-    case Command::look: return {"Filtering", v.look};
+    case Command::look: return {"Screen filtering", v.look};
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
     case Command::rename: return {"Rename characters >", ""};
+    case Command::texture_filter: return {"3D texture filtering", v.texture_filter};
     case Command::hd_textures: return {"HD textures", v.hd_textures};
     case Command::antialias: return {"Anti-aliasing", v.antialias};
     case Command::fsr: return {"FSR upscaling", v.fsr ? "On" : "Off"};
-    case Command::sharp_2d: return {"Text and menus", kSharp[v.sharp_next >= 0 && v.sharp_next <= 2 ? v.sharp_next : 1]};
+    case Command::sharp_2d: return {"UI filtering", std::string(kSharp[v.sharp_next >= 0 && v.sharp_next <= 3 ? v.sharp_next : 1]) +
+                                    (v.sharp_next != v.sharp_now ? " (next start)" : "")};
     case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
     case Command::change_keys: return {"Keyboard and mouse controls >", ""};
     case Command::quit: return {quit_armed ? "Quit the game?  Press again to quit" : "Quit game", ""};
@@ -358,7 +360,7 @@ Command Menu::side() const {
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer:
-    case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::hd_textures:
+    case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: return c;
     default: return Command::none;
     }
@@ -511,7 +513,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    const char *title = "Settings";
+    const char *title = "Settings - Dev build";
     switch (page_) {
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;
