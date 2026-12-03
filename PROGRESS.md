@@ -115,7 +115,7 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
 | Filtering | Crisp, Soft, Sharp — the output filter | live | settings.ini |
 | FSR upscaling | On / Off: FSR 1 (EASU + RCAS in blit.wgsl) in place of Filtering | live | settings.ini (`fsr`) |
-| Anti-aliasing | Off / FXAA (the look's smooth edges) / SSAA (inner resolution 4x whatever the resolution) / SSAA + FXAA | live | settings.ini (`filter`, `ssaa`) |
+| Anti-aliasing | Off / FXAA (the look's smooth edges) / SSAA (raises the internal scale one step, up to 4x) / SSAA + FXAA | live | settings.ini (`filter`, `ssaa`) |
 | Text and menus | Soft / Sharp / Sharpest (2D upscale filter) | next start | settings.ini |
 | Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
 | Keyboard and mouse controls | rebinding page | live | keys.ini |

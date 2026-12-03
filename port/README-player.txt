@@ -25,7 +25,8 @@ NEW GAME / CONTINUE on the title screen)
                   (more of the scene, nothing stretched) and text, windows, menus and the HUD
                   keep their own shape; bars across the top or bottom of the screen and
                   bars that run out at its edge still reach it.
-  Display         Windowed, Borderless or Full screen (F11 switches windowed/borderless)
+  Display         Windowed, Borderless or Full screen (F11 switches windowed/borderless).
+                  Borderless uses the desktop size. Resolution still sets the render scale.
   VSync           On or Off
   Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from
                   the next start. Software draws on the CPU at the original resolution
@@ -41,9 +42,8 @@ NEW GAME / CONTINUE on the title screen)
                   textures. Anisotropic filtering adds samples along angled surfaces.
   FSR upscaling   On: AMD FidelityFX Super Resolution 1 (edge-aware upscaling plus
                   sharpening) in place of Filtering
-  Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (draws the game at 4x its resolution
-                  and shrinks it to your screen; from 1080p up the game is already drawn at
-                  4x, the most there is), or SSAA + FXAA
+  Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (raises the internal render scale by
+                  one step, up to 4x, then scales the image to the window), or SSAA + FXAA
   UI filtering    Soft, Sharp, Sharpest or Bilinear. Bilinear smooths eligible 2D art
                   on the GPU compute renderer. Applies at the next start.
   Volume

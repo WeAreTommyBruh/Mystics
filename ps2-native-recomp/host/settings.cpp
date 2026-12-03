@@ -214,7 +214,7 @@ int inner_scale(const Settings &s) {
         const int width = std::min(r.width, r.height * 4 / 3);
         return std::clamp(std::min((width - 1) / 640, (r.height - 1) / g_standalone.render_lines), 1, 4);
     }
-    return s.ssaa ? 4 : scale_for(s.resolution);
+    return std::min(scale_for(s.resolution) + (s.ssaa ? 1 : 0), 4);
 }
 
 std::vector<int> offered_resolutions() {
