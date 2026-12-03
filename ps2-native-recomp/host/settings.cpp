@@ -140,6 +140,7 @@ void load_settings() {
             // an FSR look in "filter" (written before FSR had a line of its own): FSR on, over Sharp
             if (g_settings.look >= 6) g_settings.fsr = true, g_settings.look = 4 | (g_settings.look & 1);
         }
+        else if (name == "update_channel") g_settings.dev_updates = value == "dev";
         else if (name == "fsr") g_settings.fsr = value == "on";
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
@@ -236,6 +237,7 @@ bool save() {
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
+         << "update_channel = " << (s.dev_updates ? "dev" : "stable") << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
@@ -287,6 +289,8 @@ bool prepare(int &argc, char **&argv) {
     for (const auto &[name, value] : read_ini(base_dir / "standalone.ini")) {
         if (name == "title") g_standalone.title = value;
         else if (name == "serial") g_standalone.serial = value;
+        else if (name == "source_tag") g_standalone.source_tag = value;
+        else if (name == "source_commit") g_standalone.source_commit = value;
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "gameplay_flags") g_standalone.gameplay_flags = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "party_names") {

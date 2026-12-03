@@ -120,6 +120,7 @@ constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, 
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
                                          Command::exp_multiplier, Command::rename, Command::back};
+constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
 
@@ -183,6 +184,10 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::display_settings: return {"Display settings >", ""};
     case Command::graphics_settings: return {"Graphics >", ""};
     case Command::gameplay_settings: return {"Gameplay >", ""};
+    case Command::update_settings: return {"Updates >", ""};
+    case Command::update_channel: return {"Update channel", v.update_channel};
+    case Command::check_update: return {"Check for updates", v.update_status};
+    case Command::open_update_source: return {"Open source page >", ""};
     case Command::back: return {"Back", ""};
     case Command::resume: return {"Return to game", ""};
     case Command::resolution: return {"Resolution", v.resolution};
@@ -242,6 +247,7 @@ std::span<const Command> Menu::commands() const {
     case Page::display: return kDisplayCommands;
     case Page::graphics: return kGraphicsCommands;
     case Page::gameplay: return kGameplayCommands;
+    case Page::updates: return kUpdateCommands;
     default: return kPlayerCommands;
     }
 }
@@ -328,6 +334,7 @@ Command Menu::choose() {
         switch (c) {
         case Command::display_settings: page_ = Page::display; break;
         case Command::graphics_settings: page_ = Page::graphics; break;
+        case Command::update_settings: page_ = Page::updates; break;
         default: page_ = Page::gameplay; break;
         }
         return Command::none;
@@ -361,7 +368,7 @@ Command Menu::side() const {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer:
     case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: return c;
+    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: return c;
     default: return Command::none;
     }
 }
@@ -518,6 +525,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;
     case Page::gameplay: title = "Gameplay"; break;
+    case Page::updates: title = "Updates"; break;
     default: break;
     }
     static const std::string kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";

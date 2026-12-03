@@ -98,6 +98,22 @@ install_game() {  # $1 = linux|windows, $2 = build folder
   echo "game program: $ROOT/$exe"
 }
 cp "$ROOT/port/standalone.ini" "$ROOT/standalone.ini"
+# Git checkouts and git archive source packages both carry their source identity.
+source_commit=
+source_tag=
+if [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)" = "$ROOT" ]; then
+  source_commit=$(git -C "$ROOT" rev-parse HEAD)
+  source_tag=$(git -C "$ROOT" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)
+else
+  source_commit=$(sed -n '1p' "$ROOT/port/source-version.txt")
+  source_tag=$(sed -nE '2s/.*tag: (v[0-9]+([.][0-9]+){1,2})(,.*)?$/\1/p' "$ROOT/port/source-version.txt")
+fi
+if [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
+  printf '\nsource_commit = %s\n' "$source_commit" >> "$ROOT/standalone.ini"
+fi
+if [[ "$source_tag" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]; then
+  printf 'source_tag = %s\n' "$source_tag" >> "$ROOT/standalone.ini"
+fi
 mkdir -p "$ROOT/disc" "$ROOT/LICENSES"
 cp "$R/LICENSE" "$ROOT/LICENSES/ps2-native-recomp-MIT.txt"
 cp "$R/runtime/src/ipu/NOTICE" "$ROOT/LICENSES/mpeg-vlc-tables-NOTICE.txt" 2> /dev/null || true

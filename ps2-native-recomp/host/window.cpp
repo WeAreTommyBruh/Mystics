@@ -1,6 +1,10 @@
 #include "window.hpp"
 #include "big_stack_thread.hpp"
 #include "stick_map.hpp"
+#ifndef __ANDROID__
+#include "updates.hpp"
+#include <future>
+#endif
 
 #include "ps2/system.hpp"
 
@@ -961,8 +965,43 @@ std::vector<std::string> party_names() {
 // The letters a name can have: the game's own name entry has these among its own (plus accented letters and symbols ours does not)
 constexpr std::string_view kNameLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:;!?'+-=&()";
 
+#ifndef __ANDROID__
+std::future<updates::Result> g_update_check;
+std::string g_update_status = "Not checked";
+bool g_checking_dev = false;
+
+void check_for_updates() {
+    g_update_status = "Checking...";
+    if (g_update_check.valid()) return;
+    g_checking_dev = pcsettings::current().dev_updates;
+    const auto &st = pcsettings::standalone();
+    g_update_check = std::async(std::launch::async, updates::check, g_checking_dev, st.source_tag, st.source_commit);
+}
+
+void poll_updates() {
+    if (!g_update_check.valid() || g_update_check.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const auto result = g_update_check.get();
+    if (g_checking_dev != pcsettings::current().dev_updates) {
+        check_for_updates();
+        return;
+    }
+    g_update_status = result.status;
+    if (result.available && !g_menu.is_open()) {
+        g_note_text = result.status + " | F1: Updates";
+        g_note_until = SDL_GetTicks() + 8000;
+        g_start_note = false;
+    }
+    if (result.available || g_menu.is_open()) menu_paint(true);
+    std::fprintf(stderr, "[updates] %s: %s\n", g_checking_dev ? "dev" : "stable", result.status.c_str());
+}
+#endif
+
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
+#ifndef __ANDROID__
+    v.update_channel = s.dev_updates ? "Dev build" : "Stable";
+    v.update_status = g_update_status;
+#endif
     v.resolution = pcsettings::resolution_name(s.resolution);
     v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless" : "Full screen";
     v.widescreen = s.widescreen;
@@ -1414,7 +1453,26 @@ void menu_command(quickmenu::Command c, int step) {
         return;
     }
     switch (c) {
-    case Command::display_settings: case Command::graphics_settings: case Command::gameplay_settings: case Command::back:
+    case Command::update_channel:
+#ifndef __ANDROID__
+        pcsettings::current().dev_updates = !pcsettings::current().dev_updates;
+        pcsettings::save();
+        check_for_updates();
+#endif
+        break;
+    case Command::check_update:
+#ifndef __ANDROID__
+        check_for_updates();
+#endif
+        break;
+    case Command::open_update_source:
+#ifndef __ANDROID__
+        if (SDL_OpenURL(updates::source_page(pcsettings::current().dev_updates)) != 0)
+            g_update_status = "Could not open browser";
+#endif
+        break;
+    case Command::display_settings: case Command::graphics_settings: case Command::gameplay_settings:
+    case Command::update_settings: case Command::back:
     case Command::none: menu_paint(); return;
     case Command::resume: close_menu("Resume"); return;
     case Command::save:
@@ -1671,6 +1729,9 @@ void poll() {
     if (!g_script.empty()) play_pad_script();
     ps2::quick_watchdog();
     take_key_card_answer();
+#ifndef __ANDROID__
+    poll_updates();
+#endif
     SDL_Event e;
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
@@ -2345,6 +2406,9 @@ bool open_window(bool fullscreen) {
     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
     g_notice_text = kStartNotice;
     if (pcsettings::player_mode()) {  // the title shows the game's name only: the way to the settings is a note over the picture
+#ifndef __ANDROID__
+        check_for_updates();
+#endif
         g_note_text = "F1 or Select + Start: Settings";
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = true;

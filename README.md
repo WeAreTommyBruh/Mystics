@@ -27,6 +27,12 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
+## Checking for updates
+
+The Windows and Linux builds check GitHub at startup. Open **F1 → Updates** to check again or change the saved **Update channel**.
+**Stable** checks published releases. **Dev build** follows the latest source on `main` and shows when it differs from your build.
+Use **Open source page** to get the selected source and rebuild with your disc. The checker uses `curl`.
+
 ## Gameplay settings
 
 Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.

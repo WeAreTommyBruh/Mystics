@@ -45,6 +45,7 @@ inline constexpr TextureFilter kTextureFilters[] = {
 inline constexpr int kTextureFilterCount = static_cast<int>(sizeof kTextureFilters / sizeof kTextureFilters[0]);
 
 struct Settings {
+    bool dev_updates = false;
     std::string disc;        // the disc image last used
     int resolution = 1;      // index into kResolutions
     bool widescreen = true;  // 16:9 (the game's widescreen patches on) or 4:3
@@ -80,6 +81,7 @@ struct Standalone {
     int render_lines = 448;
     bool wide_ui = false;
     std::string title_extra, title_extra_text;
+    std::string source_tag, source_commit;
     std::string base_dir;      // the program's folder
     std::string user_dir;      // settings.ini, keys.ini, saves/, logs/
     std::string settings_path;
