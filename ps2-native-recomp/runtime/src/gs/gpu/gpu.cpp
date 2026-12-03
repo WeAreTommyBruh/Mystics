@@ -5367,8 +5367,11 @@ void draw(const State &st, const Vertex *v, int count) {
         const Range depth = region(setup[5], setup[2], setup[6], minx, miny, maxx, maxy);
         const bool touches_batch = !b.prims.empty() && (sampled.overlaps(b.fb_range.lo, b.fb_range.hi) ||
                                                         (b.zwrite && sampled.overlaps(b.z_range.lo, b.z_range.hi)));
+        // Indexed sprite atlases are sampled as palette indices. A render-target mark can come from an adjacent
+        // allocation on the same GS page even when the sprite's indexed texels were uploaded.
+        const bool indexed_ui = filter_ui && rec[1] == 1u && (setup[14] == PSMT8 || setup[14] == PSMT4);
         if (!touches_batch && !sampled.overlaps(frame.lo, frame.hi) && (!zte || !sampled.overlaps(depth.lo, depth.hi)) &&
-            !rendered(sampled))
+            (indexed_ui || !rendered(sampled)))
             rec[1] |= kFilterTexture;
     }
     rec[0] = setup_index;
