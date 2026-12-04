@@ -114,7 +114,7 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,      
 constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
 // the player layout (Menu::set_player): the settings of a standalone game
 constexpr Command kPlayerCommands[] = {Command::resume, Command::display_settings, Command::graphics_settings,
-                                       Command::gameplay_settings, Command::volume, Command::change_keys, Command::quit};
+                                       Command::gameplay_settings, Command::volume, Command::change_keys, Command::update_settings, Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
@@ -328,7 +328,7 @@ Command Menu::choose() {
         back();
         return Command::none;
     }
-    if (c == Command::display_settings || c == Command::graphics_settings || c == Command::gameplay_settings) {
+    if (c == Command::display_settings || c == Command::graphics_settings || c == Command::gameplay_settings || c == Command::update_settings) {
         main_selected_ = selected_;
         selected_ = 0;
         switch (c) {
