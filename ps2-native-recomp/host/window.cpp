@@ -992,14 +992,14 @@ void poll_updates() {
         g_start_note = false;
     }
     if (result.available || g_menu.is_open()) menu_paint(true);
-    std::fprintf(stderr, "[updates] %s: %s\n", g_checking_dev ? "dev" : "stable", result.status.c_str());
+    std::fprintf(stderr, "[updates] %s: %s\n", g_checking_dev ? "preview" : "stable", result.status.c_str());
 }
 #endif
 
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
 #ifndef __ANDROID__
-    v.update_channel = s.dev_updates ? "Dev build" : "Stable";
+    v.update_channel = s.dev_updates ? "Preview" : "Stable";
     v.update_status = g_update_status;
 #endif
     v.resolution = pcsettings::resolution_name(s.resolution);

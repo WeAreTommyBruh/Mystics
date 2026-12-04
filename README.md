@@ -30,7 +30,7 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 ## Checking for updates
 
 The Windows and Linux builds check GitHub at startup. Open **F1 → Updates** to check again or change the saved **Update channel**.
-**Stable** checks published releases. **Dev build** follows the latest source on `main` and shows when it differs from your build.
+**Stable** checks published releases. **Preview** follows the latest source on `main` and shows when it differs from your build.
 Use **Open source page** to get the selected source and rebuild with your disc. The checker uses `curl`.
 
 ## Gameplay settings

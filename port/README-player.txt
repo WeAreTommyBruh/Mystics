@@ -10,8 +10,7 @@ Starting
 2. Put it in the disc/ folder next to this program (or drop it onto the program once).
 3. Start Legaia2. The game starts directly at its own boot screens.
 
-Settings (F1, or hold Select and press Start / Guide on a controller, or SETTINGS under
-NEW GAME / CONTINUE on the title screen)
+Settings (F1, or hold Select and press Start / Guide on a controller)
 ------------------------------------------------------------------
   Display settings holds Resolution, Aspect ratio, Display and VSync. Graphics holds
   the renderer and picture filters. Gameplay holds Speed-up and gameplay options.
