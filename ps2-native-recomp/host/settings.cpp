@@ -204,6 +204,7 @@ void load_settings() {
                 if (value == display_mode_name(i)) g_settings.display = i;
         }
         else if (name == "vsync") g_settings.vsync = value != "off";
+        else if (name == "button_hints") g_settings.hints = value == "on";
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
@@ -312,6 +313,7 @@ bool save() {
          << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : s.ultrawide ? "21:9" : "16:9") << "\n"
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
+         << "button_hints = " << (s.hints ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
          << "update_channel = " << (s.dev_updates ? "dev" : "stable") << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"

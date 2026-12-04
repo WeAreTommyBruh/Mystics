@@ -19,7 +19,7 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
+    resolution, aspect, display_mode, vsync, button_hints, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
     exp_multiplier,
     rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
     display_settings, graphics_settings, gameplay_settings, update_settings, update_channel, check_update, open_update_source, back,
@@ -50,7 +50,7 @@ struct Values {
     std::string texture_filter, hd_textures;
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
-    bool widescreen = false, fill = false, ultrawide = false, vsync = false, anti_blur = false, fsr = false;
+    bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
     int speedup = 4;
@@ -122,5 +122,9 @@ private:
 void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba);
 // how wide draw_text's line is, in window pixels
 inline int text_width(const std::string &line, int scale) { return static_cast<int>(line.size()) * 6 * scale - scale; }
+
+// The button hint bar over the game: the confirm and cancel buttons of the pad in use (style 0 PlayStation, 1 Xbox, 2 Nintendo) and, while the
+// freecam is on (mode 1 look around, 2 roam), its controls. The whole window, transparent but for the bar. True when it changed.
+bool draw_hint_bar(int window_width, int window_height, int style, int freecam_mode, Picture &out);
 
 }  // namespace quickmenu

@@ -119,7 +119,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::update_settings,
 #endif
                                        Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
@@ -236,6 +236,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::aspect: return {"Aspect ratio", !v.widescreen ? "4:3" : v.fill ? "Fill window" : v.ultrawide ? "21:9" : "16:9"};
     case Command::display_mode: return {"Display", v.display_mode};
     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
+    case Command::button_hints: return {"Button hints", v.hints ? "On" : "Off"};
     case Command::renderer: return {"Renderer", v.renderer};
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
     case Command::speedup: return {"Speed-up (F3 / R3)", std::to_string(v.speedup) + "x"};
@@ -409,7 +410,7 @@ Command Menu::side() const {
     const Command c = command(selected_);
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
-    case Command::display_mode: case Command::vsync: case Command::volume: case Command::renderer:
+    case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::volume: case Command::renderer:
     case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
     case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: return c;
     default: return Command::none;
@@ -695,6 +696,40 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
 
 void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba) {
     Canvas{picture}.text(x, y, scale, line, rgba);
+}
+
+}  // namespace quickmenu
+
+namespace quickmenu {
+
+bool draw_hint_bar(int window_width, int window_height, int style, int freecam_mode, Picture &out) {
+    static int last_w = 0, last_h = 0, last_style = -1, last_mode = -1;
+    if (out.width == window_width && out.height == window_height && last_style == style && last_mode == freecam_mode && last_w == window_width && last_h == window_height)
+        return false;
+    last_w = window_width;
+    last_h = window_height;
+    last_style = style;
+    last_mode = freecam_mode;
+    g_pad_style = style;
+    const int s = std::max(1, window_height / 300);
+    std::string line = "{ok} Confirm   {back} Cancel / Menu";
+    if (freecam_mode == 1) line += "   Freecam: look around";
+    else if (freecam_mode == 2) line += "   Freecam: roam";
+    int chars = 0;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line.compare(i, 4, "{ok}") == 0) { chars += 2; i += 3; }
+        else if (line.compare(i, 6, "{back}") == 0) { chars += 2; i += 5; }
+        else ++chars;
+    }
+    out.width = window_width;
+    out.height = window_height;
+    out.x = out.y = 0;
+    out.rgba.assign(static_cast<std::size_t>(window_width) * window_height, 0);
+    Canvas c{out};
+    const int bw = (chars * 6 + 8) * s, bh = 14 * s, bx = std::max(0, (window_width - bw) / 2), by = std::max(0, window_height - bh - 4 * s);
+    c.fill(bx, by, bw, bh, rgba(0, 0, 0, 150));
+    c.text(bx + 4 * s, by + 3 * s, s, line, rgba(244, 242, 236, 255));
+    return true;
 }
 
 }  // namespace quickmenu

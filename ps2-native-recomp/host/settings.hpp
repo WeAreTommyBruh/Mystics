@@ -61,6 +61,7 @@ struct Settings {
     int display = kWindowed;
 #endif
     bool vsync = true;
+    bool hints = false;      // a small bar of the pad's confirm / cancel icons over the game (quickmenu::draw_hint_bar)
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
     bool fsr = false;        // FSR 1 in place of the Filtering look (look then keeps Crisp, Soft or Sharp, for when FSR is turned off)
     bool ssaa = false;       // supersampling: raise the inner resolution by one step, up to 4x
