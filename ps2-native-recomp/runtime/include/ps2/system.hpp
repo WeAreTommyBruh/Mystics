@@ -146,7 +146,7 @@ std::uint64_t frame_count();
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 
 struct WindowTarget {
-    enum Kind { X11, Wayland, Canvas, Win32, Metal } kind = X11;
+    enum Kind { X11, Wayland, Canvas, Win32, Metal, Android } kind = X11;
     void *display = nullptr;
     std::uint64_t window = 0;
     void *surface = nullptr;
@@ -156,6 +156,8 @@ struct WindowTarget {
 
 // Lets the WebGPU renderer present straight to a window or canvas instead of handing frames back.
 bool attach_window(const WindowTarget &target);
+// the window is going away (Android: the app goes to the background); attach_window again when there is a new one
+void detach_window();
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present_frame();
 void init_graphics();

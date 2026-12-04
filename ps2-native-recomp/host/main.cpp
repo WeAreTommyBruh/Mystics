@@ -14,6 +14,9 @@
 #include "settings.hpp"
 #include "window.hpp"
 #endif
+#ifdef __ANDROID__
+#include <SDL_main.h>  // main becomes SDL_main, which SDL's Java activity calls from libmain.so
+#endif
 #ifdef PS2_PROFILE
 #include "profile.hpp"
 #endif
@@ -1016,6 +1019,23 @@ int main(int argc, char **argv) {
 #ifdef PS2_PROFILE
         const char *profile = std::getenv("PS2_PROFILE");
         const char *profile_from = std::getenv("PS2_PROFILE_FROM");
+#ifdef __ANDROID__
+        // an app is not ended the way a run is: PS2_PROFILE_SECONDS=<start>,<length> samples that stretch and writes the file then
+        if (profile) {
+            const std::string spec = ps2::os::env("PS2_PROFILE_SECONDS");
+            const int start = spec.empty() ? 30 : std::atoi(spec.c_str());
+            const int length = spec.find(',') == std::string::npos ? 20 : std::atoi(spec.c_str() + spec.find(',') + 1);
+            const std::string path = profile;
+            std::thread([start, length, path] {
+                std::this_thread::sleep_for(std::chrono::seconds(start));
+                start_profile(0);
+                std::this_thread::sleep_for(std::chrono::seconds(length));
+                write_profile(path.c_str());
+                std::fprintf(stderr, "[profile] written to %s\n", path.c_str());
+            }).detach();
+            profile = nullptr;
+        }
+#endif
         if (profile) start_profile(profile_from ? std::strtoull(profile_from, nullptr, 10) : 0);
         const int result = ps2::run();
         if (profile) write_profile(profile);

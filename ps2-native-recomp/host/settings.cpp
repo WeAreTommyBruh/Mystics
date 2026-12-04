@@ -197,6 +197,7 @@ void load_settings() {
         else if (name == "aspect") {
             g_settings.widescreen = value != "4:3";
             g_settings.fill = value == "fill";
+            g_settings.ultrawide = value == "21:9";
         }
         else if (name == "display") {
             for (int i = 0; i < kDisplayModeCount; ++i)
@@ -263,11 +264,17 @@ std::vector<int> offered_renderers() {
 }
 
 std::string resolution_name(int index) {
+#ifdef __ANDROID__
+    if (index <= 0) return "Native (fastest)";
+#endif
     const Resolution &r = kResolutions[std::clamp(index, 0, kResolutionCount - 1)];
     return std::to_string(r.width) + " x " + std::to_string(r.height);
 }
 
 int scale_for(int index) {
+#ifdef __ANDROID__
+    if (index <= 0) return 1;  // a phone's lowest step is the console's own resolution, not 640 x 480's 2x
+#endif
     const int height = kResolutions[std::clamp(index, 0, kResolutionCount - 1)].height, lines = g_standalone.render_lines;
     int scale = std::max(1, height / lines);
     if (scale * lines * 10 < height * 9) ++scale;
@@ -302,7 +309,7 @@ bool save() {
     text << "# " << g_standalone.title << " settings, written by the game's settings menu (F1, or Select + Start on a controller)\n"
          << "disc = " << s.disc << "\n"
          << "resolution = " << kResolutions[s.resolution].width << "x" << kResolutions[s.resolution].height << "\n"
-         << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : "16:9") << "\n"
+         << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : s.ultrawide ? "21:9" : "16:9") << "\n"
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
@@ -332,10 +339,34 @@ bool save() {
 
 bool prepare(int &argc, char **&argv) {
     std::string base;
+#ifdef __ANDROID__
+    // No program folder on Android: the app's external files folder (Android/data/<package>/files) stands in for it, reachable
+    // over USB for the disc image in disc/. standalone.ini comes from the APK's assets on the first start.
+    if (const char *path = SDL_AndroidGetExternalStoragePath()) base = path;
+    if (base.empty()) return fail("The app's storage folder cannot be opened.");
+    // no C++ compiler on a phone: code the build did not translate runs in the interpreter instead of being compiled live
+    // env.txt in the app's folder: NAME=VALUE lines for the runtime's switches (no shell to set them on a phone; adb push puts it there)
+    for (const auto &[name, value] : read_ini(ps2::os::path(base) / "env.txt")) ps2::os::set_env(name.c_str(), value);
+    if (ps2::os::env("PS2_VU_LIVE").empty()) ps2::os::set_env("PS2_VU_LIVE", "0");
+    if (ps2::os::env("PS2_EE_LIVE").empty()) ps2::os::set_env("PS2_EE_LIVE", "0");
+    {
+        std::error_code made;
+        fs::create_directories(ps2::os::path(base) / "disc", made);
+        const fs::path ini = ps2::os::path(base) / "standalone.ini";
+        if (!fs::is_regular_file(ini, made))
+            if (SDL_RWops *asset = SDL_RWFromFile("standalone.ini", "rb")) {
+                std::string text(static_cast<std::size_t>(std::max<Sint64>(SDL_RWsize(asset), 0)), '\0');
+                text.resize(SDL_RWread(asset, text.data(), 1, text.size()));
+                SDL_RWclose(asset);
+                std::ofstream(ini, std::ios::binary) << text;
+            }
+    }
+#else
     if (char *path = SDL_GetBasePath()) {
         base = path;
         SDL_free(path);
     }
+#endif
     if (base.empty()) return true;
     const fs::path base_dir = ps2::os::path(base);
     std::error_code error;

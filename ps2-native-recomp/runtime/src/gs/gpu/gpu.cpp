@@ -5838,9 +5838,16 @@ const char *present_mode_name(WGPUPresentMode mode) {
     }
 }
 
+void detach_surface() {
+    post::drain();
+    if (!g_surface) return;
+    wgpuSurfaceRelease(g_surface);
+    g_surface = nullptr;
+}
+
 bool attach_surface(const SurfaceTarget &target) {
     if (g_mode != Mode::primary || !g_device) return false;
-    post::drain();
+    detach_surface();  // a new window for the same device (Android's surface after the app comes back)
     WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
 #ifdef __EMSCRIPTEN__
     WGPUEmscriptenSurfaceSourceCanvasHTMLSelector canvas = WGPU_EMSCRIPTEN_SURFACE_SOURCE_CANVAS_HTML_SELECTOR_INIT;
@@ -5857,6 +5864,11 @@ bool attach_surface(const SurfaceTarget &target) {
     WGPUSurfaceSourceMetalLayer metal = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
     metal.layer = target.surface;
     sd.nextInChain = &metal.chain;
+#elif defined(__ANDROID__)
+    if (target.kind != SurfaceTarget::Android || !target.surface) return false;
+    WGPUSurfaceSourceAndroidNativeWindow android = WGPU_SURFACE_SOURCE_ANDROID_NATIVE_WINDOW_INIT;
+    android.window = target.surface;  // the ANativeWindow of SDL's surface view
+    sd.nextInChain = &android.chain;
 #else
     WGPUSurfaceSourceXlibWindow xlib = WGPU_SURFACE_SOURCE_XLIB_WINDOW_INIT;
     WGPUSurfaceSourceWaylandSurface wayland = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;

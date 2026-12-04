@@ -47,10 +47,19 @@ inline constexpr int kTextureFilterCount = static_cast<int>(sizeof kTextureFilte
 struct Settings {
     bool dev_updates = false;
     std::string disc;        // the disc image last used
+#ifdef __ANDROID__
+    // a phone: the console's own resolution (index 0 is "Native" there, scale_for) and exactly 16:9, the least work for a weak GPU
+    int resolution = 0;
+    bool widescreen = true;
+    bool fill = false;
+    int display = kFullscreen;
+#else
     int resolution = 1;      // index into kResolutions
     bool widescreen = true;  // 16:9 (the game's widescreen patches on) or 4:3
+    bool ultrawide = false;  // with widescreen and not fill: exactly 21:9 instead of 16:9
     bool fill = true;        // with widescreen: the picture takes the window's own shape (the 3D view widens to it), not exactly 16:9
     int display = kWindowed;
+#endif
     bool vsync = true;
     int look = 2;            // keymap look (host/keymap.cpp): 2 = Soft; its bit 0 (smooth edges) is the menu's FXAA
     bool fsr = false;        // FSR 1 in place of the Filtering look (look then keeps Crisp, Soft or Sharp, for when FSR is turned off)

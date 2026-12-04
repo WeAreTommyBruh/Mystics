@@ -16,7 +16,7 @@ struct DisplaySource {
 };
 
 struct SurfaceTarget {
-    enum Kind { X11, Wayland, Canvas, Win32, Metal } kind;
+    enum Kind { X11, Wayland, Canvas, Win32, Metal, Android } kind;
     void *display;
     std::uint64_t window;
     void *surface;
@@ -51,6 +51,8 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
 bool display(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool display_async(const DisplaySource &src, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool attach_surface(const SurfaceTarget &target);
+// lets go of the window's surface (Android destroys it when the app goes to the background); nothing is presented until the next attach
+void detach_surface();
 void resize_surface(std::uint32_t width, std::uint32_t height);
 bool has_surface();
 bool present(const DisplaySource &src);

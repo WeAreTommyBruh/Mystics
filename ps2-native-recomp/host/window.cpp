@@ -53,6 +53,7 @@
 
 #include "keymap.hpp"
 #include "quickmenu.hpp"
+#include "touch.hpp"
 #include "settings.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
@@ -158,6 +159,7 @@ std::string g_name_edit;
 std::map<int, std::string> g_new_names;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
+quickmenu::Picture g_touch_picture;  // the on-screen controller (host/touch.hpp), shown while the menu is closed
 SDL_Texture *g_menu_texture = nullptr;  // the panel for the SDL renderer (PS2_SDL_RENDERER=1)
 int g_menu_texture_w = 0, g_menu_texture_h = 0;
 Uint32 g_menu_opened_ticks = 0;
@@ -250,6 +252,12 @@ bool attach_gpu() {
         target.kind = ps2::WindowTarget::Win32;
         target.display = info.info.win.hinstance;
         target.surface = info.info.win.window;
+        break;
+#endif
+#if defined(SDL_VIDEO_DRIVER_ANDROID)
+    case SDL_SYSWM_ANDROID:
+        target.kind = ps2::WindowTarget::Android;
+        target.surface = info.info.android.window;
         break;
 #endif
     default: return false;
@@ -724,7 +732,12 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     const Uint8 *keys = SDL_GetKeyboardState(nullptr);
     // mouse buttons only count while the window is the one in front (a click on another window is not for the game)
     const bool focus = !g_window || (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+#ifdef __ANDROID__
+    const Uint32 mouse = 0;  // SDL turns each touch into a mouse press too: the fingers are the touch controls' (host/touch.cpp)
+    (void)focus;
+#else
     const Uint32 mouse = focus ? SDL_GetMouseState(nullptr, nullptr) : 0;
+#endif
     const Uint32 now = SDL_GetTicks();
     const auto down = [&](int input) {
         switch (input) {
@@ -792,7 +805,10 @@ void poll_port(int port) {
     std::uint16_t pressed = 0;
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
     std::uint8_t lx = 0x80, ly = 0x80, rx = 0x80, ry = 0x80;
-    if (port == 0) read_keyboard(pressed, lx, ly, rx, ry);
+    if (port == 0) {
+        read_keyboard(pressed, lx, ly, rx, ry);
+        touch::read(pressed, lx, ly);
+    }
     if (pad) {
         for (const PadBinding &b : kPadButtons)
             if (b.button != SDL_CONTROLLER_BUTTON_BACK && !(b.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && pcsettings::player_mode()) &&
@@ -1008,6 +1024,7 @@ void player_values(quickmenu::Values &v) {
     v.display_mode = s.display == pcsettings::kWindowed ? "Windowed" : s.display == pcsettings::kBorderless ? "Borderless (desktop)" : "Full screen";
     v.widescreen = s.widescreen;
     v.fill = s.fill;
+    v.ultrawide = s.ultrawide;
     v.vsync = s.vsync;
     v.volume = s.volume;
     v.anti_blur = s.anti_blur;
@@ -1049,13 +1066,13 @@ void player_values(quickmenu::Values &v) {
 void update_display_aspect() {
     if (!pcsettings::standalone().on) return;
     const pcsettings::Settings &s = pcsettings::current();
-    float shape = 16.0f / 9.0f;
+    float shape = s.widescreen && s.ultrawide ? 64.0f / 27.0f : 16.0f / 9.0f;
     int w = 0, h = 0;
     if (s.widescreen && s.fill && g_window) SDL_GetWindowSizeInPixels(g_window, &w, &h);
     if (w > 0 && h > 0) shape = static_cast<float>(w) / static_cast<float>(h);
     if (std::fabs(shape - ps2::display_aspect()) > 0.001f) {
         ps2::set_display_aspect(shape);
-        std::fprintf(stderr, "[settings] picture shape %.3f (%s)\n", static_cast<double>(ps2::display_aspect()), s.widescreen && s.fill ? "the window's" : "16:9");
+        std::fprintf(stderr, "[settings] picture shape %.3f (%s)\n", static_cast<double>(ps2::display_aspect()), s.widescreen && s.fill ? "the window's" : s.ultrawide ? "21:9" : "16:9");
     }
 }
 
@@ -1075,7 +1092,7 @@ void apply_display_settings() {
     } else {
         SDL_SetWindowFullscreen(g_window, 0);
         // the window's inside at the resolution's height and the picture's shape, smaller when the desktop has no room for it
-        int h = r.height, w = s.widescreen ? h * 16 / 9 : h * 4 / 3;
+        int h = r.height, w = s.widescreen ? (s.ultrawide && !s.fill ? h * 64 / 27 : h * 16 / 9) : h * 4 / 3;
         SDL_Rect usable{};
         if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(g_window), &usable) == 0 && usable.w > 0 && usable.h > 0) {
             const double fit = std::min({1.0, usable.w * 0.95 / w, usable.h * 0.92 / h});
@@ -1113,15 +1130,13 @@ void player_command(quickmenu::Command c, int step) {
         break;
     }
     case Command::aspect:
-        // 4:3 -> 16:9 -> Fill window -> 4:3 (left goes the other way)
-        if (step >= 0) {
-            if (!s.widescreen) s.widescreen = true, s.fill = false;
-            else if (!s.fill) s.fill = true;
-            else s.widescreen = false;
-        } else {
-            if (!s.widescreen) s.widescreen = true, s.fill = true;
-            else if (s.fill) s.fill = false;
-            else s.widescreen = false;
+        // 4:3 -> 16:9 -> 21:9 -> Fill window -> 4:3 (left goes the other way)
+        {
+            int mode = !s.widescreen ? 0 : s.fill ? 3 : s.ultrawide ? 2 : 1;
+            mode = (mode + (step >= 0 ? 1 : 3)) % 4;
+            s.widescreen = mode != 0;
+            s.fill = mode == 3;
+            s.ultrawide = mode == 2;
         }
         ps2::g_options.widescreen = s.widescreen;
         update_display_aspect();  // the picture's shape at once; the game's own patches follow at the next vertical blank (--aspect-flag)
@@ -1206,6 +1221,7 @@ void menu_paint(bool show_again = true) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
 #endif
+        g_touch_picture.width = 0;  // painted again on the next pass (touch_paint), over the game alone
         return;
     }
     int w = 0, h = 0;
@@ -1277,6 +1293,23 @@ void menu_show_again() {
     SDL_RenderPresent(g_renderer);
 }
 
+// The touch controls over the game while no menu or note is up: handed to the overlay only when their picture changed
+void touch_paint() {
+    if (g_overlay_on || !touch::visible() && !g_touch_picture.width) return;
+    int w = 0, h = 0;
+    window_pixels(w, h);
+    if (!touch::paint(w, h, g_touch_picture)) return;
+    if (!touch::visible()) g_touch_picture.width = 0;  // hidden by a controller: no overlay at all, not a transparent one
+#ifdef PS2_GPU
+    if (!touch::visible()) {
+        if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
+    } else if (g_gpu_present) {
+        const quickmenu::Picture &p = g_touch_picture;
+        ps2::gs::gpu::set_overlay(p.rgba.data(), static_cast<std::uint32_t>(p.width), static_cast<std::uint32_t>(p.height), 0, 0);
+    }
+#endif
+}
+
 void open_menu(const char *why) {
     if (g_menu.is_open()) return;
     reload_keys_if_changed();
@@ -1284,6 +1317,7 @@ void open_menu(const char *why) {
     g_key_note.clear();
     g_new_names.clear();  // the game has written them by now
     g_menu.set_player(pcsettings::player_mode());
+    touch::release_all();  // a button held on the screen must not stay held behind the menu
     g_menu.open();
     g_menu.set_key_rows(keymap::kChangeableCount);
     g_menu_hold.store(true, std::memory_order_release);
@@ -1743,6 +1777,32 @@ void poll() {
             ps2::halt("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
+#ifdef __ANDROID__
+        // Android takes the window's surface away when the app leaves the screen and may end the app there without a word: the game
+        // waits behind the menu, the memory card is written now, and the surface is let go before Android destroys it. Back on the
+        // screen the new surface is taken; the menu stays open until the player resumes.
+        if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_TERMINATING) {
+            open_menu("the app left the screen");
+            ps2::flush_memory_card();
+            if (g_gpu_present) ps2::detach_window();
+            continue;
+        }
+        if (e.type == SDL_APP_DIDENTERFOREGROUND) {
+            if (g_gpu_present) {
+                g_gpu_present = attach_gpu();
+                int w = 0, h = 0;
+                SDL_GetWindowSizeInPixels(g_window, &w, &h);
+                if (g_gpu_present) ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+            }
+            menu_paint();
+            continue;
+        }
+#endif
+        if (!g_menu.is_open() && g_note_text.empty()) {
+            int w = 0, h = 0;
+            window_pixels(w, h);
+            if (touch::event(e, w, h)) continue;
+        }
         if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
@@ -1793,6 +1853,8 @@ void poll() {
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
     poll_port(0);
     poll_port(1);
+    if (touch::take_menu_tap()) open_menu("the Menu button of the touch controls was tapped");
+    touch_paint();
     show_notice();
     if (g_menu_redraw) menu_show_again();
     if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)
@@ -2000,6 +2062,11 @@ void show_speed() {
                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
     g_speed_title = title;
     refresh_title();
+    // PS2_SPEED_LOG=<seconds>: the same line in the log every so many seconds (a phone has no title bar to read it from)
+    static const int log_every = std::atoi(ps2::os::env("PS2_SPEED_LOG").c_str());
+    static int logged = 0;
+    if (log_every > 0 && ++logged % log_every == 0)
+        std::fprintf(stderr, "[speed] frame %llu: %s\n", static_cast<unsigned long long>(ps2::frames_run()), title + std::strlen("ps2-native-recomp  "));
     start = now;
     frames = 0;
     cpu_start = cpu;
@@ -2339,6 +2406,13 @@ bool open_window(bool fullscreen) {
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
+#endif
+#ifdef __ANDROID__
+    // SDL gives an Android window an OpenGL ES surface unless it is a Vulkan window, and a surface that EGL holds cannot be taken by
+    // wgpu's Vulkan ("native_window_api_connect() failed"). And SDL's own orientation choice (a resizable window: any) would undo the
+    // manifest's landscape.
+    if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_VULKAN;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
 #endif
     g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;

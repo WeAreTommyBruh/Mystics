@@ -50,7 +50,7 @@ struct Values {
     std::string texture_filter, hd_textures;
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
-    bool widescreen = false, fill = false, vsync = false, anti_blur = false, fsr = false;
+    bool widescreen = false, fill = false, ultrawide = false, vsync = false, anti_blur = false, fsr = false;
     int volume = 10;
     int speedup = 4;
 };
@@ -116,5 +116,10 @@ private:
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
 };
+
+// One line of the menu's own 5 x 8 font into a picture, each font pixel `scale` x `scale` window pixels (the touch controls' labels)
+void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba);
+// how wide draw_text's line is, in window pixels
+inline int text_width(const std::string &line, int scale) { return static_cast<int>(line.size()) * 6 * scale - scale; }
 
 }  // namespace quickmenu

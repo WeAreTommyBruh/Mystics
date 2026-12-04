@@ -1,0 +1,29 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Legaia 2: Duel Saga",
+  "wikidata": "Q2221106",
+  "system": "PS2",
+  "type": "recomp",
+  "project": "Mystics",
+  "status": "in-progress",
+  "targets": ["Windows", "Linux"],
+  "toolchain": "ps2-native-recomp",
+  "approach": "Static recompilation of the PS2 executable to C++ with the ps2-native-recomp runtime.",
+  "original": {
+    "region": "USA",
+    "serial": "SLUS-20414"
+  },
+  "maintainers": [
+    {
+      "name": "WeAreTommyBruh",
+      "link": "https://github.com/WeAreTommyBruh"
+    }
+  ],
+  "links": [
+    {
+      "label": "Source releases",
+      "url": "https://github.com/WeAreTommyBruh/Mystics/releases"
+    }
+  ],
+  "notes": "Early community playtest with source-only releases. Players build locally using their own USA disc image."
+}

@@ -2134,6 +2134,12 @@ bool attach_window(int kind, void *display, std::uint64_t window, void *surface,
 #endif
 }
 
+void detach_window() {
+#ifdef PS2_GPU
+    gpu::detach_surface();
+#endif
+}
+
 void resize_window(std::uint32_t width, std::uint32_t height) {
 #ifdef PS2_GPU
     gpu::resize_surface(width, height);

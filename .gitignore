@@ -49,6 +49,9 @@
 /deps/
 /ps2-native-recomp/third_party/wgpu-native/
 /ps2-native-recomp/third_party/wgpu-native-win/
+/ps2-native-recomp/third_party/wgpu-native-android-aarch64/
+# the Android build holds code translated from the game (port/android/build-apk.sh): never committed or uploaded
+/Mystics-*.apk
 /ps2-native-recomp/third_party/llvm-mingw/
 /ps2-native-recomp/third_party/sdl2/
 /ps2-native-recomp/third_party/dxc/

@@ -114,7 +114,11 @@ constexpr Command kCommands[kEntries] = {Command::resume,   Command::save,      
 constexpr const char *kKeys[kEntries] = {"F1", "F5", "F8", "F2", "", "", "F11", "", "", ""};
 // the player layout (Menu::set_player): the settings of a standalone game
 constexpr Command kPlayerCommands[] = {Command::resume, Command::display_settings, Command::graphics_settings,
-                                       Command::gameplay_settings, Command::volume, Command::change_keys, Command::quit};
+                                       Command::gameplay_settings, Command::volume, Command::change_keys,
+#ifndef __ANDROID__
+                                       Command::update_settings,
+#endif
+                                       Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
@@ -191,7 +195,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::back: return {"Back", ""};
     case Command::resume: return {"Return to game", ""};
     case Command::resolution: return {"Resolution", v.resolution};
-    case Command::aspect: return {"Aspect ratio", !v.widescreen ? "4:3" : v.fill ? "Fill window" : "16:9"};
+    case Command::aspect: return {"Aspect ratio", !v.widescreen ? "4:3" : v.fill ? "Fill window" : v.ultrawide ? "21:9" : "16:9"};
     case Command::display_mode: return {"Display", v.display_mode};
     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
     case Command::renderer: return {"Renderer", v.renderer};
@@ -328,7 +332,8 @@ Command Menu::choose() {
         back();
         return Command::none;
     }
-    if (c == Command::display_settings || c == Command::graphics_settings || c == Command::gameplay_settings) {
+    if (c == Command::display_settings || c == Command::graphics_settings || c == Command::gameplay_settings ||
+        c == Command::update_settings) {
         main_selected_ = selected_;
         selected_ = 0;
         switch (c) {
@@ -644,6 +649,10 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     c.frame(out.width, s, t.frame);
     if (player) c.shaded(pad * s, pad * s, s, text, t.text);
     else c.text(pad * s, pad * s, s, text, t.title);
+}
+
+void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba) {
+    Canvas{picture}.text(x, y, scale, line, rgba);
 }
 
 }  // namespace quickmenu

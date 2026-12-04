@@ -27,6 +27,17 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
+### Android (experimental, not yet tested on a phone)
+Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
+```bash
+ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
+```
+This makes `Mystics-arm64.apk`. Install it on a 64-bit phone with Android 9 or newer and Vulkan. The first time you open the app, tap **Choose disc image**, pick your `.iso` and wait for the copy to finish, then tap **Continue**. The app checks that it is the right disc. After that, the app goes straight to the game.
+- On-screen controls: D-pad (also moves the left stick), the four face buttons, L1/L2/R1/R2, Select, Start and Menu (Settings). A game controller hides them until you touch the screen again.
+- It starts at the console's own resolution (Settings → Display → "Native (fastest)") for weaker phones.
+- Leaving the app pauses the game and saves the memory card.
+- Like the PC build, the APK holds the game's own code: dont share it.
+
 ## Checking for updates
 
 The Windows and Linux builds check GitHub at startup. Open **F1 → Updates** to check again or change the saved **Update channel**.
