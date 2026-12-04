@@ -805,7 +805,7 @@ struct FreeCam {
     float yaw = 0, pitch = 0;
 } g_free;
 constexpr std::uint32_t kViewAddress = 0x41C840, kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
-constexpr float kRoamSpeed = 120.0f;  // game units per frame at full push
+constexpr float kRoamSpeed = 260.0f;  // game units per frame at full push
 
 void freecam_matrix(float out[16], const float view[16]) {
     const float cy = std::cos(g_free.yaw), sy = std::sin(g_free.yaw), cp = std::cos(g_free.pitch), sp = std::sin(g_free.pitch);
@@ -870,8 +870,8 @@ void freecam_update() {
             g_free.yaw *= 0.93f;
             g_free.pitch *= 0.93f;
         } else {
-            g_free.yaw = std::max(-2.2f, std::min(2.2f, g_free.yaw - lookx * 0.025f));
-            g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.02f));
+            g_free.yaw = std::max(-2.2f, std::min(2.2f, g_free.yaw - lookx * 0.012f));
+            g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.01f));
         }
     } else {
         mz += (k[SDL_SCANCODE_W] ? 1 : 0) - (k[SDL_SCANCODE_S] ? 1 : 0);
@@ -886,8 +886,8 @@ void freecam_update() {
         looky -= axis(SDL_CONTROLLER_AXIS_RIGHTY);
         my += axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) - axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
         if (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) fast = 4.0f;
-        g_free.yaw -= lookx * 0.03f;
-        g_free.pitch = std::max(-1.5f, std::min(1.5f, g_free.pitch - looky * 0.03f));
+        g_free.yaw -= lookx * 0.016f;
+        g_free.pitch = std::max(-1.5f, std::min(1.5f, g_free.pitch - looky * 0.016f));
         // the camera's axes in the game camera's space: the columns of Q (see freecam_matrix)
         const float cy = std::cos(g_free.yaw), sy = std::sin(g_free.yaw), cp = std::cos(g_free.pitch), sp = std::sin(g_free.pitch);
         const float right[3] = {cy, 0, sy}, up[3] = {sy * sp, cp, -cy * sp}, forward[3] = {-sy * cp, sp, cy * cp};
