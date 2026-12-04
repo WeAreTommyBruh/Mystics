@@ -1,6 +1,7 @@
 #include "settings.hpp"
 
 #include "keymap.hpp"
+#include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
 
@@ -8,12 +9,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -43,6 +46,72 @@ std::vector<std::pair<std::string, std::string>> read_ini(const fs::path &path) 
         lines.emplace_back(trim(line.substr(0, equals)), trim(line.substr(equals + 1)));
     }
     return lines;
+}
+
+bool load_mod_patches(const fs::path &path, std::vector<ps2::Patch> &patches) {
+    std::ifstream in(path);
+    if (!in) return false;
+    const auto number = [](std::string_view word, int base, std::uint64_t &value) {
+        if (base == 16 && (word.starts_with("0x") || word.starts_with("0X"))) word.remove_prefix(2);
+        const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), value, base);
+        return error == std::errc{} && end == word.data() + word.size();
+    };
+    unsigned line_number = 0;
+    for (std::string line; std::getline(in, line);) {
+        ++line_number;
+        std::istringstream row(line.substr(0, line.find('#')));
+        std::string timing, address, width, value, extra;
+        if (!(row >> timing)) continue;
+        std::uint64_t at = 0, bytes = 0, data = 0;
+        if (!(row >> address >> width >> value) || row >> extra ||
+            (timing != "boot" && timing != "frame") || !number(address, 16, at) || !number(width, 10, bytes) ||
+            (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) ||
+            at > ps2::kRamSize - bytes || at % bytes != 0 || !number(value, 16, data) ||
+            (bytes < 8 && data >= (std::uint64_t{1} << (8 * bytes)))) {
+            std::fprintf(stderr, "[mods] invalid patch in %s at line %u\n", ps2::os::utf8(path).c_str(), line_number);
+            return false;
+        }
+        patches.push_back({static_cast<std::uint8_t>(timing == "frame"), static_cast<std::uint8_t>(bytes),
+                           static_cast<std::uint32_t>(at), data});
+    }
+    return in.eof() && !in.bad();
+}
+
+void load_mods(const fs::path &root) {
+    std::ifstream list(root / "enabled.txt");
+    std::vector<std::string> seen;
+    std::vector<std::vector<ps2::Patch>> patch_sets;
+    for (std::string line; std::getline(list, line);) {
+        const std::string id = trim(line.substr(0, line.find('#')));
+        if (id.empty()) continue;
+        if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) {
+            std::fprintf(stderr, "[mods] invalid folder name: %s\n", id.c_str());
+            continue;
+        }
+        if (std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
+        seen.push_back(id);
+        const auto dir = root / id;
+        const auto patch = dir / "patches.txt";
+        const auto index = dir / "textures_index.tsv";
+        std::error_code ec;
+        const bool has_patch = fs::is_regular_file(patch, ec);
+        const bool has_index = fs::is_regular_file(index, ec);
+        if (!has_patch && !has_index) {
+            std::fprintf(stderr, "[mods] %s: no patches.txt or textures_index.tsv\n", id.c_str());
+            continue;
+        }
+        std::vector<ps2::Patch> entries;
+        if (has_patch && !load_mod_patches(patch, entries)) {
+            std::fprintf(stderr, "[mods] skipped %s: could not read valid patches\n", id.c_str());
+            continue;
+        }
+        if (has_index) ps2::g_options.mod_texture_indexes.push_back(ps2::os::utf8(index));
+        std::fprintf(stderr, "[mods] enabled %s (%zu patches%s)\n", id.c_str(), entries.size(), has_index ? ", textures" : "");
+        patch_sets.push_back(std::move(entries));
+    }
+    // The highest-priority mod is first in the list, so apply its writes last.
+    for (auto it = patch_sets.rbegin(); it != patch_sets.rend(); ++it)
+        ps2::g_options.patches.insert(ps2::g_options.patches.end(), it->begin(), it->end());
 }
 
 bool writable_dir(const fs::path &dir) {
@@ -274,10 +343,12 @@ bool prepare(int &argc, char **&argv) {
     // a developer's start (an ELF of its own, a --disc) is left alone
     std::vector<std::string> passed;
     std::string dropped;
+    bool mods_enabled = true;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--disc") return true;
-        if (a == "--dev") g_standalone.dev = true;
+        if (a == "--no-mods") mods_enabled = false;
+        else if (a == "--dev") g_standalone.dev = true;
         else if (i == 1 && !a.empty() && a[0] != '-') {
             std::string ending = ps2::os::utf8(ps2::os::path(a).extension());
             std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -354,6 +425,7 @@ bool prepare(int &argc, char **&argv) {
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, static_cast<unsigned>(s.exp_multiplier));
+    if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");
     g_settings.hd_textures_now = s.hd_textures;
     if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const fs::path textures = user / "textures";

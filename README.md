@@ -39,6 +39,10 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 
+## Mods
+
+Mystics loads enabled texture replacements and EE data patches from `userdata/mods/`. See the [modding guide](docs/MODDING.md) to install or make a mod.
+
 ## HD texture packs
 
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.

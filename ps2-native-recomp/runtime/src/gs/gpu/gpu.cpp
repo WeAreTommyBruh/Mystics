@@ -1402,6 +1402,7 @@ void dec_stat_frame() {
 struct TexCandidateFile {
     std::string png_path;
     std::uint64_t orig_mtime_ns = 0, orig_size = 0;
+    bool force = false;
 };
 
 struct TexIndexEntry {
@@ -1919,9 +1920,9 @@ void check_tex_entry_stat(TexIndexEntry &e) {
         const auto cur_mtime_sec = static_cast<std::uint64_t>(st.st_mtime);
 #if defined(__linux__)
         const std::uint64_t cur_mtime_ns = static_cast<std::uint64_t>(st.st_mtim.tv_sec) * 1000000000ULL + static_cast<std::uint64_t>(st.st_mtim.tv_nsec);
-        const bool mod = g_tex_override_all || cur_size != cf.orig_size || cur_mtime_ns != cf.orig_mtime_ns;
+        const bool mod = cf.force || g_tex_override_all || cur_size != cf.orig_size || cur_mtime_ns != cf.orig_mtime_ns;
 #else
-        const bool mod = g_tex_override_all || cur_size != cf.orig_size || cur_mtime_sec != (cf.orig_mtime_ns / 1000000000ULL);
+        const bool mod = cf.force || g_tex_override_all || cur_size != cf.orig_size || cur_mtime_sec != (cf.orig_mtime_ns / 1000000000ULL);
 #endif
         if (mod) {
             e.modified = true;
@@ -1969,7 +1970,7 @@ void poll_tex_overrides_frame() {
     }
 }
 
-void load_tex_index_file(const std::filesystem::path &tsv_path) {
+void load_tex_index_file(const std::filesystem::path &tsv_path, bool mod = false) {
     std::ifstream f(tsv_path);
     if (!f) return;
     const std::filesystem::path base_dir = tsv_path.parent_path();
@@ -1981,10 +1982,21 @@ void load_tex_index_file(const std::filesystem::path &tsv_path) {
         unsigned int w = 0, h = 0;
         char rel_buf[1024] = {};
         if (std::sscanf(line.c_str(), "%llx\t%u\t%u\t%llu\t%llu\t%1023[^\r\n]", &key, &w, &h, &mtime_ns, &fsize, rel_buf) == 6) {
+            auto png = base_dir / os::path(rel_buf);
+            if (mod) {
+                std::error_code ec;
+                const auto directory = std::filesystem::canonical(base_dir, ec);
+                if (ec) continue;
+                png = std::filesystem::canonical(png, ec);
+                if (ec) continue;
+                const auto relative = png.lexically_relative(directory);
+                if (relative.empty() || *relative.begin() == ".." || !std::filesystem::is_regular_file(png, ec)) continue;
+            }
             TexIndexEntry &e = g_tex_index[static_cast<std::uint64_t>(key)];
+            if (!e.files.empty() && (e.orig_w != w || e.orig_h != h)) continue;
             e.orig_w = w;
             e.orig_h = h;
-            e.files.push_back({os::utf8(base_dir / os::path(rel_buf)), mtime_ns, fsize});
+            e.files.push_back({os::utf8(png), mtime_ns, fsize, mod});
             if (e.active_path.empty()) e.active_path = e.files.back().png_path;
             note_tex_size_in_index(w, h);
             ++count;
@@ -2032,6 +2044,8 @@ void init_tex_overrides() {
         }
         std::fprintf(stderr, "[gpu] texture dump enabled: writing drawn textures to %s (%zu already indexed)\n", os::utf8(dump_p).c_str(), g_dumped_tex_keys.size());
     }
+
+    for (const auto &index : g_options.mod_texture_indexes) load_tex_index_file(os::path(index), true);
 
     std::string opt = os::env("PS2_TEX_OVERRIDES");
     const std::string opt_dir = os::env("PS2_TEX_OVERRIDE_DIR");
