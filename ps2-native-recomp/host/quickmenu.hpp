@@ -51,6 +51,7 @@ struct Values {
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
     bool widescreen = false, fill = false, ultrawide = false, vsync = false, anti_blur = false, fsr = false;
+    int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
     int speedup = 4;
 };

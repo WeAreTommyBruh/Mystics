@@ -145,21 +145,59 @@ constexpr Theme kPlayerTheme{rgba(34, 30, 26, 205), rgba(214, 204, 182, 255), rg
                              rgba(92, 82, 66, 150),  rgba(255, 255, 255, 255), rgba(168, 160, 146, 255), rgba(200, 192, 176, 255)};
 constexpr std::uint32_t kShadow = rgba(0, 0, 0, 200);
 
+int g_pad_style = 0;  // 0 PlayStation (the game's own pad), 1 Xbox, 2 Nintendo: set from Values::pad_style before each drawing
+
 struct Canvas {
     Picture &p;
     void fill(int x, int y, int w, int h, std::uint32_t color) {
         const int x0 = std::max(0, x), y0 = std::max(0, y), x1 = std::min(p.width, x + w), y1 = std::min(p.height, y + h);
         for (int j = y0; j < y1; ++j) std::fill(p.rgba.begin() + j * p.width + x0, p.rgba.begin() + j * p.width + x1, color);
     }
-    // one letter is 5 x 8 pixels of the font, each `s` x `s` screen pixels; a letter is 6 font pixels wide with its gap
+    // one letter is 5 x 8 pixels of the font, each `s` x `s` screen pixels; a letter is 6 font pixels wide with its gap.
+    // "{ok}" and "{back}" draw the controller's confirm and cancel buttons (the style of the pad in use) instead of letters.
     void text(int x, int y, int s, const std::string &line, std::uint32_t color) {
-        for (unsigned char c : line) {
+        for (std::size_t i = 0; i < line.size(); ++i) {
+            if (line.compare(i, 4, "{ok}") == 0 || line.compare(i, 6, "{back}") == 0) {
+                const bool ok = line[i + 1] == 'o';
+                if (color != kShadow) button_icon(x, y, s, ok);
+                x += 12 * s;
+                i += ok ? 3 : 5;
+                continue;
+            }
+            const unsigned char c = static_cast<unsigned char>(line[i]);
             const char *glyph = kFont[(c >= 32 && c <= 126 ? c : '?') - 32];
             for (int row = 0; row < 8; ++row)
                 for (int col = 0; col < 5; ++col)
                     if (glyph[row * 6 + col] == '#') fill(x + col * s, y + row * s, s, s, color);
             x += 6 * s;
         }
+    }
+    // a round button 10 font pixels across: PlayStation shapes (cross, circle), Xbox letters (A, B) or Switch letters (B, A)
+    void button_icon(int x, int y, int s, bool ok) {
+        static const char *const kCross[10] = {"..######..", ".########.", "##.####.##", "###.##.###", "####..####", "####..####", "###.##.###", "##.####.##", ".########.", "..######.."};
+        static const char *const kCircle[10] = {"..######..", ".########.", "####..####", "###.##.###", "###.##.###", "###.##.###", "###.##.###", "####..####", ".########.", "..######.."};
+        static const char *const kLetterA[10] = {"..######..", ".########.", "####..####", "###.##.###", "###.##.###", "###....###", "###.##.###", "###.##.###", ".########.", "..######.."};
+        static const char *const kLetterB[10] = {"..######..", ".########.", "###...####", "###.##.###", "###...####", "###.##.###", "###.##.###", "###...####", ".########.", "..######.."};
+        const char *const *shape;
+        std::uint32_t body;
+        if (g_pad_style == 1) {  // Xbox: A confirms (green), B cancels (red)
+            shape = ok ? kLetterA : kLetterB;
+            body = ok ? rgba(104, 190, 70, 255) : rgba(220, 72, 60, 255);
+        } else if (g_pad_style == 2) {  // Switch: the right button (A) confirms in most games, but this port keeps the console's layout, so B confirms
+            shape = ok ? kLetterB : kLetterA;
+            body = rgba(190, 190, 196, 255);
+        } else {  // PlayStation: Cross confirms (blue), Circle cancels (red)
+            shape = ok ? kCross : kCircle;
+            body = ok ? rgba(96, 140, 232, 255) : rgba(228, 84, 96, 255);
+        }
+        const std::uint32_t mark = rgba(250, 250, 250, 255);
+        for (int row = 0; row < 10; ++row)
+            for (int col = 0; col < 10; ++col) {
+                const char cell = shape[row][col];
+                if (cell == '#') fill(x + col * s, y + (row - 1) * s, s, s, body);
+                else if (cell == '.' && col > 0 && col < 9 && row > 0 && row < 9 && (std::abs(col - 4.5) + std::abs(row - 4.5)) < 8.0)
+                    fill(x + col * s, y + (row - 1) * s, s, s, mark);
+            }
     }
     // text with a shadow below and to the right, as the game's own letters have
     void shaded(int x, int y, int s, const std::string &line, std::uint32_t color) {
@@ -399,7 +437,7 @@ bool Menu::select_at(int x, int y) {
 void Menu::draw_keys(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = player_ ? kPlayerTheme : kDevTheme;
     const std::string kTitleText = player_ ? "Keyboard and mouse controls" : "Change keys - the game waits",
-                      kHint = "Enter / click: change a key     Esc / Circle: back",
+                      kHint = "Enter / click: change a key     Esc / {back}: back",
                       kFixed = player_ ? "Reserved keys: F1 F2 F5 F8 F9 F11" : "Not usable: F1 F2 F5 F8 F9 F11 (the program's)",
                       kCapture = "Press a key or mouse button... (Esc: cancel)";
     key_rows_ = static_cast<int>(values.key_rows.size());
@@ -415,6 +453,7 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
     out.x = std::max(0, (window_width - out.width) / 2);
     out.y = std::max(0, (window_height - out.height) / 2);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+    g_pad_style = values.pad_style;
     Canvas c{out};
     const int frame = std::max(1, s / 2);
     c.fill(0, 0, out.width, frame, t.frame);
@@ -477,7 +516,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
         draw_player(window_width, window_height, values, out);
         return;
     }
-    static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / Cross: OK     F1 / Esc / Circle: back";
+    static const std::string kTitleText = "Quick menu - the game waits", kHint = "Enter / {ok}: OK     F1 / Esc / {back}: back";
     std::string lines[kEntries];
     std::size_t chars = std::max(kTitleText.size(), kHint.size());
     for (int i = 0; i < kEntries; ++i) {
@@ -494,6 +533,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     out.x = std::max(0, (window_width - out.width) / 2);
     out.y = std::max(0, (window_height - out.height) / 2);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
+    g_pad_style = values.pad_style;
     Canvas c{out};
     const int frame = std::max(1, s / 2);
     c.fill(0, 0, out.width, frame, kFrame);
@@ -533,7 +573,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     case Page::updates: title = "Updates"; break;
     default: break;
     }
-    static const std::string kHint = "Enter / Cross: OK   Esc / Circle: back   < >: change";
+    static const std::string kHint = "Enter / {ok}: OK   Esc / {back}: back   < >: change";
     constexpr int kNameChars = 28, kValueChars = 24;
     const std::string controller = values.controller.empty() ? "No controller connected" : "Controller: " + values.controller;
     const int chars = std::max({static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars, static_cast<int>(std::min<std::size_t>(controller.size(), 46))});
@@ -547,6 +587,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     out.x = std::max(0, (window_width - out.width) / 2);
     out.y = std::max(0, (window_height - out.height) / 2);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+    g_pad_style = values.pad_style;
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     int y = pad * s;
@@ -585,7 +626,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
 void Menu::draw_names(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = player_ ? kPlayerTheme : kDevTheme;
     static const std::string kTitleText = "Rename characters";
-    const std::string hint = editing_ ? "Type a name   Enter / Cross: OK   Esc / Circle: cancel" : "Enter / Cross: rename   Esc / Circle: back",
+    const std::string hint = editing_ ? "Type a name   Enter / {ok}: OK   Esc / {back}: cancel" : "Enter / {ok}: rename   Esc / {back}: back",
                       pad_hint = "Controller: Up / Down change a letter, Right adds one, Left removes one";
     name_rows_ = static_cast<int>(values.names.size());
     selected_ = std::clamp(selected_, 0, name_rows_);
@@ -599,6 +640,7 @@ void Menu::draw_names(int window_width, int window_height, const Values &values,
     out.x = std::max(0, (window_width - out.width) / 2);
     out.y = std::max(0, (window_height - out.height) / 2);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+    g_pad_style = values.pad_style;
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     int y = pad * s;

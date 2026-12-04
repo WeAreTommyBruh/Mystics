@@ -1053,10 +1053,16 @@ void player_values(quickmenu::Values &v) {
     v.sharp_now = g_sharp_now;
     v.sharp_next = g_sharp_next;
     v.controller.clear();
+    v.pad_style = 0;
     for (SDL_GameController *pad : g_pads)
         if (pad) {
             const char *name = SDL_GameControllerName(pad);
             v.controller = name ? name : "connected";
+            switch (SDL_GameControllerGetType(pad)) {
+            case SDL_CONTROLLER_TYPE_XBOX360: case SDL_CONTROLLER_TYPE_XBOXONE: v.pad_style = 1; break;
+            case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: v.pad_style = 2; break;
+            default: v.pad_style = 0; break;
+            }
             break;
         }
 }
