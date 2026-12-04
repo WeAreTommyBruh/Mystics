@@ -176,3 +176,15 @@ Verified on Linux with the same Avalon boss save state at 1x and 3x. The results
 ## G6. Rename characters (Settings page)
 
 The name entry the game shows when a character joins allows 6 letters and writes the name into the character's record at +0x1AC (Lang's at `0x3FDE54`). Settings > Gameplay > Rename characters reads each name from there (`party_names` in `port/standalone.ini`) and writes the new one with zeros after it at the next vertical blank. The name is then part of the record and is saved with the game. Typed names use the ASCII letters, digits and symbols that the game's own name grid also has.
+
+## G7. Freecam (host feature with one code toggle)
+
+The camera struct is at EE `0x41C7C0` (eye position, orientation matrix at `+0x40`). `0x154398` builds the view matrix at `+0x80` (`0x41C840`: three
+rotation rows, position row at `0x41C870`) and the scene function copies it to the scratchpad at `0x2B0588` (`addiu a1,s0,0x80` then `jal 0x18EAD8`).
+Writing the main-RAM matrix does nothing, because the game rebuilds it every frame, and the scratchpad matrices at `0x70003D80` are temporaries.
+`port/legaia2.toggles` replaces `0x2B0588` by `ori a1,zero,0x8000` while the halfword at `0x1001C` is 1. The host (`freecam_update`, window.cpp)
+then writes the game's view moved by a position offset and turned by yaw and pitch (row-vector convention, p' = (p - d) Q) into `0x8000` each frame.
+F6, or L1 + R1 + L3, toggles it; the game gets no pad input meanwhile. It is relative to the game's camera, so it follows it.
+
+Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
+a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
