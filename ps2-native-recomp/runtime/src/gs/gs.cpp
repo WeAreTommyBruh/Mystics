@@ -917,7 +917,11 @@ static bool wide_ui_on() {
     return on;
 }
 std::uint64_t g_wide_ui_moved = 0;
+// set by wide_ui_squeeze when the shape is a sprite cut from a font or icon texture that it drew narrower: draw_queue reads it bilinearly
+static bool g_squeezed_sprite = false;
+
 static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64_t &scissor) {
+    g_squeezed_sprite = false;
     std::uint64_t attr = s.prim;
     if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
     if (attr & 0x20u) return false;  // FGE: the 3D world
@@ -983,6 +987,7 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     // glyph (a dot after Legaia 2's HUD digits). Its horizontal texture range is pulled in by half a texel each side: U in 12.4 (FST),
     // or S, which counts the texture's width (TEX0 TW) as 1 (Legaia 2's digits are S, T, Q = 1).
     if ((attr & 7u) == 6u && (attr & 0x10u) && needed == 2) {
+        g_squeezed_sprite = scale < 0.999f;
         if (attr & 0x100u) {
             Vertex &a = out[0].u <= out[1].u ? out[0] : out[1], &b = out[0].u <= out[1].u ? out[1] : out[0];
             if (b.u - a.u > 16) a.u += 8, b.u -= 8;  // 12.4: 8 is half a texel
@@ -1161,14 +1166,18 @@ static void draw_queue(State &s, int needed) {
             // drawn with the moved scissor; the drawing caches its setup by g_setup_generation, so the change is announced before and
             // after (and the 16:9 UI's own run tracking is told these are not the game's register writes)
             Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
-            const std::uint64_t game_scissor = c.scissor;
+            const std::uint64_t game_scissor = c.scissor, game_tex1 = c.tex1;
             c.scissor = scissor;
+            // a font sprite drawn narrower is read bilinearly: read nearest, a squeeze to 0.56 (21:9) skipped whole one-texel strokes
+            // (the left side of an M, the right of a D)
+            if (g_squeezed_sprite) c.tex1 = (c.tex1 & ~0x1E0ull) | (1ull << 5) | (1ull << 6);
             ++g_setup_generation;
             if (cpu_raster()) raster::draw(s, squeezed, needed);
 #ifdef PS2_GPU
             if (gpu_on()) gpu::draw(s, squeezed, needed);
 #endif
             c.scissor = game_scissor;
+            c.tex1 = game_tex1;
             ++g_setup_generation;
             wideui::g_run_generation = g_setup_generation;
         } else {
