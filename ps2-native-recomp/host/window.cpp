@@ -803,6 +803,7 @@ struct FreeCam {
     int mode = 0;  // 0 off, 1 look around (the game keeps its pad; right stick or I J K L turn the view), 2 roam (the game's input is held back)
     float d[3] = {0, 0, 0};
     float yaw = 0, pitch = 0;
+    float pivot = 0;  // look around: how far ahead of the camera the view turns around (the player, about the camera struct's distance at 0x41C890)
 } g_free;
 constexpr std::uint32_t kViewAddress = 0x41C840, kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
 constexpr float kRoamSpeed = 260.0f;  // game units per frame at full push
@@ -816,12 +817,13 @@ void freecam_matrix(float out[16], const float view[16]) {
         for (int j = 0; j < 3; ++j)
             for (int k = 0; k < 3; ++k) q[i][j] += ry[i][k] * rx[k][j];
     std::copy(view, view + 16, out);
+    const float pivot[3] = {0, 0, g_free.pivot};
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) {
-            float rot = 0, pos = 0;
+            float rot = 0, pos = pivot[j];
             for (int k = 0; k < 3; ++k) {
                 rot += view[i * 4 + k] * q[k][j];
-                pos += (view[12 + k] - g_free.d[k]) * q[k][j];
+                pos += (view[12 + k] - g_free.d[k] - pivot[k]) * q[k][j];
             }
             out[i * 4 + j] = rot;
             if (i == 0) out[12 + j] = pos;
@@ -842,6 +844,10 @@ void freecam_set(int mode) {
     if (g_free.mode == mode) return;
     g_free = FreeCam{};
     g_free.mode = mode;
+    if (mode == 1) {
+        float distance = 0;
+        g_free.pivot = ps2::read_ee(0x41C890, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
+    }
     if (!mode) {
         ps2::write_ee_later(kFreeFlagAddress, {0, 0});
         std::fprintf(stderr, "[freecam] off\n");
@@ -849,7 +855,7 @@ void freecam_set(int mode) {
     }
     freecam_push();
     ps2::write_ee_later(kFreeFlagAddress, {1, 0});
-    if (mode == 1) std::fprintf(stderr, "[freecam] look around (right stick / I J K L turn the view and it eases back; F6 for roam)\n");
+    if (mode == 1) std::fprintf(stderr, "[freecam] look around (right stick / I J K L swing the view around the player; F6 for roam)\n");
     else std::fprintf(stderr, "[freecam] roam (WASD / left stick move, arrows / right stick look, Q E / L2 R2 down up, Shift / L1 fast; F6 off)\n");
 }
 
@@ -866,13 +872,9 @@ void freecam_update() {
     if (g_free.mode == 1) {
         lookx = (k[SDL_SCANCODE_L] ? 1 : 0) - (k[SDL_SCANCODE_J] ? 1 : 0) + axis(SDL_CONTROLLER_AXIS_RIGHTX);
         looky = (k[SDL_SCANCODE_I] ? 1 : 0) - (k[SDL_SCANCODE_K] ? 1 : 0) - axis(SDL_CONTROLLER_AXIS_RIGHTY);
-        if (lookx == 0 && looky == 0) {  // let go: the view eases back to the game's
-            g_free.yaw *= 0.93f;
-            g_free.pitch *= 0.93f;
-        } else {
-            g_free.yaw = std::max(-2.2f, std::min(2.2f, g_free.yaw - lookx * 0.012f));
-            g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.01f));
-        }
+        // orbit: the view swings around the player and stays where it is put until F6 turns it off
+        g_free.yaw = std::max(-3.1f, std::min(3.1f, g_free.yaw + lookx * 0.02f));
+        g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.012f));
     } else {
         mz += (k[SDL_SCANCODE_W] ? 1 : 0) - (k[SDL_SCANCODE_S] ? 1 : 0);
         mx += (k[SDL_SCANCODE_D] ? 1 : 0) - (k[SDL_SCANCODE_A] ? 1 : 0);
