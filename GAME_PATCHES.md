@@ -97,8 +97,9 @@ the full width, its text moves with the rest. Runs are known again by registers,
 pixel) and the size of their first primitive (a bar's border strip and body tile start at the same place); a run not known that way
 (the battle Arts list draws its words from a text texture that moves) takes the place of the last picture's element it starts in. The scissor moves with the 2D, rounded outward
 (the menus and HUD panels set it to themselves); sprites cut from a font texture are read half a texel inside each side (a bilinear
-read at the narrower width picked up the next glyph), and are read bilinearly: read nearest, the 0.56 squeeze of 21:9 skipped whole
-one-texel strokes (the left of an M, the right of a D in the memory card screens). A textured, unblended primitive over the whole picture is drawn 4:3 between
+read at the narrower width picked up the next glyph), but only when the game reads them bilinearly (TEX1 MMAG): the menu font is read
+nearest, and the pull-in cut half of the stroke at each side of the cell away (the left of an L or M, the right of a D at 21:9; checked
+in a game window, and the battle HUD digits show no stray dots). A textured, unblended primitive over the whole picture is drawn 4:3 between
 black sides (logo screens). A textured, blended run across the width that is neither thin nor nearly the full height is art laid out for 4:3
 (the title's logo, y 8-128, and copyright lines, y 160-216) and moves into the middle; the title's red background stays full width.
 
