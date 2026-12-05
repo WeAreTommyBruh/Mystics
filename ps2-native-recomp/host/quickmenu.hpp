@@ -124,7 +124,7 @@ void draw_text(Picture &picture, int x, int y, int scale, const std::string &lin
 inline int text_width(const std::string &line, int scale) { return static_cast<int>(line.size()) * 6 * scale - scale; }
 
 // The button hint bar over the game: the confirm and cancel buttons of the pad in use (style 0 PlayStation, 1 Xbox, 2 Nintendo) and, while the
-// freecam is on (mode 1 look around, 2 roam), its controls. The whole window, transparent but for the bar. True when it changed.
+// freecam is on (mode 1 look around), its controls. The whole window, transparent but for the bar. True when it changed.
 bool draw_hint_bar(int window_width, int window_height, int style, int freecam_mode, Picture &out);
 
 }  // namespace quickmenu

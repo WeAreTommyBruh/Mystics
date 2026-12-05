@@ -714,7 +714,6 @@ bool draw_hint_bar(int window_width, int window_height, int style, int freecam_m
     const int s = std::max(1, window_height / 300);
     std::string line = "{ok} Confirm   {back} Cancel / Menu";
     if (freecam_mode == 1) line += "   Freecam: look around";
-    else if (freecam_mode == 2) line += "   Freecam: roam";
     int chars = 0;
     for (std::size_t i = 0; i < line.size(); ++i) {
         if (line.compare(i, 4, "{ok}") == 0) { chars += 2; i += 3; }
