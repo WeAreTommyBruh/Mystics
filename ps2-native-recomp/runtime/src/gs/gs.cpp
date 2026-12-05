@@ -339,7 +339,7 @@ void transfer_pixel(std::uint32_t value) {
 std::uint8_t g_carry[4];
 std::size_t g_carried = 0;
 
-void feed_image(const std::uint8_t *data, std::size_t bytes) {
+static void feed_image_now(const std::uint8_t *data, std::size_t bytes) {
 #ifdef PS2_GPU
     if (gpu_on() && (g_state.trxdir & 3u) == 0) gpu::image_data(data, bytes);
 #endif
@@ -363,6 +363,92 @@ void feed_image(const std::uint8_t *data, std::size_t bytes) {
         else std::memcpy(&v, data + bit / 8, bits / 8);
         transfer_pixel(v);
     }
+}
+
+// Xbox button icons (PS2_PAD_ICONS=xbox, Settings > Display > Button icons). Legaia 2 draws the face buttons in its own text (the battle's
+// "ENTER COMMAND <circle> BUTTON DISPLAYS ARTS LIST") from an icon atlas it uploads to TBP 0x3340 (TBW 8, 8-bit): square, triangle, circle
+// and cross on dark discs, texels x 2-93, y 194-213, their centres 11.5, 35.5, 60.5 and 83.5. That upload is held until it is complete,
+// known by the discs' edge texels (index 0xC8 on row 203), and each symbol (indices 0xCF-0xE0) is painted out in the disc's grey (0xCE) and
+// replaced by a letter: X blue (index 195) on the square, Y yellow (25) on the triangle, B red (0xD9) on the circle, A green (237) on the cross.
+namespace padicons {
+// read at the first upload, not when the program loads: a standalone game sets PS2_PAD_ICONS from its settings after that
+bool xbox() {
+    static const bool on = [] {
+        const char *v = std::getenv("PS2_PAD_ICONS");
+        return v && std::string(v) == "xbox";
+    }();
+    return on;
+}
+std::vector<std::uint8_t> g_held;
+bool g_holding = false;
+std::uint32_t g_fed = 0;  // bytes of the current upload so far (reset with TRXDIR)
+
+// the letters are 7 texels wide and 5 rows of two texels high: the atlas is drawn half as high as it is (22 texels on 11 lines), so a row
+// one texel high could fall between the lines
+struct Icon {
+    float centre;
+    std::uint8_t colour;
+    const char *rows[5];
+};
+constexpr Icon kIcons[4] = {
+    {11.5f, 195, {"##...##", ".##.##.", "..###..", ".##.##.", "##...##"}},
+    {35.5f, 25, {"##...##", ".##.##.", "..###..", "..###..", "..###.."}},
+    {60.5f, 0xD9, {"######.", "##...##", "######.", "##...##", "######."}},
+    {83.5f, 237, {".#####.", "##...##", "#######", "##...##", "##...##"}},
+};
+
+// the upload starting now goes to the icon atlas and covers the icons
+bool targets() {
+    const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu;
+    const std::uint32_t dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
+    const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
+    const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    return dbp == 0x3340u && dbw == 8u && dpsm == PSMT8 && dsax == 0 && dsay <= 194u && rrw >= 100u && dsay + rrh >= 214u;
+}
+
+void patch(std::vector<std::uint8_t> &texels) {
+    const std::uint64_t pos = g_state.trxpos, reg = g_state.trxreg;
+    const std::uint32_t dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu, rrw = static_cast<std::uint32_t>(reg) & 0xFFFu;
+    const auto at = [&](int x, int y) -> std::uint8_t & { return texels[static_cast<std::size_t>(y - static_cast<int>(dsay)) * rrw + static_cast<std::size_t>(x)]; };
+    for (const int x : {2, 21, 26, 45, 51, 70, 74, 93})
+        if (at(x, 203) != 0xC8u) return;  // not the atlas this was made for (the game uploads other textures there too)
+    for (const Icon &icon : kIcons) {
+        for (int y = 194; y < 214; ++y)
+            for (int x = 0; x < 100; ++x)
+                if (std::fabs(static_cast<float>(x) - icon.centre) <= 11.5f && at(x, y) >= 0xCFu && at(x, y) <= 0xE0u) at(x, y) = 0xCE;
+        const int left = static_cast<int>(icon.centre - 3.0f);
+        for (int r = 0; r < 10; ++r)
+            for (int c = 0; c < 7; ++c)
+                if (icon.rows[r / 2][c] == '#') at(left + c, 198 + r) = icon.colour;
+    }
+    static bool told = false;
+    if (!told) std::fprintf(stderr, "[gs] Xbox icons: face buttons drawn as A B X Y (PS2_PAD_ICONS)\n");
+    told = true;
+}
+}  // namespace padicons
+
+void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    if ((g_state.trxdir & 3u) == 0 && padicons::xbox()) {
+        if (padicons::g_fed == 0 && !padicons::g_holding && padicons::targets()) {
+            padicons::g_holding = true;
+            padicons::g_held.clear();
+        }
+        padicons::g_fed += static_cast<std::uint32_t>(bytes);
+        if (padicons::g_holding) {
+            padicons::g_held.insert(padicons::g_held.end(), data, data + bytes);
+            const std::uint64_t reg = g_state.trxreg;
+            const std::size_t whole = static_cast<std::size_t>(reg & 0xFFFu) * static_cast<std::size_t>((reg >> 32) & 0xFFFu);
+            if (padicons::g_held.size() < whole) return;
+            padicons::g_holding = false;
+            std::vector<std::uint8_t> held;
+            held.swap(padicons::g_held);
+            padicons::patch(held);
+            feed_image_now(held.data(), held.size());
+            return;
+        }
+    }
+    feed_image_now(data, bytes);
 }
 
 void local_copy() {
@@ -738,7 +824,8 @@ bool draw(const State &s, int needed) {
         std::fprintf(stderr, "[gs-vert] f%llu #%llu", static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(n));
         for (int i = 0; i < needed; ++i) {
             const Vertex &v = s.queue[i];
-            std::fprintf(stderr, " | %.3f %.3f %u %.5f %.5f %.5f", (static_cast<int>(v.x) - ofx) / 16.0, (static_cast<int>(v.y) - ofy) / 16.0, v.z, v.s, v.t, v.q);
+            std::fprintf(stderr, " | %.3f %.3f %u %.5f %.5f %.5f uv %.2f %.2f", (static_cast<int>(v.x) - ofx) / 16.0, (static_cast<int>(v.y) - ofy) / 16.0, v.z, v.s, v.t,
+                         v.q, v.u / 16.0, v.v / 16.0);
         }
         std::fprintf(stderr, "\n");
     }
@@ -1340,6 +1427,8 @@ void write(std::uint32_t reg, std::uint64_t value) {
         trace::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
+        padicons::g_fed = 0;
+        padicons::g_holding = false;  // an atlas upload cut short is left out (the game sends it whole)
         g_carried = 0;
 #ifdef PS2_GPU
         if (gpu_on()) {
@@ -2111,6 +2200,43 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
     }
 }
 
+
+// PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,width,height,file.ppm (hex tbp/cbp; psm 13 = 8 bit, 14 = 4 bit): porting work, writes that texture as
+// the GS memory has it, through its CLUT (32-bit, CSM1), at that frame's vertical blank. Use with PS2_GS=cpu (the GPU keeps its own copy).
+static void debug_tex_dump(std::uint64_t frame) {
+    static const char *spec = std::getenv("PS2_GSTEX_DUMP");
+    if (!spec) return;
+    unsigned long long at = 0;
+    unsigned tbp = 0, tbw = 0, psm = 0, cbp = 0, w = 0, h = 0;
+    char file[512] = {};
+    if (std::sscanf(spec, "%llu,%x,%u,%x,%x,%u,%u,%511s", &at, &tbp, &tbw, &psm, &cbp, &w, &h, file) != 8 || frame != at) return;
+    std::FILE *f = std::fopen(file, "wb");
+    if (!f) return;
+    std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x) {
+            const std::uint32_t i = read_pixel(psm, tbp, tbw, x, y);
+            const unsigned cx = psm == PSMT8 ? (i & 7u) | ((i & 0x10u) ? 8u : 0u) : i & 7u, cy = psm == PSMT8 ? ((i >> 5) << 1) | ((i >> 3) & 1u) : (i >> 3) & 1u;
+            const std::uint32_t c = read_pixel(PSMCT32, cbp, 1, cx, cy);
+            const unsigned a = std::min(255u, (c >> 24) * 2u);
+            const unsigned char px[3] = {static_cast<unsigned char>((c & 255u) * a / 255u), static_cast<unsigned char>(((c >> 8) & 255u) * a / 255u),
+                                         static_cast<unsigned char>(((c >> 16) & 255u) * a / 255u)};
+            std::fwrite(px, 1, 3, f);
+        }
+    std::fclose(f);
+    // and the indices as they are (one byte a texel), then the CLUT's 256 colours (RGBA, 4 bytes each)
+    if (std::FILE *g = std::fopen((std::string(file) + ".idx").c_str(), "wb")) {
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) std::fputc(static_cast<int>(read_pixel(psm, tbp, tbw, x, y)), g);
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            const std::uint32_t c = read_pixel(PSMCT32, cbp, 1, (i & 7u) | ((i & 0x10u) ? 8u : 0u), ((i >> 5) << 1) | ((i >> 3) & 1u));
+            std::fwrite(&c, 4, 1, g);
+        }
+        std::fclose(g);
+    }
+    std::fprintf(stderr, "[gs] wrote texture %X (psm %u) through CLUT %X to %s\n", tbp, psm, cbp, file);
+}
+
 void vblank(bool start) {
     if (start) {
         g_odd_field = !g_odd_field;
@@ -2120,6 +2246,7 @@ void vblank(bool start) {
             trace::frame_start(frame_count());
             wideui::frame_end();
             titlemenu::frame_end();
+            debug_tex_dump(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
@@ -2348,6 +2475,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             trace::frame_start(h.arg0);
             wideui::frame_end();
             titlemenu::frame_end();
+            debug_tex_dump(h.arg0);
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif

@@ -19,7 +19,7 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, button_hints, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
+    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
     exp_multiplier,
     rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
     display_settings, graphics_settings, gameplay_settings, update_settings, update_channel, check_update, open_update_source, back,
@@ -47,7 +47,7 @@ struct Values {
     // the names page: each character's name as the game has it, and the name being typed on the highlighted line
     std::vector<std::string> names;
     std::string name_edit;
-    std::string texture_filter, hd_textures;
+    std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
     bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;

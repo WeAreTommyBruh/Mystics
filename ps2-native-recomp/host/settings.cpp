@@ -205,6 +205,7 @@ void load_settings() {
         }
         else if (name == "vsync") g_settings.vsync = value != "off";
         else if (name == "button_hints") g_settings.hints = value == "on";
+        else if (name == "button_icons") g_settings.xbox_icons = value == "xbox";
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
@@ -314,6 +315,7 @@ bool save() {
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "button_hints = " << (s.hints ? "on" : "off") << "\n"
+         << "button_icons = " << (s.xbox_icons ? "xbox" : "playstation") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
          << "update_channel = " << (s.dev_updates ? "dev" : "stable") << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"
@@ -456,6 +458,8 @@ bool prepare(int &argc, char **&argv) {
     if (!g_standalone.title_extra.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA").empty()) ps2::os::set_env("PS2_TITLE_EXTRA", g_standalone.title_extra);
     if (!g_standalone.title_extra_text.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty())
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
+    g_settings.xbox_icons_now = s.xbox_icons;
+    if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, static_cast<unsigned>(s.exp_multiplier));
     if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");

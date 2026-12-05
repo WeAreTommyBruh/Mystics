@@ -119,7 +119,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::update_settings,
 #endif
                                        Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
@@ -237,6 +237,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::display_mode: return {"Display", v.display_mode};
     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
     case Command::button_hints: return {"Button hints", v.hints ? "On" : "Off"};
+    case Command::button_icons: return {"Button icons", v.button_icons};
     case Command::renderer: return {"Renderer", v.renderer};
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
     case Command::speedup: return {"Speed-up (F3 / R3)", std::to_string(v.speedup) + "x"};
@@ -410,7 +411,7 @@ Command Menu::side() const {
     const Command c = command(selected_);
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
-    case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::volume: case Command::renderer:
+    case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
     case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
     case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: return c;
     default: return Command::none;

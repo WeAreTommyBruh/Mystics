@@ -191,3 +191,18 @@ F6, or L1 + R1 + L3, turns the look-around camera on and off: the right stick or
 
 Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
 a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
+
+## G8. Xbox button icons (runtime option, no change to the game's code)
+
+Legaia 2 writes the face buttons into its text as Shift-JIS symbols (`81 9B`, `81 A2`, ... in strings such as the battle's
+"ENTER COMMAND <icon> BUTTON DISPLAYS ARTS LIST") and draws them from an icon atlas it uploads to TBP `0x3340` (TBW 8, PSMT8, CLUT
+`0x3F28`): square, triangle, circle and cross on dark discs at texels x 2-93, y 194-213. With Settings > Display > Button icons = Xbox
+(`PS2_PAD_ICONS=xbox`, next start) the runtime holds that upload until it is whole (`padicons` in runtime/src/gs/gs.cpp), checks the discs'
+edge texels (index `0xC8` at x 2, 21, 26, 45, 51, 70, 74, 93 of row 203), paints each symbol (indices `0xCF`-`0xE0`) out in the disc's
+grey `0xCE` and draws a letter from the same palette: X blue (195) on the square, Y yellow (25) on the triangle, B red (`0xD9`) on the
+circle, A green (237) on the cross. The atlas is drawn half as high as it is, so the letters are made of rows two texels high.
+`PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
+
+Status: TESTED 2026-12-05 in the Avalon battle, headless at 1x and 4x and in a game window with the setting on: the Arts banner shows a red B.
+PS2_PAD_ICONS is read at the first upload (a standalone game sets it from its settings after the program loads). Other screens that use the atlas
+(and the L1 / R1 badges, still PlayStation) are not checked.

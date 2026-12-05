@@ -1109,6 +1109,8 @@ void player_values(quickmenu::Values &v) {
     v.ultrawide = s.ultrawide;
     v.vsync = s.vsync;
     v.hints = s.hints;
+    v.button_icons = s.xbox_icons ? "Xbox" : "PlayStation";
+    if (s.xbox_icons != s.xbox_icons_now) v.button_icons += " (next start)";
     v.volume = s.volume;
     v.anti_blur = s.anti_blur;
     v.speedup = s.speedup;
@@ -1238,6 +1240,9 @@ void player_command(quickmenu::Command c, int step) {
     case Command::vsync:
         s.vsync = !s.vsync;
         apply_vsync();
+        break;
+    case Command::button_icons:
+        s.xbox_icons = !s.xbox_icons;  // the game uploads its icons once a scene: used from the next start
         break;
     case Command::button_hints:
         s.hints = !s.hints;
@@ -1585,7 +1590,7 @@ bool name_event(const SDL_Event &e) {
 void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
-                            c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::volume || c == Command::renderer ||
+                            c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape ||
                             c == Command::exp_multiplier)) {
@@ -1670,7 +1675,7 @@ void menu_command(quickmenu::Command c, int step) {
         // the menu stays open behind the card (the game keeps holding); the card's own buttons close it when they save or load
         show_key_card("Keys in the quick menu");
         break;
-    case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::volume:
+    case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier:
         break;  // the settings menu's (player_command)
