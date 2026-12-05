@@ -192,17 +192,29 @@ F6, or L1 + R1 + L3, turns the look-around camera on and off: the right stick or
 Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
 a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
 
-## G8. Xbox button icons (runtime option, no change to the game's code)
+## G8. Xbox button icons and button names (runtime option, no change to the game's code)
 
-Legaia 2 writes the face buttons into its text as Shift-JIS symbols (`81 9B`, `81 A2`, ... in strings such as the battle's
-"ENTER COMMAND <icon> BUTTON DISPLAYS ARTS LIST") and draws them from an icon atlas it uploads to TBP `0x3340` (TBW 8, PSMT8, CLUT
-`0x3F28`): square, triangle, circle and cross on dark discs at texels x 2-93, y 194-213. With Settings > Display > Button icons = Xbox
-(`PS2_PAD_ICONS=xbox`, next start) the runtime holds that upload until it is whole (`padicons` in runtime/src/gs/gs.cpp), checks the discs'
-edge texels (index `0xC8` at x 2, 21, 26, 45, 51, 70, 74, 93 of row 203), paints each symbol (indices `0xCF`-`0xE0`) out in the disc's
-grey `0xCE` and draws a letter from the same palette: X blue (195) on the square, Y yellow (25) on the triangle, B red (`0xD9`) on the
-circle, A green (237) on the cross. The atlas is drawn half as high as it is, so the letters are made of rows two texels high.
+Settings > Display > Button icons = Xbox (`PS2_PAD_ICONS=xbox`, next start). Read at the first upload, not when the program loads (a
+standalone game sets it from its settings after that).
+
+Icons. Legaia 2 writes the face buttons into its text as Shift-JIS symbols (`81 9B`, `81 A2`, ...) and draws them, like its other button
+badges, from 8-bit atlases (TBW 8, uploaded from their left edge). The runtime (`padicons` in runtime/src/gs/gs.cpp) holds each upload of
+at least 150 texels' width to TBP `0x3340` or `0x3940` until it is whole, recognises what it holds by a few texels, and repaints it with
+the atlas's own palette before either renderer sees it:
+- `0x3340`, the battle and world-map icons (CLUT `0x3F28`). Face buttons on dark discs at x 2-93, y 194-213 (disc edges: index `0xC8` at
+  x 2, 21, 26, 45, 51, 70, 74, 93 of row 203): each symbol (indices `0xCF`-`0xE0`) is painted out in the disc's grey `0xCE` and gets a
+  letter, X blue (195) on the square, Y yellow (25) on the triangle, B red (`0xD9`) on the circle, A green (237) on the cross. The L1 and R1
+  badges (white `0xA9` on blue `0x9F`, rows 110-119): the 1 at x 32-37 and 69-74 becomes a B (LB, RB). Both are drawn half as high as
+  they are, so the letters are made of rows two texels high.
+- `0x3940`, the camp's atlas (CLUT `0x3F48`): the grey SELECT badge (x 98-145, y 160-170, letters `0x1A` on `0x1C`) reads VIEW.
+
+Names. The host writes the button names in the executable's strings every frame (so a loaded state gets them too), each no longer than
+the text it replaces: the slot machine's R1 / R2 / SELECT lines (`0x331B19`, `0x331B46`, `0x331C54`) read RB, RT and VIEW; the field
+menu's "Press SELECT button for help" (`0x44671E`) reads VIEW; "START button OK" (`0x399B6A`) reads MENU; the two "L2/R2 buttons" lines
+(`0x44CDB0`, `0x44CFA2`) read LT/RT. Other text (dialogue from the disc's data files) is not changed.
+
 `PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
 
-Status: TESTED 2026-12-05 in the Avalon battle, headless at 1x and 4x and in a game window with the setting on: the Arts banner shows a red B.
-PS2_PAD_ICONS is read at the first upload (a standalone game sets it from its settings after the program loads). Other screens that use the atlas
-(and the L1 / R1 badges, still PlayStation) are not checked.
+Status: TESTED 2026-12-05. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
+("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP). Not seen: the LB badge, the slot machine, the L2/R2
+help lines.

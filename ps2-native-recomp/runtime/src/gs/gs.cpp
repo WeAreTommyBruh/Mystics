@@ -397,34 +397,82 @@ constexpr Icon kIcons[4] = {
     {83.5f, 237, {".#####.", "##...##", "#######", "##...##", "##...##"}},
 };
 
-// the upload starting now goes to the icon atlas and covers the icons
+// the upload starting now may be one of the atlases with buttons on them: the battle and world-map icons at TBP 0x3340 (face buttons, the L1
+// and R1 badges) or the camp's at 0x3940 (the SELECT badge), 8-bit, TBW 8, sent from their left edge
 bool targets() {
     const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
     const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu, dbw = static_cast<std::uint32_t>(buf >> 48) & 0x3Fu;
-    const std::uint32_t dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu;
-    const std::uint32_t dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu, dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu;
-    const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu, rrh = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
-    return dbp == 0x3340u && dbw == 8u && dpsm == PSMT8 && dsax == 0 && dsay <= 194u && rrw >= 100u && dsay + rrh >= 214u;
+    const std::uint32_t dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu, dsax = static_cast<std::uint32_t>(pos >> 32) & 0x7FFu;
+    const std::uint32_t rrw = static_cast<std::uint32_t>(reg) & 0xFFFu;
+    return (dbp == 0x3340u || dbp == 0x3940u) && dbw == 8u && dpsm == PSMT8 && dsax == 0 && rrw >= 150u;
 }
 
+// a 5 x 7 letter for the camp's badge
+struct Letter {
+    int x;
+    const char *rows[7];
+};
+
 void patch(std::vector<std::uint8_t> &texels) {
-    const std::uint64_t pos = g_state.trxpos, reg = g_state.trxreg;
-    const std::uint32_t dsay = static_cast<std::uint32_t>(pos >> 48) & 0x7FFu, rrw = static_cast<std::uint32_t>(reg) & 0xFFFu;
-    const auto at = [&](int x, int y) -> std::uint8_t & { return texels[static_cast<std::size_t>(y - static_cast<int>(dsay)) * rrw + static_cast<std::size_t>(x)]; };
-    for (const int x : {2, 21, 26, 45, 51, 70, 74, 93})
-        if (at(x, 203) != 0xC8u) return;  // not the atlas this was made for (the game uploads other textures there too)
-    for (const Icon &icon : kIcons) {
-        for (int y = 194; y < 214; ++y)
-            for (int x = 0; x < 100; ++x)
-                if (std::fabs(static_cast<float>(x) - icon.centre) <= 11.5f && at(x, y) >= 0xCFu && at(x, y) <= 0xE0u) at(x, y) = 0xCE;
-        const int left = static_cast<int>(icon.centre - 3.0f);
-        for (int r = 0; r < 10; ++r)
-            for (int c = 0; c < 7; ++c)
-                if (icon.rows[r / 2][c] == '#') at(left + c, 198 + r) = icon.colour;
+    const std::uint64_t buf = g_state.bitbltbuf, pos = g_state.trxpos, reg = g_state.trxreg;
+    const std::uint32_t dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu;
+    const int dsay = static_cast<int>((pos >> 48) & 0x7FFu), rrw = static_cast<int>(reg & 0xFFFu), rrh = static_cast<int>((reg >> 32) & 0xFFFu);
+    std::uint8_t outside = 0;
+    // a texel of the atlas, or a scratch byte for one this upload does not hold
+    const auto at = [&](int x, int y) -> std::uint8_t & {
+        if (x < 0 || x >= rrw || y < dsay || y >= dsay + rrh) return outside = 0xFF, outside;
+        return texels[static_cast<std::size_t>(y - dsay) * static_cast<std::size_t>(rrw) + static_cast<std::size_t>(x)];
+    };
+    const auto white = [](std::uint8_t v) { return v == 0xA2u || v == 0xA6u || (v >= 0xA9u && v <= 0xAEu); };
+    bool changed = false;
+    if (dbp == 0x3340u) {
+        bool faces = true;
+        for (const int x : {2, 21, 26, 45, 51, 70, 74, 93})
+            if (at(x, 203) != 0xC8u) faces = false;
+        if (faces) {
+            for (const Icon &icon : kIcons) {
+                for (int y = 194; y < 214; ++y)
+                    for (int x = 0; x < 100; ++x)
+                        if (std::fabs(static_cast<float>(x) - icon.centre) <= 11.5f && at(x, y) >= 0xCFu && at(x, y) <= 0xE0u) at(x, y) = 0xCE;
+                const int left = static_cast<int>(icon.centre - 3.0f);
+                for (int r = 0; r < 10; ++r)
+                    for (int c = 0; c < 7; ++c)
+                        if (icon.rows[r / 2][c] == '#') at(left + c, 198 + r) = icon.colour;
+            }
+            changed = true;
+        }
+        // the L1 and R1 badges (white 0xA9 on blue 0x9F, rows 110-119, also drawn half as high): their 1 (x 32-37 and 69-74) becomes a B
+        if (at(31, 112) == 0x9Fu && white(at(33, 114)) && at(38, 112) == 0x9Fu && at(68, 112) == 0x9Fu && white(at(70, 114))) {
+            static const char *const kB[5] = {"#####.", "##..##", "#####.", "##..##", "#####."};
+            for (const int left : {32, 69}) {
+                for (int y = 110; y < 120; ++y)
+                    for (int x = left - 1; x <= left + 6; ++x)
+                        if (white(at(x, y))) at(x, y) = 0x9F;
+                for (int r = 0; r < 10; ++r)
+                    for (int c = 0; c < 6; ++c)
+                        if (kB[r / 2][c] == '#') at(left + c, 110 + r) = 0xA9;
+            }
+            changed = true;
+        }
+    } else if (at(98, 160) == 0x1Du && at(99, 160) == 0x89u && at(145, 160) == 0x77u && at(98, 170) == 0x1Cu) {
+        // the camp's grey SELECT badge (x 98-145, y 160-170, letters 0x1A on 0x1C in rows 162-168) reads VIEW
+        static const Letter kView[4] = {
+            {111, {"#...#", "#...#", "#...#", "#...#", "#...#", ".#.#.", "..#.."}},
+            {117, {".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."}},
+            {123, {"####.", "#....", "#....", "####.", "#....", "#....", "####."}},
+            {129, {"#...#", "#...#", "#...#", "#.#.#", "#.#.#", "##.##", "#...#"}},
+        };
+        for (int y = 162; y < 169; ++y)
+            for (int x = 103; x < 142; ++x) at(x, y) = 0x1C;
+        for (const Letter &l : kView)
+            for (int r = 0; r < 7; ++r)
+                for (int c = 0; c < 5; ++c)
+                    if (l.rows[r][c] == '#') at(l.x + c, 162 + r) = 0x1A;
+        changed = true;
     }
     static bool told = false;
-    if (!told) std::fprintf(stderr, "[gs] Xbox icons: face buttons drawn as A B X Y (PS2_PAD_ICONS)\n");
-    told = true;
+    if (changed && !told) std::fprintf(stderr, "[gs] Xbox icons: buttons drawn as Xbox ones (PS2_PAD_ICONS)\n");
+    told = told || changed;
 }
 }  // namespace padicons
 
