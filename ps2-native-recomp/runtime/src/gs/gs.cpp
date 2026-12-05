@@ -827,6 +827,7 @@ struct Run {
     int x0, x1, y0, y1;  // in pixels of the frame buffer
     int width;           // the frame buffer's width in pixels
     int bottom;          // the scissor's last line + 1 (the picture's height, when the scissor is the whole picture)
+    bool art = false;    // textured and blended: a picture with see-through parts (the title's logo and copyright lines), not a fade or a panel
 };
 struct Element {
     int x0, x1, y0, y1;
@@ -850,7 +851,9 @@ void frame_end() {
     // those edges is a banner laid out for the 4:3 picture (the battle's "SELECT CHARACTER ACTION" strip, y 13-29) and moves with the rest
     const auto full = [](const Run &r) {
         const bool thin = (r.y1 - r.y0) * 5 <= r.bottom, edge = r.y0 <= 4 || r.y1 >= r.bottom - 4;
-        return (r.x1 - r.x0) * 10 >= r.width * 9 && (!thin || edge);
+        // a tall see-through picture across the width is art laid out for 4:3 (Legaia 2's title logo and copyright lines): it moves in
+        const bool art = r.art && !thin && (r.y1 - r.y0) * 10 < r.bottom * 9;
+        return (r.x1 - r.x0) * 10 >= r.width * 9 && (!thin || edge) && !art;
     };
     for (std::size_t i = 0; i < n; ++i) {
         if (full(g_runs[i])) continue;
@@ -954,7 +957,7 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
         const std::uint64_t size = (static_cast<std::uint64_t>(((x1 - x0) >> 5) & 0x3FFu) << 10) | static_cast<std::uint64_t>(((y1 - y0) >> 5) & 0x3FFu);
         const std::uint64_t key = (c.tex0 * 0x9E3779B97F4A7C15ull) ^ (attr << 40) ^ (static_cast<std::uint64_t>(((x0 - ofx) >> 8) & 0xFFFu) << 20) ^
                                   static_cast<std::uint64_t>(((y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) >> 8) & 0xFFFFFu) ^ (size * 0xC2B2AE3D27D4EB4Full);
-        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16, static_cast<int>((c.scissor >> 48) & 0x7FFu) + 1});
+        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16, static_cast<int>((c.scissor >> 48) & 0x7FFu) + 1, (attr & 0x50u) == 0x50u});
         g_run = static_cast<int>(g_runs.size()) - 1;
         const auto known = g_anchor.find(key);
         g_run_anchor = 0;
@@ -976,7 +979,8 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     // a primitive over the whole width stays, except a thin banner away from the top and bottom edges (as in frame_end's `full`)
     const int py0 = (y0 - ofy) / 16, py1 = (y1 - ofy) / 16, lines = sh / 16;
     const bool banner = (py1 - py0) * 5 <= lines && py0 > 4 && py1 < lines - 4;
-    if ((x1 - x0) * 10 >= fw * 9 && !banner && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
+    const bool art = (attr & 0x50u) == 0x50u && (py1 - py0) * 5 > lines && (y1 - y0) * 10 < sh * 9;  // as in frame_end's `full`
+    if ((x1 - x0) * 10 >= fw * 9 && !banner && !art && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
     const float scale = wide_ui_scale();
     const int edge = g_run_anchor < 0 ? ofx : g_run_anchor > 0 ? ofx + fw : ofx + fw / 2;
     for (int i = 0; i < needed; ++i) {

@@ -99,7 +99,8 @@ pixel) and the size of their first primitive (a bar's border strip and body tile
 (the menus and HUD panels set it to themselves); sprites cut from a font texture are read half a texel inside each side (a bilinear
 read at the narrower width picked up the next glyph), and are read bilinearly: read nearest, the 0.56 squeeze of 21:9 skipped whole
 one-texel strokes (the left of an M, the right of a D in the memory card screens). A textured, unblended primitive over the whole picture is drawn 4:3 between
-black sides (logo screens).
+black sides (logo screens). A textured, blended run across the width that is neither thin nor nearly the full height is art laid out for 4:3
+(the title's logo, y 8-128, and copyright lines, y 160-216) and moves into the middle; the title's red background stays full width.
 
 Status: TESTED headless 2026-11-28 at 16:9 and 1.91:1: village dialogue, world-map menu, field HUD with Skill GET, save list.
 Battle tested headless 2026-11-29 (a battle in Hunter's Wood reached from the player's memory card save): two fixes. The Select
