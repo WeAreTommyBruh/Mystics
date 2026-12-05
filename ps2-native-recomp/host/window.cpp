@@ -803,6 +803,7 @@ struct FreeCam {
     int mode = 0;  // 0 off, 1 look around (the game keeps its pad; right stick or I J K L turn the view), 2 roam (the game's input is held back)
     float d[3] = {0, 0, 0};
     float yaw = 0, pitch = 0;
+    float home[16] = {};  // roam: the game's view when roam began, which the roaming camera stays anchored to in the world
     float pivot = 0;  // look around: how far ahead of the camera the view turns around (the player, about the camera struct's distance at 0x41C890)
 } g_free;
 constexpr std::uint32_t kViewAddress = 0x41C840, kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
@@ -832,7 +833,8 @@ void freecam_matrix(float out[16], const float view[16]) {
 
 void freecam_push() {
     float view[16];
-    if (!ps2::read_ee(kViewAddress, view, sizeof view)) return;
+    if (g_free.mode == 2) std::copy(g_free.home, g_free.home + 16, view);
+    else if (!ps2::read_ee(kViewAddress, view, sizeof view)) return;
     float out[16];
     freecam_matrix(out, view);
     std::vector<std::uint8_t> bytes(64);
@@ -844,6 +846,8 @@ void freecam_set(int mode) {
     if (g_free.mode == mode) return;
     g_free = FreeCam{};
     g_free.mode = mode;
+    if (mode == 2 && !ps2::read_ee(kViewAddress, g_free.home, sizeof g_free.home)) mode = g_free.mode = 0;
+    if (!mode) return;
     if (mode == 1) {
         float distance = 0;
         g_free.pivot = ps2::read_ee(0x41C890, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
@@ -856,7 +860,7 @@ void freecam_set(int mode) {
     freecam_push();
     ps2::write_ee_later(kFreeFlagAddress, {1, 0});
     if (mode == 1) std::fprintf(stderr, "[freecam] look around (right stick / I J K L swing the view around the player; F6 for roam)\n");
-    else std::fprintf(stderr, "[freecam] roam (WASD / left stick move, arrows / right stick look, Q E / L2 R2 down up, Shift / L1 fast; F6 off)\n");
+    else std::fprintf(stderr, "[freecam] roam (the camera stays where it is while the game goes on: arrow keys / D-pad fly, PgUp PgDn / R2 L2 up down, I J K L / right stick look, Left Ctrl fast; F6 off)\n");
 }
 
 // once per frame, before the pads are read
@@ -876,18 +880,21 @@ void freecam_update() {
         g_free.yaw = std::max(-3.1f, std::min(3.1f, g_free.yaw + lookx * 0.02f));
         g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.012f));
     } else {
-        mz += (k[SDL_SCANCODE_W] ? 1 : 0) - (k[SDL_SCANCODE_S] ? 1 : 0);
-        mx += (k[SDL_SCANCODE_D] ? 1 : 0) - (k[SDL_SCANCODE_A] ? 1 : 0);
-        my += (k[SDL_SCANCODE_E] ? 1 : 0) - (k[SDL_SCANCODE_Q] ? 1 : 0);
-        lookx += (k[SDL_SCANCODE_RIGHT] ? 1 : 0) - (k[SDL_SCANCODE_LEFT] ? 1 : 0);
-        looky += (k[SDL_SCANCODE_UP] ? 1 : 0) - (k[SDL_SCANCODE_DOWN] ? 1 : 0);
-        if (k[SDL_SCANCODE_LSHIFT] || k[SDL_SCANCODE_RSHIFT]) fast = 4.0f;
-        mx += axis(SDL_CONTROLLER_AXIS_LEFTX);
-        mz -= axis(SDL_CONTROLLER_AXIS_LEFTY);
-        lookx += axis(SDL_CONTROLLER_AXIS_RIGHTX);
-        looky -= axis(SDL_CONTROLLER_AXIS_RIGHTY);
-        my += axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) - axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-        if (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) fast = 4.0f;
+        mz += (k[SDL_SCANCODE_UP] ? 1 : 0) - (k[SDL_SCANCODE_DOWN] ? 1 : 0);
+        mx += (k[SDL_SCANCODE_RIGHT] ? 1 : 0) - (k[SDL_SCANCODE_LEFT] ? 1 : 0);
+        my += (k[SDL_SCANCODE_PAGEUP] ? 1 : 0) - (k[SDL_SCANCODE_PAGEDOWN] ? 1 : 0);
+        lookx += (k[SDL_SCANCODE_L] ? 1 : 0) - (k[SDL_SCANCODE_J] ? 1 : 0);
+        looky += (k[SDL_SCANCODE_I] ? 1 : 0) - (k[SDL_SCANCODE_K] ? 1 : 0);
+        if (k[SDL_SCANCODE_LCTRL] || k[SDL_SCANCODE_RCTRL]) fast = 4.0f;
+        if (pad) {
+            const auto button = [&](SDL_GameControllerButton b) { return SDL_GameControllerGetButton(pad, b) ? 1 : 0; };
+            mz += button(SDL_CONTROLLER_BUTTON_DPAD_UP) - button(SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+            mx += button(SDL_CONTROLLER_BUTTON_DPAD_RIGHT) - button(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+            lookx += axis(SDL_CONTROLLER_AXIS_RIGHTX);
+            looky -= axis(SDL_CONTROLLER_AXIS_RIGHTY);
+            my += axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) - axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT);
+            if (SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) fast = 4.0f;
+        }
         g_free.yaw -= lookx * 0.016f;
         g_free.pitch = std::max(-1.5f, std::min(1.5f, g_free.pitch - looky * 0.016f));
         // the camera's axes in the game camera's space: the columns of Q (see freecam_matrix)
@@ -947,8 +954,12 @@ void poll_port(int port) {
         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
     }
-    if (port == 0 && g_free.mode == 1) rx = ry = 0x80;  // the right stick turns the view instead
-    if (g_menu.is_open() || (port == 0 && g_free.mode == 2)) g_block_input[port] = true;
+    if (port == 0 && g_free.mode) rx = ry = 0x80;  // the right stick turns the view instead
+    if (port == 0 && g_free.mode == 2) {  // roam: the D-pad and the triggers fly the camera; the walking and the other buttons stay the game's
+        pressed &= ~(kUp | kDown | kLeft | kRight | kL2 | kR2);
+        l2 = r2 = 0xFF;
+    }
+    if (g_menu.is_open() || false) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
         pressed = 0;

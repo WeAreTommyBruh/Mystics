@@ -184,7 +184,7 @@ rotation rows, position row at `0x41C870`) and the scene function copies it to t
 Writing the main-RAM matrix does nothing, because the game rebuilds it every frame, and the scratchpad matrices at `0x70003D80` are temporaries.
 `port/legaia2.toggles` replaces `0x2B0588` by `ori a1,zero,0x8000` while the halfword at `0x1001C` is 1. The host (`freecam_update`, window.cpp)
 then writes the game's view moved by a position offset and turned by yaw and pitch (row-vector convention, p' = (p - d) Q) into `0x8000` each frame.
-F6, or L1 + R1 + L3, cycles Off, Look around and Roam. Look around keeps the game's pad and swings the view around the player with the right stick or I J K L and keeps it there; Roam holds the game's input back and flies (260 units per frame, x4 with Shift / L1). Both are relative to the game's camera, so they follow it.
+F6, or L1 + R1 + L3, cycles Off, Look around and Roam. Look around keeps the game's pad and swings the view around the player with the right stick or I J K L and keeps it there; Roam leaves the camera where it is in the world (the game's view at that moment) while the game goes on, so Lang can walk away from it; the arrow keys or D-pad fly it, PgUp / PgDn or R2 / L2 move it up and down, I J K L or the right stick turn it, Left Ctrl or L1 speed it up (260 units per frame, x4). Look around follows the game's camera; roam does not.
 
 Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
 a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
