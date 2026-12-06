@@ -364,6 +364,11 @@ void rename_buttons() {
                 changed = true;
                 break;
             }
+            // the guild board's "\x81\x7E:CONFIRM": a plain multiplication sign for Cross, which becomes the Cross icon (drawn as A)
+            if (i + 2 < text.size() && static_cast<std::uint8_t>(text[i]) == 0x81u && text[i + 1] == 0x7E && text[i + 2] == ':') {
+                text[i + 1] = static_cast<char>(0x9B);
+                changed = true;
+            }
             if (text.compare(i, 8, "X button") == 0) {  // the planting minigame's "Right foot (X button)": Cross
                 text[i] = 'A';
                 changed = true;

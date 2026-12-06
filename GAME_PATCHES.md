@@ -213,11 +213,14 @@ skipping "press the SELECT and START buttons", the planting minigame's "(R1 butt
 machine). So the runtime (`rename_buttons` in runtime/src/system.cpp) changes the text where it is read: at each vertical blank four
 megabytes of main memory are searched (all of it every 8 frames) for zero-terminated strings with a lowercase "button" (the battle's
 capital "BUTTON TO SELECT" banners are left alone), and in them the whole words SELECT, START, L1, R1, L2, R2 and "X button" become VIEW,
-MENU, LB, RB, LT, RT and "A button". A string keeps its length; what a shorter word leaves becomes spaces before its end.
+MENU, LB, RB, LT, RT and "A button"; the guild board's plain multiplication sign before ":CONFIRM" (`81 7E`) becomes the Cross icon code
+(`81 9B`, drawn as A). A string keeps its length; what a shorter word leaves becomes spaces before its end.
 
 `PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
 
 Status: TESTED 2026-12-05/06. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
 ("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP), field menu INFO through the memory search; a state taken
 in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK", both "LT//RT buttons" lines and a loaded story line
-("pressing VIEW and MENU buttons simultaneously"). The LB badge (same patch as RB) and the planting minigame were not reached.
+("pressing VIEW and MENU buttons simultaneously"). The planting minigame and the guild board were not reached in play; their lines, written into the field menu's INFO line, came out as
+"(RB)(LB button)(A button)" and an A icon before ":OK", and the guild board's other symbols as Y and A / B icons. The LB badge (same patch
+as RB) was not seen.
