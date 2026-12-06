@@ -460,21 +460,6 @@ bool prepare(int &argc, char **&argv) {
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
     g_settings.xbox_icons_now = s.xbox_icons;
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
-    if (s.xbox_icons) {
-        // the buttons the game names in words (GAME_PATCHES.md G8): its own strings in the executable's data, written every frame so a loaded
-        // state gets them too. Each is no longer than the text it replaces.
-        static const struct { std::uint32_t address; const char *text; std::size_t size; } kWords[] = {
-            {0x331B19, "RB", 2}, {0x331B46, "RT", 2},                       // the slot machine's how-to-play lines (R1, R2)
-            {0x331C54, "VIEW button..", 13},                                // ... and its SELECT line, the dots keep the line's length
-            {0x44671E, "VIEW button for help", 21},                         // the field menu's "Press SELECT button for help"
-            {0x399B6A, "MENU button OK", 15},                               // "Confirm   START button OK"
-            {0x44CDB0, "LT", 2}, {0x44CDB4, "RT", 2},                       // "Use the L2/R2 buttons"
-            {0x44CFA2, "LT", 2}, {0x44CFA6, "RT", 2},                       // "Press the L2/R2 buttons to switch characters"
-        };
-        for (const auto &w : kWords)
-            for (std::size_t i = 0; i < w.size; ++i)
-                ps2::g_options.patches.push_back({1, 1, w.address + static_cast<std::uint32_t>(i), static_cast<std::uint8_t>(w.text[i])});
-    }
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, static_cast<unsigned>(s.exp_multiplier));
     if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");

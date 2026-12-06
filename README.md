@@ -48,7 +48,7 @@ Use **Open source page** to get the selected source and rebuild with your disc. 
 
 Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
 
-**Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu text names VIEW, MENU, LT and RT instead of SELECT, START, L2 and R2. It takes effect the next time the game starts.
+**Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu, story and minigame text names VIEW, MENU, LB, RB, LT, RT and A instead of SELECT, START, L1, R1, L2, R2 and X. It takes effect the next time the game starts.
 
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 

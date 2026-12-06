@@ -318,6 +318,64 @@ void time_frames() {
     }
 }
 
+
+// Xbox button names (PS2_PAD_ICONS=xbox, Legaia 2's GAME_PATCHES.md G8): the game's text names its buttons in words ("press the SELECT
+// and START buttons", "Lower hand (R1 button)"), in the executable and in story and minigame text it loads, some of it compressed on
+// the disc. So the text is changed where it is read: at each vertical blank four megabytes of main memory are searched (all of it every 8
+// frames, so new text is changed within about 0.13 s) for strings with a lowercase "button" in them (the battle's capital "BUTTON TO SELECT" banners are left alone), and in those
+// SELECT, START, L1, R1, L2, R2 and "X button" become VIEW, MENU, LB, RB, LT, RT and "A button". A string keeps its length: what a shorter
+// word leaves is taken up by spaces before the string's end.
+void rename_buttons() {
+    static const bool on = [] {
+        const char *v = std::getenv("PS2_PAD_ICONS");
+        return v && std::string(v) == "xbox";
+    }();
+    if (!on) return;
+    static std::uint32_t next = 0;
+    constexpr std::uint32_t kStep = 4u << 20, kReach = 400;
+    const std::uint32_t from = next, to = std::min<std::uint32_t>(kRamSize, from + kStep + 8);
+    next = from + kStep >= kRamSize ? 0 : from + kStep;
+    static const char kButton[] = "button";
+    static const struct { const char *word, *with; } kWords[] = {
+        {"SELECT", "VIEW"}, {"START", "MENU"}, {"L1", "LB"}, {"R1", "RB"}, {"L2", "LT"}, {"R2", "RT"}};
+    const auto letter = [](std::uint8_t c) { return std::isalnum(c) != 0; };
+    std::uint8_t *ram = PS2_RAM;
+    std::uint32_t done_to = 0;  // the last string changed ends here: a second "button" in it is not looked at again
+    for (std::uint8_t *hit = ram + from; hit < ram + to;) {
+        hit = static_cast<std::uint8_t *>(memmem(hit, static_cast<std::size_t>(ram + to - hit), kButton, 6));
+        if (!hit) break;
+        const std::uint32_t at = static_cast<std::uint32_t>(hit - ram);
+        hit += 6;
+        if (at < done_to) continue;
+        // the string around it: printable text (Shift-JIS symbols and newlines allowed) between two zero bytes
+        std::uint32_t start = at, end = at;
+        while (start > 0 && at - start < kReach && ram[start - 1] != 0) --start;
+        while (end < kRamSize && end - at < kReach && ram[end] != 0) ++end;
+        if (start == 0 || end >= kRamSize || ram[start - 1] != 0 || ram[end] != 0) continue;
+        std::string text(reinterpret_cast<const char *>(ram + start), end - start);
+        bool changed = false;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const std::uint8_t before = i ? static_cast<std::uint8_t>(text[i - 1]) : ' ';
+            if (letter(before)) continue;
+            for (const auto &w : kWords) {
+                const std::size_t n = std::strlen(w.word);
+                if (text.compare(i, n, w.word) != 0 || (i + n < text.size() && letter(static_cast<std::uint8_t>(text[i + n])))) continue;
+                text.replace(i, n, w.with);
+                changed = true;
+                break;
+            }
+            if (text.compare(i, 8, "X button") == 0) {  // the planting minigame's "Right foot (X button)": Cross
+                text[i] = 'A';
+                changed = true;
+            }
+        }
+        if (!changed) continue;
+        text.resize(end - start, ' ');
+        std::memcpy(ram + start, text.data(), text.size());
+        done_to = end;
+    }
+}
+
 void apply_patches(bool boot) {
     for (const Patch &p : g_options.patches) {
         if (boot ? p.place == 1 : p.place == 0) continue;
@@ -492,6 +550,7 @@ void vblank() {
     latch_pads();
     quick::frame_check();
     apply_patches(false);
+    rename_buttons();
     track_words();
     ee::live::frame_tick();   // code windows that settled are translated in the background, finished libraries come in here (docs/gvz.md)
     path1_vblank_fence();

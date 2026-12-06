@@ -208,13 +208,16 @@ the atlas's own palette before either renderer sees it:
   they are, so the letters are made of rows two texels high.
 - `0x3940`, the camp's atlas (CLUT `0x3F48`): the grey SELECT badge (x 98-145, y 160-170, letters `0x1A` on `0x1C`) reads VIEW.
 
-Names. The host writes the button names in the executable's strings every frame (so a loaded state gets them too), each no longer than
-the text it replaces: the slot machine's R1 / R2 / SELECT lines (`0x331B19`, `0x331B46`, `0x331C54`) read RB, RT and VIEW; the field
-menu's "Press SELECT button for help" (`0x44671E`) reads VIEW; "START button OK" (`0x399B6A`) reads MENU; the two "L2/R2 buttons" lines
-(`0x44CDB0`, `0x44CFA2`) read LT/RT. Other text (dialogue from the disc's data files) is not changed.
+Names. The game names buttons in words in its executable and in story and minigame text it loads (some compressed on the disc: event
+skipping "press the SELECT and START buttons", the planting minigame's "(R1 button)" and "(X button)", "the L2 and R2 buttons", the slot
+machine). So the runtime (`rename_buttons` in runtime/src/system.cpp) changes the text where it is read: at each vertical blank four
+megabytes of main memory are searched (all of it every 8 frames) for zero-terminated strings with a lowercase "button" (the battle's
+capital "BUTTON TO SELECT" banners are left alone), and in them the whole words SELECT, START, L1, R1, L2, R2 and "X button" become VIEW,
+MENU, LB, RB, LT, RT and "A button". A string keeps its length; what a shorter word leaves becomes spaces before its end.
 
 `PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
 
-Status: TESTED 2026-12-05. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
-("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP). Not seen: the LB badge, the slot machine, the L2/R2
-help lines.
+Status: TESTED 2026-12-05/06. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
+("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP), field menu INFO through the memory search; a state taken
+in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK", both "LT//RT buttons" lines and a loaded story line
+("pressing VIEW and MENU buttons simultaneously"). The LB badge (same patch as RB) and the planting minigame were not reached.
