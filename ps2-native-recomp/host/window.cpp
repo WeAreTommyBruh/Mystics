@@ -1094,6 +1094,38 @@ void poll_updates() {
 }
 #endif
 
+// Lang in the party (Settings > Gameplay, GAME_PATCHES.md G9). Legaia 2 keeps the party's order as five character bytes (standalone.ini
+// party_order): three in the party, then two in the reserve, 0 is Lang, FF none. Its ORDER menu will not move Lang; this swaps him with the
+// first reserve member, or back into the first slot. Lang's place (0-2 party, 3-4 reserve), or -1 when there is no party yet.
+int lang_place(std::uint8_t order[5]) {
+    const unsigned address = pcsettings::standalone().party_order_address;
+    if (!address || !ps2::read_ee(address, order, 5)) return -1;
+    int at = -1, members = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (order[i] > 4 && order[i] != 0xFF) return -1;  // not a party (no game loaded)
+        if (order[i] != 0xFF) ++members;
+        if (order[i] == 0) at = i;
+    }
+    return members >= 2 ? at : -1;
+}
+
+void toggle_lang() {
+    std::uint8_t order[5];
+    const int at = lang_place(order);
+    if (at < 0) return;
+    int with = 0;
+    if (at < 3) {
+        with = -1;
+        for (int i = 3; i < 5 && with < 0; ++i)
+            if (order[i] != 0xFF) with = i;
+        if (with < 0) return;  // nobody in the reserve to take his place
+    }
+    std::swap(order[at], order[with]);
+    ps2::write_ee_later(pcsettings::standalone().party_order_address, std::vector<std::uint8_t>(order, order + 5));
+    std::fprintf(stderr, "[settings] Lang %s (party order %02X %02X %02X | %02X %02X)\n", at < 3 ? "to the reserve" : "back in the party", order[0], order[1],
+                 order[2], order[3], order[4]);
+}
+
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
 #ifndef __ANDROID__
@@ -1127,6 +1159,11 @@ void player_values(quickmenu::Values &v) {
     v.always_escape = s.always_escape;
     v.exp_multiplier = s.exp_multiplier;
     v.names = party_names();
+    {
+        std::uint8_t order[5];
+        const int at = lang_place(order);
+        v.lang_party = at < 0 ? "" : at < 3 ? "In the party" : "In the reserve";
+    }
     v.name_edit = g_name_edit;
     v.texture_filter = pcsettings::kTextureFilters[s.texture_filter].label;
     if (s.renderer == pcsettings::kRendererSoftware) v.texture_filter += " (GPU required)";
@@ -1294,6 +1331,7 @@ void player_command(quickmenu::Command c, int step) {
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape,
                                   static_cast<unsigned>(s.exp_multiplier));
         break;
+    case Command::lang_party: toggle_lang(); break;
     case Command::texture_filter:
         s.texture_filter = cycle(s.texture_filter, pcsettings::kTextureFilterCount);
         break;
@@ -1592,7 +1630,7 @@ void menu_command(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
-                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
         menu_paint();
@@ -1677,7 +1715,7 @@ void menu_command(quickmenu::Command c, int step) {
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier:
+    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");

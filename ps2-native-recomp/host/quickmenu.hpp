@@ -21,6 +21,7 @@ enum class Command {
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
     resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
     exp_multiplier,
+    lang_party, // Lang in the party or in the reserve (the game's ORDER menu cannot move him)
     rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
     display_settings, graphics_settings, gameplay_settings, update_settings, update_channel, check_update, open_update_source, back,
     name_edit   // names page: the highlighted character's name is being typed (editing() is true from now on)
@@ -46,6 +47,7 @@ struct Values {
     int exp_multiplier = 1;
     // the names page: each character's name as the game has it, and the name being typed on the highlighted line
     std::vector<std::string> names;
+    std::string lang_party;  // "In the party", "In the reserve", or empty when the game has no party yet
     std::string name_edit;
     std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;

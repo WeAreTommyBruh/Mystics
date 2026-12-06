@@ -224,3 +224,16 @@ in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK"
 ("pressing VIEW and MENU buttons simultaneously"). The planting minigame and the guild board were not reached in play; their lines, written into the field menu's INFO line, came out as
 "(RB)(LB button)(A button)" and an A icon before ":OK", and the guild board's other symbols as Y and A / B icons. The LB badge (same patch
 as RB) was not seen.
+
+## G9. Lang in the reserve (host setting, no change to the game's code)
+
+The party's order is five character bytes at EE `0x3FDC9C` (standalone.ini `party_order`): the three in the party, then the two in the
+reserve (0 Lang, 1 Maya, 2 Kazan, 3 Sharon, 4 Ayne, `FF` none). The ORDER menu copies them into a working list at `0x3A5438` (one word
+each) and back (`0x1C2560`), and will not take Lang out of the party (it shows him greyed in the reserve while choosing, then refuses).
+Two code toggles tried in that menu (`0x1C27DC`, the first choice's range; `0x1C27FC`, the "slot's character is not 0" branch) did not
+change that, so Settings > Gameplay > Lang swaps the order bytes from the host instead: Lang goes to the first reserve place and the
+reserve member into his slot, or back into the first slot. The game's own ORDER menu then arranges the other members as usual.
+
+Status: TESTED headless 2026-12-06 by writing the order bytes (Maya, Sharon, Kazan | Lang, Ayne): the field menu lists Maya, Sharon and
+Kazan with their own stats; the field still walks Lang's model. Not tested: a battle with Lang in the reserve (the test saves are at
+level 90 in Hunter's Wood, where no battle starts), story scenes that may expect Lang. Experimental.

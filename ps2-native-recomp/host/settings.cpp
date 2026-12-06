@@ -410,6 +410,7 @@ bool prepare(int &argc, char **&argv) {
             g_standalone.party_name_count = std::min(v[2], 16u);
             g_standalone.party_name_chars = std::min(v[3], 31u);
         }
+        else if (name == "party_order") g_standalone.party_order_address = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "memcard") g_standalone.memcard = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;
