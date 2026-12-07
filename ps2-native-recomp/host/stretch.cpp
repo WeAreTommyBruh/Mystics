@@ -75,7 +75,7 @@ std::size_t Stretcher::pull(std::int16_t *out, std::size_t frames, double tempo)
             continue;
         }
         if (!stretching_) {
-            if (tempo >= 1.0) {  // as made
+            if (tempo == 1.0) {  // as made
                 const std::int64_t waiting = static_cast<std::int64_t>(head()) - read_;
                 const std::size_t n = static_cast<std::size_t>(std::min<std::int64_t>(waiting, static_cast<std::int64_t>(frames - done)));
                 for (std::size_t i = 0; i < n; ++i) {
@@ -90,12 +90,12 @@ std::size_t Stretcher::pull(std::int16_t *out, std::size_t frames, double tempo)
             stretching_ = true;  // start where the plain copy would go on
             cont_ = read_;
             nom_ = static_cast<double>(read_);
-        } else if (tempo >= 1.0) {  // between steps: the sound goes on by itself from cont_, which is a plain copy from there
+        } else if (tempo == 1.0) {  // between steps: the sound goes on by itself from cont_, which is a plain copy from there
             stretching_ = false;
             read_ = cont_;
             continue;
         }
-        if (!step(std::max(0.05, std::min(1.0, tempo)))) break;
+        if (!step(std::max(0.05, std::min(8.0, tempo)))) break;
     }
     publish_keep();
     return done;
@@ -221,6 +221,7 @@ constexpr double kEnter = 0.995;       // stretching starts only when it asks fo
 constexpr double kRecoveredUp = 0.03;  // a healthy producer with enough buffered sound can recover promptly
 constexpr double kSmoothUp = 0.15;     // the tempo may rise only this fast (seconds); it may fall at once
 constexpr std::size_t kFade = 96;      // 2 ms: the fade at the edges of a stretch of sound, so a start or a cut does not click
+constexpr double kFastTargetMs = 150.0;  // the speed-up: the sound kept waiting (game time)
 constexpr double kDropAbove = 500.0 * (kRate / 1000.0);  // more than this waiting: the new sound is dropped (the device stopped)
 
 }  // namespace
@@ -343,7 +344,18 @@ void SoundPipe::render(std::int16_t *out, std::size_t frames, double now, void (
             starved_ = false;
             if (playing_) fade_in_ = true;
         }
-        if (!starved_) {
+        if (!starved_ && fast_.load(std::memory_order_relaxed)) {
+            // the speed-up: as fast as the game makes the sound, faster while more than kFastTarget waiting, slower while less. The
+            // game makes it in uneven bursts at this speed, so it keeps more waiting than at 1x, and the level steers it slowly.
+            const double rate = rate_.load(std::memory_order_relaxed);
+            tempo = std::max(1.0, std::min(6.0, rate * (1.0 + (level_ms_ - kFastTargetMs) / kFastTargetMs * 0.5)));
+            if (tempo < 1.02 && !stretcher_.stretching()) tempo = 1.0;
+            made = stretcher_.pull(out, frames, tempo);
+            if (made < frames) {
+                if (made > 0) fade(out, made, false);
+                starved_ = true;
+            }
+        } else if (!starved_) {
             const double before = tempo_.load(std::memory_order_relaxed);
             tempo = choose_tempo(now, waiting_ms);
             if (tempo > before && stretcher_.stretching()) {

@@ -31,6 +31,7 @@
 #endif
 
 #include <algorithm>
+#include <functional>
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
 #include <pthread.h>
@@ -342,8 +343,10 @@ void rename_buttons() {
     std::uint8_t *ram = PS2_RAM;
     std::uint32_t done_to = 0;  // the last string changed ends here: a second "button" in it is not looked at again
     for (std::uint8_t *hit = ram + from; hit < ram + to;) {
-        hit = static_cast<std::uint8_t *>(memmem(hit, static_cast<std::size_t>(ram + to - hit), kButton, 6));
-        if (!hit) break;
+        static const std::uint8_t *const pattern = reinterpret_cast<const std::uint8_t *>(kButton);
+        static const std::boyer_moore_horspool_searcher find_button(pattern, pattern + 6);  // memmem is not in the Windows C library
+        hit = std::search(hit, ram + to, find_button);
+        if (hit == ram + to) break;
         const std::uint32_t at = static_cast<std::uint32_t>(hit - ram);
         hit += 6;
         if (at < done_to) continue;

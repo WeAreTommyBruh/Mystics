@@ -177,9 +177,11 @@ std::string g_note_text;  // not empty while the note is up
 Uint32 g_note_until = 0;
 bool g_start_note = false;
 // Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
-// the sound (which is cut short when it runs ahead) and only every g_speedup-th picture is shown, so the screen's refresh cannot hold
-// it to 1x. 1: off. How fast it really goes is what the PC can draw (KNOWN_ISSUES: about 2.5 to 3x on the RX 5600 XT).
+// the sound (which plays faster, host/stretch.hpp) and a picture is shown only once about a refresh of the screen has gone by
+// (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off. How fast it really goes is what the PC can draw (KNOWN_ISSUES:
+// about 2 to 3x on the RX 5600 XT); showing every g_speedup-th picture then gave fewer, uneven pictures (27 a second at 4x resolution).
 std::atomic<int> g_speedup{1};  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
+std::atomic<std::uint64_t> g_speedup_gap{0};  // performance counter ticks between shown pictures while the speed-up is on
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
 std::uint64_t g_script_extra = 0;  // the pad script's clock goes on while the menu is open (the game's frames stand still)
 
@@ -1020,10 +1022,20 @@ void window_pixels(int &w, int &h) {
 
 void menu_paint(bool show_again);
 
+// The time between shown pictures while the speed-up is on: one refresh of the window's screen, halved until it is 90 Hz or less (a
+// 144 Hz screen gets 72 pictures a second), and 10% short so a frame that comes a little early still counts. From the window thread.
+void note_speedup_gap() {
+    SDL_DisplayMode mode{};
+    double hz = g_window && SDL_GetWindowDisplayMode(g_window, &mode) == 0 && mode.refresh_rate > 0 ? mode.refresh_rate : 60.0;
+    while (hz > 90.0) hz /= 2.0;
+    g_speedup_gap.store(static_cast<std::uint64_t>(static_cast<double>(SDL_GetPerformanceFrequency()) / hz * 0.9), std::memory_order_relaxed);
+}
+
 void toggle_speedup() {
     const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : pcsettings::current().speedup;
+    note_speedup_gap();
     g_speedup.store(speed, std::memory_order_relaxed);
-    if (g_pipe) g_pipe->flush();  // no burst of fast-forwarded sound after it, no gap in the sound before it
+    if (g_pipe && speed <= 1) g_pipe->flush();  // no fast-forwarded sound left over after it
     g_note_text = speed > 1 ? "Speed-up " + std::to_string(speed) + "x" : "Normal speed";
     g_note_until = SDL_GetTicks() + 1500;
     menu_paint(false);
@@ -2034,9 +2046,18 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
     SDL_RenderPresent(g_renderer);
 }
 
+// Emulation thread, once or twice per frame (the same answer for one frame).
 bool shown_this_frame() {
-    const int speed = g_speedup.load(std::memory_order_relaxed);
-    return speed <= 1 || ps2::frames_run() % static_cast<std::uint64_t>(speed) == 0;
+    if (g_speedup.load(std::memory_order_relaxed) <= 1) return true;
+    static std::uint64_t asked = ~0ull, shown_at = 0;
+    static bool answer = true;
+    const std::uint64_t frame = ps2::frames_run();
+    if (frame == asked) return answer;
+    asked = frame;
+    const std::uint64_t now = SDL_GetPerformanceCounter();
+    answer = now - shown_at >= g_speedup_gap.load(std::memory_order_relaxed);
+    if (answer) shown_at = now;
+    return answer;
 }
 
 void present() {
@@ -2107,9 +2128,14 @@ void pace() {
         } else {
             g_last = now;  // the PC cannot keep this speed: as fast as it goes, without rushing to catch up
         }
-        if (g_audio && g_pipe->queued_ms() > 3.0 * kSteerMs) g_pipe->flush();
+        if (g_audio) {
+            g_pipe->set_fast(true);  // the sound plays as fast as the game makes it, without a change of pitch
+            g_pipe->frame(audio_seconds());  // how fast the game makes sound sets how fast it is played
+            if (g_pipe->queued_ms() > 6.0 * kSteerMs) g_pipe->flush();  // the sound cannot keep up even played faster
+        }
         return;
     }
+    if (g_audio) g_pipe->set_fast(false);
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
         g_pipe->frame(audio_seconds());
@@ -2586,7 +2612,10 @@ bool open_window(bool fullscreen) {
         update_display_aspect();
     }
     // PS2_SPEEDUP=2..4: start with the speed-up on at that speed (for measuring it; the player uses F3 / R3)
-    if (const int speed = std::atoi(ps2::os::env("PS2_SPEEDUP").c_str()); speed >= 2 && speed <= 4) g_speedup.store(speed, std::memory_order_relaxed);
+    if (const int speed = std::atoi(ps2::os::env("PS2_SPEEDUP").c_str()); speed >= 2 && speed <= 4) {
+        note_speedup_gap();
+        g_speedup.store(speed, std::memory_order_relaxed);
+    }
 #ifdef _WIN32
     SDL_SysWMinfo wm_info;
     SDL_VERSION(&wm_info.version);

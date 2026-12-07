@@ -4,7 +4,8 @@
 //   /tmp/ps2-stretch-test
 //
 // Part 1 feeds known signals through the Stretcher: at tempo 1 the samples come out bit for bit as they went in; at ratios 1.5, 2,
-// 3 (and 5, the cap) the output is continuous (no click, no hole), has the right length and the same pitch.
+// 3 (and 5, the cap), and squeezed to 0.5 and 0.25 for the speed-up, the output is continuous (no click, no hole), has the right length
+// and the same pitch.
 // Part 2 (further down) runs the whole SoundPipe in virtual time against a pretend game that makes its sound in bursts.
 #include <algorithm>
 #include <cmath>
@@ -182,7 +183,7 @@ void test_ratio(const char *name, const Frames &in, double hz, double ratio, boo
     const Run run = run_stretcher(in, tempo);
     const double expected = (static_cast<double>(in.size() / 2) - (Stretcher::kSeek + Stretcher::kHop)) * ratio;  // the last step needs its search range in the input
     const double got = static_cast<double>(run.out.size() / 2);
-    check(std::fabs(got - expected) < Stretcher::kHop + 1024, fmt("length: %.0f frames for %.0f expected (ratio %.1f)", got, expected, ratio).c_str(), name);
+    check(std::fabs(got - expected) < Stretcher::kHop + 1024, fmt("length: %.0f frames for %.0f expected (ratio %.2f)", got, expected, ratio).c_str(), name);
     check(run.starved == 0, "no block came back short while there was input", fmt("%.0f short blocks", run.starved));
     if (pitch_check) {
         const std::size_t from = run.out.size() / 4 / 2;  // somewhere in the middle
@@ -675,8 +676,8 @@ int main(int argc, char **argv) {
     if (!only_sim) {
         test_identity();
         const Frames tone = sine(440, 48000 * 12), melody = note(220, 48000 * 12), hiss = noise(48000 * 12, 11);
-        for (const double ratio : {1.5, 2.0, 3.0, 5.0}) {
-            std::printf("ratio %.1f\n", ratio);
+        for (const double ratio : {1.5, 2.0, 3.0, 5.0, 0.5, 0.25}) {  // below 1: squeezed (the speed-up)
+            std::printf("ratio %.2f\n", ratio);
             test_ratio("sine 440 Hz", tone, 440, ratio);
             test_ratio("note 220 Hz with harmonics and vibrato", melody, 220, ratio);
             test_ratio("noise", hiss, 0, ratio, false);

@@ -1,4 +1,5 @@
-// Time stretching for the game's sound (48000 Hz, 16-bit, stereo, interleaved) when the game runs slower than real time.
+// Time stretching for the game's sound (48000 Hz, 16-bit, stereo, interleaved) when the game runs slower than real time, and squeezing
+// while the speed-up runs it faster.
 //
 // Stretcher: waveform-similarity overlap-add (WSOLA, Verhelst and Roelands, ICASSP 1993) written from that description. It plays
 // the sound slower without lowering its pitch: the input is read at a nominal position that advances `tempo` input frames per
@@ -35,7 +36,7 @@ public:
 
     // Consumer thread from here on.
     // Writes up to `frames` frames; fewer only when the input ran short. tempo is the input consumed per output frame: 1 (or more)
-    // copies, below 1 stretches by 1 / tempo. Smallest tempo: 0.05.
+    // copies, below 1 stretches by 1 / tempo, above 1 squeezes (the speed-up). Smallest tempo: 0.05, largest 8.
     std::size_t pull(std::int16_t *out, std::size_t frames, double tempo);
     // Drops everything waiting and starts again at the newest frame.
     void flush();
@@ -116,6 +117,8 @@ public:
     double tempo() const { return tempo_.load(std::memory_order_relaxed); }
     // Drop what is waiting (a state was loaded); the device thread does it before its next block.
     void flush() { flush_.store(true, std::memory_order_relaxed); }
+    // The speed-up is on: the sound is played as fast as the game makes it (tempo above 1, same pitch) instead of stretched.
+    void set_fast(bool on) { fast_.store(on, std::memory_order_relaxed); }
 
     // ---- device thread. Fills `frames` frames. `overlay` (may be null) is applied to the whole block, before the taps see it.
     void render(std::int16_t *out, std::size_t frames, double now, void (*overlay)(std::int16_t *, std::size_t) = nullptr);
@@ -136,7 +139,7 @@ private:
 
     PipeConfig config_;
     Stretcher stretcher_;
-    std::atomic<bool> flush_{false};
+    std::atomic<bool> flush_{false}, fast_{false};
     std::atomic<double> position_{0.0}, tempo_{1.0}, last_push_{-1.0};
     std::atomic<double> device_block_ms_{0.0};  // callback granularity, for recovery headroom
     std::atomic<double> rate_{1.0}, frame_gap_{0.0};  // from the emulation thread: speed of the game, longest recent frame (seconds)

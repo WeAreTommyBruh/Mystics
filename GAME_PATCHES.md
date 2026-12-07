@@ -235,5 +235,11 @@ change that, so Settings > Gameplay > Lang swaps the order bytes from the host i
 reserve member into his slot, or back into the first slot. The game's own ORDER menu then arranges the other members as usual.
 
 Status: TESTED headless 2026-12-06 by writing the order bytes (Maya, Sharon, Kazan | Lang, Ayne): the field menu lists Maya, Sharon and
-Kazan with their own stats; the field still walks Lang's model. Not tested: a battle with Lang in the reserve (the test saves are at
-level 90 in Hunter's Wood, where no battle starts), story scenes that may expect Lang. Experimental.
+Kazan with their own stats; the field still walks Lang's model (the original game only ever walks Lang).
+
+Battle TESTED headless 2026-12-07 (Hunter's Wood state from the 4th save, order Maya, Kazan, Ayne | Lang, Sharon): a random battle
+started with those three, each took turns, and after the win the party went back to the field with the order bytes unchanged. EXP went
+only to the member still standing (Kazan +53,664; Maya and Ayne were knocked out), which is the game's own rule. The roaming encounter's
+party check (`0x24F190`) loops over the three party bytes and ORs each member's accessory flags at `0x3FB7B0 + id*0x48 + 0x1C`: Sharon's
+`0x2` there is why the level-90 save met no battles before, not Lang. Not tested: story scenes and scripted battles that may expect Lang.
+Experimental.
