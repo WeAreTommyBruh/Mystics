@@ -100,6 +100,9 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
 bool read_ee(std::uint32_t address, void *out, std::size_t size);
 // Writes bytes into EE RAM at the next vertical blank: the host thread asks, the game's thread writes.
 void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes);
+// Writes bytes into EE RAM at every vertical blank from now on (a loaded state gets them back at once): text of the host's that a code
+// toggle points the game at, and the toggle's switch.
+void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes);
 
 struct ThreadContext {
     Reg128 r[32];

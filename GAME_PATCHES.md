@@ -237,7 +237,12 @@ reserve member into his slot, or back into the first slot. The game's own ORDER 
 Status: TESTED headless 2026-12-06 by writing the order bytes (Maya, Sharon, Kazan | Lang, Ayne): the field menu lists Maya, Sharon and
 Kazan with their own stats; the field still walks Lang's model (the original game only ever walks Lang).
 The settings row reads "Lang (experimental)", and while it is chosen the line under the menu warns that Lang out of the party can
-break the game.
+break the game. The game's own ORDER screen says it too: its help line, "Change party order", is loaded from `0x4467D8` by
+`lui a1,0x44` / `addiu a1,a1,0x67D8` at `0x1BA828` with no room to grow, so a code toggle loads `0x8100` instead (`ori a1,zero,0x8100`)
+while the halfword at `0x1001E` is 1. The host keeps "Change party order (Lang: experimental)" at `0x8100` and the 1 at `0x1001E` with
+`ps2::keep_ee`, written at every vertical blank (standalone.ini `order_help = 8100,1001E`). TESTED headless 2026-12-07 with both
+written into a Hunter's Wood state: the field menu's help with ORDER chosen and the ORDER screen's HELP box show the longer line; with
+the flag 0 the original line is back.
 
 Battle TESTED headless 2026-12-07 (Hunter's Wood state from the 4th save, order Maya, Kazan, Ayne | Lang, Sharon): a random battle
 started with those three, each took turns, and after the win the party went back to the field with the order bytes unchanged. EXP went

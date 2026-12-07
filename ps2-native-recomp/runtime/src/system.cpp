@@ -140,10 +140,13 @@ void write_gameplay_assists() {
 std::mutex g_ee_writes_lock;
 std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> g_ee_writes;
 
+std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> g_ee_kept;  // keep_ee's, under the same lock
+
 void write_ee_requests() {
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
-    for (const auto &[address, bytes] : g_ee_writes)
-        if (address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
+    for (const auto *list : {&g_ee_writes, &g_ee_kept})
+        for (const auto &[address, bytes] : *list)
+            if (address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
     g_ee_writes.clear();
 }
 
@@ -682,6 +685,11 @@ bool read_ee(std::uint32_t address, void *out, std::size_t size) {
 void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes) {
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
     g_ee_writes.emplace_back(address & 0x1FFFFFFFu, std::move(bytes));
+}
+
+void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes) {
+    std::lock_guard<std::mutex> hold(g_ee_writes_lock);
+    g_ee_kept.emplace_back(address & 0x1FFFFFFFu, std::move(bytes));
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
