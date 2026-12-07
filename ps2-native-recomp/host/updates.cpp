@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <optional>
 #include <regex>
 #include <string_view>
@@ -71,6 +72,9 @@ bool commit_id(std::string_view value) {
 const char *source_page(bool dev) { return dev ? kDevPage : kReleasePage; }
 
 Result check(bool dev, const std::string &installed_tag, const std::string &installed_commit) {
+    // RecompLauncher (recomplauncher.json) installs every release and builds it again: no check of our own while it starts the game
+    if (const char *launcher = std::getenv("RECOMPLAUNCHER"); launcher && std::string_view(launcher) == "1")
+        return {"Updated by RecompLauncher"};
     const std::string command = dev ? std::string(kCommitCommand) + "main" : kStableCommand;
     const std::string response = request(command.c_str());
     if (dev) {

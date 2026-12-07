@@ -6,6 +6,9 @@ rem   build-windows.bat "D:\Legaia 2.iso"
 rem
 rem Installs what the build needs with winget the first time (llvm-mingw, CMake, Ninja, Python, Git for Windows, 7-Zip),
 rem then runs build.sh in Git Bash. When it is done, Legaia2.exe is in this folder; your disc image stays in disc\.
+rem
+rem   build-windows.bat --prepare "D:\Legaia 2.iso"   RecompLauncher's setup step (recomplauncher.json). Under RecompLauncher
+rem   (RECOMPLAUNCHER=1) it installs nothing and never waits for a key: a missing tool is named, and the player installs it.
 setlocal
 cd /d "%~dp0"
 
@@ -21,6 +24,11 @@ where winget >nul 2>nul || (
 )
 for %%T in (MartinStorsjo.LLVM-MinGW.UCRT Kitware.CMake Ninja-build.Ninja Python.Python.3.12 Git.Git 7zip.7zip) do (
   winget list --id %%T -e --accept-source-agreements >nul 2>nul || (
+    if defined RECOMPLAUNCHER (
+      echo Missing: %%T ^(the build needs it^).
+      echo Double-click build-windows.bat in the game's folder once to install what the build needs, then press Set Up again.
+      goto :fail
+    )
     echo == installing %%T
     winget install --id %%T -e --accept-package-agreements --accept-source-agreements || (
       echo winget could not install %%T
@@ -43,11 +51,11 @@ if not defined BASH (
 if errorlevel 1 goto :fail
 echo.
 echo Done: start Legaia2.exe in this folder.
-pause
+if not defined RECOMPLAUNCHER pause
 exit /b 0
 
 :fail
 echo.
 echo The build did not finish.
-pause
+if not defined RECOMPLAUNCHER pause
 exit /b 1

@@ -4,6 +4,8 @@
 #   ./build.sh                 # uses the disc image you put in disc/
 #   ./build.sh path/to.iso     # or names one
 #   ./build.sh --windows       # (Linux) also cross-builds Legaia2.exe from the same translation
+#   ./build.sh --prepare path/to.iso   # RecompLauncher's setup step (recomplauncher.json): prints progress lines, and does
+#                                      # nothing when this source is already built
 #
 # Uses the user's own disc image; nothing from the game is shipped. Steps:
 #   1. builds SDL2 into deps/ if missing (Linux, no root needed)
@@ -18,10 +20,11 @@ R="$ROOT/ps2-native-recomp"
 windows_host=0
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows_host=1 ;; esac
 
-ISO="" cross=0 opts=()
+ISO="" cross=0 prepare=0 opts=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --windows) cross=1 ;;
+    --prepare) prepare=1 ;;
     -*) opts+=("$1") ;;
     *) if [ -z "$ISO" ] && [ -f "$1" ]; then ISO="$1"; else opts+=("$1"); fi ;;
   esac
@@ -32,12 +35,48 @@ if [ -z "$ISO" ]; then
 fi
 [ -n "$ISO" ] || { echo "No disc image found: put the .iso of your own Legaia 2: Duel Saga (USA) disc in $ROOT/disc/" >&2; exit 1; }
 [ $cross = 0 ] || [ $windows_host = 0 ] || { echo "--windows is for Linux; on Windows, build-windows.bat builds Legaia2.exe" >&2; exit 2; }
+# --prepare: the launcher shows "progress <0 to 1> <text>" lines under its setup step
+progress() { [ $prepare = 0 ] || echo "progress $1 $2"; }
+
+# Git checkouts and git archive source packages both carry their source identity.
+source_commit=
+source_tag=
+if [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)" = "$ROOT" ]; then
+  source_commit=$(git -C "$ROOT" rev-parse HEAD)
+  source_tag=$(git -C "$ROOT" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)
+else
+  source_commit=$(sed -n '1p' "$ROOT/port/source-version.txt")
+  source_tag=$(sed -nE '2s/.*tag: (v[0-9]+([.][0-9]+){1,2})(,.*)?$/\1/p' "$ROOT/port/source-version.txt")
+fi
+
+# --prepare keeps the source it built in build-version.txt (in RecompLauncher's data folder), written only once the game is in
+# place: the same source already built is not built again, and a build that was cut short never looks finished
+built_marker="${RECOMPLAUNCHER_DATA:-$ROOT/analysis}/build-version.txt"
+if [ $prepare = 1 ]; then
+  game_exe="$ROOT/Legaia2"
+  [ $windows_host = 0 ] || game_exe="$ROOT/Legaia2.exe"
+  if [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] && [ -f "$game_exe" ] && [ "$(cat "$built_marker" 2> /dev/null)" = "$source_commit" ]; then
+    progress 1 "Already built"
+    exit 0
+  fi
+  rm -f "$built_marker"
+  if [ $windows_host = 0 ]; then
+    missing=()
+    for tool in clang clang++ gcc g++ cmake ninja python3 curl 7z; do command -v "$tool" > /dev/null 2>&1 || missing+=("$tool"); done
+    if [ ${#missing[@]} -gt 0 ]; then
+      echo "Missing: ${missing[*]} (the build needs them)."
+      echo "Install them as the README says (How to Setup > Linux), then press Set Up again: https://github.com/WeAreTommyBruh/Mystics#linux"
+      exit 1
+    fi
+  fi
+fi
 
 [ -f "$R/scripts/port.sh" ] || {
   echo "ps2-native-recomp/ is missing or incomplete: did the clone/checkout come through fully?" >&2
   exit 1
 }
 
+progress 0.02 "Getting SDL2 ready"
 if [ $windows_host = 0 ]; then
   . "$ROOT/env.sh"
   if [ ! -f "$ROOT/deps/sdl2/lib/cmake/SDL2/SDL2Config.cmake" ]; then
@@ -53,6 +92,7 @@ if [ $windows_host = 0 ]; then
 fi
 
 mkdir -p "$ROOT/analysis"
+progress 0.05 "Translating and compiling the game from your disc (10 to 30 minutes)"
 ( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
   | tee "$ROOT/analysis/port-latest.log"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
@@ -61,6 +101,7 @@ mkdir -p "$ROOT/analysis"
 # wgpu-native are fetched by fetch_win_cross.sh, each checked against a pinned SHA-256. No AVX2: the program is meant to run
 # on other PCs than the one that built it (PS2_AVX2=1 adds it).
 if [ $cross = 1 ]; then
+  progress 0.9 "Building Legaia2.exe"
   sh "$R/scripts/fetch_win_cross.sh" > /dev/null
   flags="-ffp-contract=off"
   [ "${PS2_AVX2:-0}" = 1 ] && flags="-mavx2 $flags"
@@ -97,17 +138,8 @@ install_game() {  # $1 = linux|windows, $2 = build folder
   fi
   echo "game program: $ROOT/$exe"
 }
+progress 0.97 "Putting the game in place"
 cp "$ROOT/port/standalone.ini" "$ROOT/standalone.ini"
-# Git checkouts and git archive source packages both carry their source identity.
-source_commit=
-source_tag=
-if [ "$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null || true)" = "$ROOT" ]; then
-  source_commit=$(git -C "$ROOT" rev-parse HEAD)
-  source_tag=$(git -C "$ROOT" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)
-else
-  source_commit=$(sed -n '1p' "$ROOT/port/source-version.txt")
-  source_tag=$(sed -nE '2s/.*tag: (v[0-9]+([.][0-9]+){1,2})(,.*)?$/\1/p' "$ROOT/port/source-version.txt")
-fi
 if [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]; then
   printf '\nsource_commit = %s\n' "$source_commit" >> "$ROOT/standalone.ini"
 fi
@@ -124,4 +156,9 @@ cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$ROOT/LICENSES/SDL2-zlib.txt" 2> /
 cp "$ROOT"/port/licenses/*.txt "$ROOT/LICENSES/"
 if [ $windows_host = 1 ]; then install_game windows "$R/build/native-legaia2"; else install_game linux "$R/build/native-legaia2"; fi
 [ $cross = 0 ] || install_game windows "$R/build/win-legaia2"
+if [ $prepare = 1 ]; then
+  mkdir -p "$(dirname "$built_marker")"
+  echo "$source_commit" > "$built_marker"
+  progress 1 "Built"
+fi
 echo "Done. Start the game with $([ $windows_host = 1 ] && echo Legaia2.exe || echo ./Legaia2) in $ROOT (your disc image stays in disc/)."
