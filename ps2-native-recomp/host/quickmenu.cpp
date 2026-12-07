@@ -246,7 +246,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
-    case Command::lang_party: return {"Lang", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
+    case Command::lang_party: return {"Lang (experimental)", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
     case Command::rename: return {"Rename characters >", ""};
     case Command::texture_filter: return {"3D texture filtering", v.texture_filter};
     case Command::hd_textures: return {"HD textures", v.hd_textures};
@@ -622,7 +622,12 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     y += gap * s;
     c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
     y += 6 * s;
-    c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
+    // the Lang entry (GAME_PATCHES G9) is chosen: a warning takes the controller's line, the game's story expects Lang in the party
+    static const std::string kLangWarning = "Experimental: Lang out of the party can break the game";
+    if (page_ == Page::gameplay && command(selected_) == Command::lang_party)
+        c.shaded((pad + bar_pad) * s, y, s, kLangWarning.substr(0, static_cast<std::size_t>(chars)), t.title);
+    else
+        c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
     y += 12 * s;
     c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
 }

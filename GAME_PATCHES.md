@@ -236,6 +236,8 @@ reserve member into his slot, or back into the first slot. The game's own ORDER 
 
 Status: TESTED headless 2026-12-06 by writing the order bytes (Maya, Sharon, Kazan | Lang, Ayne): the field menu lists Maya, Sharon and
 Kazan with their own stats; the field still walks Lang's model (the original game only ever walks Lang).
+The settings row reads "Lang (experimental)", and while it is chosen the line under the menu warns that Lang out of the party can
+break the game.
 
 Battle TESTED headless 2026-12-07 (Hunter's Wood state from the 4th save, order Maya, Kazan, Ayne | Lang, Sharon): a random battle
 started with those three, each took turns, and after the win the party went back to the field with the order bytes unchanged. EXP went
