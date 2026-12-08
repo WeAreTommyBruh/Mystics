@@ -140,22 +140,6 @@ battle and the Avalon fight. The load is translated as `addiu v1,zero,1` (0x2403
 
 Status: TESTED headless 2026-11-29: Avalon's name box shows its HP bar; a normal battle's Select Enemy screen is unchanged.
 
-## T1. SETTINGS on the title screen (runtime display and input, no change to the game's code)
-
-The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, drawn as textured triangles from one 1024-wide texture that also holds
-PRESS START BUTTON: rows of 32 texels (V 32 PRESS START BUTTON, 96 NEW GAME, 160 CONTINUE, 224 the cursor), drawn 16 lines high in
-the 224-line fields. The title's state word 0x422F7C is 100 while it fades in, 101 at "press start", 102 while the menu is up and 0 once
-an entry is chosen. With `title_extra` and `title_extra_text` in standalone.ini the GS (gs.cpp `titlemenu`) notes where the rows and
-cursor are drawn, moves them up half a row (the copyright text starts right below CONTINUE) and draws a third row, SETTINGS, from the
-same texture's letters (S E T from PRESS START, I N from CONTINUE, G from GAME), with the game's vertex colours. Down on CONTINUE selects
-it: the game does not get that press (each held button is kept from it until let go), its cursor is drawn on SETTINGS instead (in the
-game cursor's own blinking colour); Up or Circle goes back, Cross or Start opens the settings menu (system.cpp `title`). The game's own
-cursor index is not in main memory, so the row follows where the game draws its cursor.
-
-Status: TESTED headless 2026-11-29, anti-blur off and on, 4:3 and 16:9 with the wide UI: SETTINGS in the game's letters and size,
-evenly spaced under CONTINUE and above the copyright; Down from CONTINUE puts the cursor on it, Up returns to CONTINUE and a second Up to
-NEW GAME; Cross and Start on SETTINGS leave the menu up (state stays 102). Opening the settings menu needs the window (host side).
-
 ## G3. Random encounters (live setting, on by default)
 
 The field update checks for a roaming encounter at `0x002BC7FC` and enters battle setup only when the result is 1. With Random encounters off, the toggle at `0x002BC804` sets the copied result to 0 so the field update takes its ordinary movement path. Scripted battle entry points are separate.
@@ -179,51 +163,6 @@ Verified on Linux with the same Avalon boss save state at 1x and 3x. The results
 ## G6. Rename characters (Settings page)
 
 The name entry the game shows when a character joins allows 6 letters and writes the name into the character's record at +0x1AC (Lang's at `0x3FDE54`). Settings > Gameplay > Rename characters reads each name from there (`party_names` in `port/standalone.ini`) and writes the new one with zeros after it at the next vertical blank. The name is then part of the record and is saved with the game. Typed names use the ASCII letters, digits and symbols that the game's own name grid also has.
-
-## G7. Freecam (host feature with one code toggle)
-
-The camera struct is at EE `0x41C7C0` (eye position, orientation matrix at `+0x40`). `0x154398` builds the view matrix at `+0x80` (`0x41C840`: three
-rotation rows, position row at `0x41C870`) and the scene function copies it to the scratchpad at `0x2B0588` (`addiu a1,s0,0x80` then `jal 0x18EAD8`).
-Writing the main-RAM matrix does nothing, because the game rebuilds it every frame, and the scratchpad matrices at `0x70003D80` are temporaries.
-`port/legaia2.toggles` replaces `0x2B0588` by `ori a1,zero,0x8000` while the halfword at `0x1001C` is 1. The host (`freecam_update`, window.cpp)
-then writes the game's view moved by a position offset and turned by yaw and pitch (row-vector convention, p' = (p - d) Q) into `0x8000` each frame.
-F6, or L1 + R1 + L3, turns the look-around camera on and off: the right stick or I J K L swing the view around the player (pivot: the camera struct's distance at `0x41C890`) and keep it there; the game keeps its pad otherwise.
-
-Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
-a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
-
-## G8. Xbox button icons and button names (runtime option, no change to the game's code)
-
-Settings > Display > Button icons = Xbox (`PS2_PAD_ICONS=xbox`, next start). Read at the first upload, not when the program loads (a
-standalone game sets it from its settings after that).
-
-Icons. Legaia 2 writes the face buttons into its text as Shift-JIS symbols (`81 9B`, `81 A2`, ...) and draws them, like its other button
-badges, from 8-bit atlases (TBW 8, uploaded from their left edge). The runtime (`padicons` in runtime/src/gs/gs.cpp) holds each upload of
-at least 150 texels' width to TBP `0x3340` or `0x3940` until it is whole, recognises what it holds by a few texels, and repaints it with
-the atlas's own palette before either renderer sees it:
-- `0x3340`, the battle and world-map icons (CLUT `0x3F28`). Face buttons on dark discs at x 2-93, y 194-213 (disc edges: index `0xC8` at
-  x 2, 21, 26, 45, 51, 70, 74, 93 of row 203): each symbol (indices `0xCF`-`0xE0`) is painted out in the disc's grey `0xCE` and gets a
-  letter, X blue (195) on the square, Y yellow (25) on the triangle, B red (`0xD9`) on the circle, A green (237) on the cross. The L1 and R1
-  badges (white `0xA9` on blue `0x9F`, rows 110-119): the 1 at x 32-37 and 69-74 becomes a B (LB, RB). Both are drawn half as high as
-  they are, so the letters are made of rows two texels high.
-- `0x3940`, the camp's atlas (CLUT `0x3F48`): the grey SELECT badge (x 98-145, y 160-170, letters `0x1A` on `0x1C`) reads VIEW.
-
-Names. The game names buttons in words in its executable and in story and minigame text it loads (some compressed on the disc: event
-skipping "press the SELECT and START buttons", the planting minigame's "(R1 button)" and "(X button)", "the L2 and R2 buttons", the slot
-machine). So the runtime (`rename_buttons` in runtime/src/system.cpp) changes the text where it is read: at each vertical blank four
-megabytes of main memory are searched (all of it every 8 frames) for zero-terminated strings with a lowercase "button" (the battle's
-capital "BUTTON TO SELECT" banners are left alone), and in them the whole words SELECT, START, L1, R1, L2, R2 and "X button" become VIEW,
-MENU, LB, RB, LT, RT and "A button"; the guild board's plain multiplication sign before ":CONFIRM" (`81 7E`) becomes the Cross icon code
-(`81 9B`, drawn as A). A string keeps its length; what a shorter word leaves becomes spaces before its end.
-
-`PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
-
-Status: TESTED 2026-12-05/06. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
-("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP), field menu INFO through the memory search; a state taken
-in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK", both "LT//RT buttons" lines and a loaded story line
-("pressing VIEW and MENU buttons simultaneously"). The planting minigame and the guild board were not reached in play; their lines, written into the field menu's INFO line, came out as
-"(RB)(LB button)(A button)" and an A icon before ":OK", and the guild board's other symbols as Y and A / B icons. The LB badge (same patch
-as RB) was not seen.
 
 ## G9. Lang in the reserve (host setting and ORDER menu toggles)
 

@@ -10,8 +10,7 @@ Starting
 2. Put it in the disc/ folder next to this program (or drop it onto the program once).
 3. Start Legaia2. The game starts directly at its own boot screens.
 
-Settings (F1, or hold Select and press Start / Guide on a controller, or SETTINGS under
-NEW GAME / CONTINUE on the title screen)
+Settings (F1, or hold Select and press Start / Guide on a controller)
 ------------------------------------------------------------------
   Display settings holds Resolution, Aspect ratio, Display and VSync. Graphics holds
   the renderer and picture filters. Gameplay holds Speed-up and gameplay options.
@@ -21,7 +20,7 @@ NEW GAME / CONTINUE on the title screen)
                   lines, as the game draws half-height frames); higher settings show that
                   picture scaled to the screen.
   Aspect ratio    Fill window (default: the picture takes your window's or screen's own
-                  shape, no black sides), 16:9, or 4:3. In the first two the 3D view widens
+                  shape, no black sides), 21:9, 16:9, or 4:3. In all but 4:3 the 3D view widens
                   (more of the scene, nothing stretched) and text, windows, menus and the HUD
                   keep their own shape; bars across the top or bottom of the screen and
                   bars that run out at its edge still reach it.
@@ -48,9 +47,10 @@ NEW GAME / CONTINUE on the title screen)
                   on the GPU compute renderer. Applies at the next start.
   Volume
   Speed-up        2x, 3x or 4x: how fast F3 (or clicking the right stick, R3, on a controller)
-                  runs the game while it is on; press it again for normal speed. The real
-                  speed is what your PC can draw (about 2.5-3x on a Radeon RX 5600 XT); the
-                  sound is cut short while it is on.
+                  runs the game while it is on; press it again for normal speed. A PC that
+                  cannot keep the chosen speed holds a lower one; the sound plays faster too.
+  Lang            (Gameplay, experimental) puts Lang in the reserve or back in the party.
+                  Lang out of the party can break the game: keep a backup save.
   Keyboard and mouse controls   change any key
 Changes are saved in userdata/settings.ini. Options marked for the next start apply after restarting.
 

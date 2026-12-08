@@ -1,6 +1,8 @@
 # Mystics
 Mystics is a fan-project static recomp of Legaia 2: Duel Saga made with [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp). This translates the compiled code of legaia 2 to C++. This is separate from the soon-to-be-deprecated [Legaia2-Decomp](https://github.com/WeAreTommyBruh/Legaia2-Decomp) (More details on that soon). This is for now an early community playtest so expect bugs.
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 - Screenshots of game running on debian 13.
 ![image](legaia2_collage_2.png)
 
@@ -27,36 +29,22 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
-### Android (experimental, not yet tested on a phone)
-Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
-```bash
-ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
-```
-This makes `Mystics-arm64.apk`. Install it on a 64-bit phone with Android 9 or newer and Vulkan. The first time you open the app, tap **Choose disc image**, pick your `.iso` and wait for the copy to finish, then tap **Continue**. The app checks that it is the right disc. After that, the app goes straight to the game.
-- On-screen controls: D-pad (also moves the left stick), the four face buttons, L1/L2/R1/R2, Select, Start and Menu (Settings). A game controller hides them until you touch the screen again.
-- It starts at the console's own resolution (Settings → Display → "Native (fastest)") for weaker phones.
-- Leaving the app pauses the game and saves the memory card.
-- Like the PC build, the APK holds the game's own code: dont share it.
+### RecompLauncher
+[RecompLauncher](https://recomplauncher.com) can do these steps for you, using `recomplauncher.json`: pick your `.iso` and it runs the build script (`--prepare`), then starts the game with your disc. The build tools still have to be installed first: on Linux the `apt` line above, on Windows run `build-windows.bat` yourself once. Under RecompLauncher the game's own update check is off, because the launcher brings the new releases. Settings and saves stay in `userdata/`.
 
 ## Checking for updates
 
 The Windows and Linux builds check GitHub at startup. Open **F1 → Updates** to check again or change the saved **Update channel**.
-**Stable** checks published releases. **Dev build** follows the latest source on `main` and shows when it differs from your build.
+**Stable** checks published releases. **Preview** follows the latest source on `main` and shows when it differs from your build.
 Use **Open source page** to get the selected source and rebuild with your disc. The checker uses `curl`.
 
 ## Gameplay settings
 
 Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
 
-**Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu, story and minigame text names VIEW, MENU, LB, RB, LT, RT and A instead of SELECT, START, L1, R1, L2, R2 and X. It takes effect the next time the game starts.
-
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
-
-## Mods
-
-Mystics loads enabled texture replacements and EE data patches from `userdata/mods/`. See the [modding guide](docs/MODDING.md) to install or make a mod.
 
 ## HD texture packs
 

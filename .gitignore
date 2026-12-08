@@ -29,8 +29,6 @@
 *.jpeg
 *.gif
 !/legaia2_collage*.png
-# the Android app icon (drawn for this project, not from the game): build-apk.sh needs it
-!/port/android/res/mipmap-xxxhdpi/ic_launcher.png
 *.webp
 *.bmp
 *.mp4
@@ -51,9 +49,6 @@
 /deps/
 /ps2-native-recomp/third_party/wgpu-native/
 /ps2-native-recomp/third_party/wgpu-native-win/
-/ps2-native-recomp/third_party/wgpu-native-android-aarch64/
-# the Android build holds code translated from the game (port/android/build-apk.sh): never committed or uploaded
-/Mystics-*.apk
 /ps2-native-recomp/third_party/llvm-mingw/
 /ps2-native-recomp/third_party/sdl2/
 /ps2-native-recomp/third_party/dxc/

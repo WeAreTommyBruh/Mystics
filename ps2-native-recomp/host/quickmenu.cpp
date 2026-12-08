@@ -120,7 +120,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::update_settings,
 #endif
                                        Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
@@ -569,7 +569,7 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    const char *title = "Settings - Dev build";
+    const char *title = "Settings";
     switch (page_) {
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;
@@ -710,18 +710,17 @@ void draw_text(Picture &picture, int x, int y, int scale, const std::string &lin
 
 namespace quickmenu {
 
-bool draw_hint_bar(int window_width, int window_height, int style, int freecam_mode, Picture &out) {
+bool draw_hint_bar(int window_width, int window_height, int style, int mode, Picture &out) {
     static int last_w = 0, last_h = 0, last_style = -1, last_mode = -1;
-    if (out.width == window_width && out.height == window_height && last_style == style && last_mode == freecam_mode && last_w == window_width && last_h == window_height)
+    if (out.width == window_width && out.height == window_height && last_style == style && last_mode == mode && last_w == window_width && last_h == window_height)
         return false;
     last_w = window_width;
     last_h = window_height;
     last_style = style;
-    last_mode = freecam_mode;
+    last_mode = mode;
     g_pad_style = style;
     const int s = std::max(1, window_height / 300);
     std::string line = "{ok} Confirm   {back} Cancel / Menu";
-    if (freecam_mode == 1) line += "   Freecam: look around";
     int chars = 0;
     for (std::size_t i = 0; i < line.size(); ++i) {
         if (line.compare(i, 4, "{ok}") == 0) { chars += 2; i += 3; }

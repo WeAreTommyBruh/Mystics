@@ -798,87 +798,6 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
     }
 }
 
-// Freecam (GAME_PATCHES.md G7). The game builds the camera's view matrix at 0x41C840 (4x4 floats: three rotation rows, then the position row
-// at 0x41C870) and copies it to the scratchpad at 0x2B0588. While the freecam is on, the toggle in port/legaia2.toggles makes that copy read
-// a matrix at 0x8000 instead, which this block fills every frame: the game's view moved by a position offset and turned by a yaw and pitch,
-// all in the game camera's own space (so it follows the game camera, and the game's own pad input is held back).
-struct FreeCam {
-    int mode = 0;  // 0 off, 1 look around (the game keeps its pad; right stick or I J K L swing the view around the player)
-    float yaw = 0, pitch = 0;
-    float pivot = 0;  // look around: how far ahead of the camera the view turns around (the player, about the camera struct's distance at 0x41C890)
-} g_free;
-constexpr std::uint32_t kViewAddress = 0x41C840, kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
-
-void freecam_matrix(float out[16], const float view[16]) {
-    const float cy = std::cos(g_free.yaw), sy = std::sin(g_free.yaw), cp = std::cos(g_free.pitch), sp = std::sin(g_free.pitch);
-    // row-vector convention: Q = Ry * Rx
-    const float ry[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}}, rx[3][3] = {{1, 0, 0}, {0, cp, sp}, {0, -sp, cp}};
-    float q[3][3] = {};
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            for (int k = 0; k < 3; ++k) q[i][j] += ry[i][k] * rx[k][j];
-    std::copy(view, view + 16, out);
-    const float pivot[3] = {0, 0, g_free.pivot};
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) {
-            float rot = 0, pos = pivot[j];
-            for (int k = 0; k < 3; ++k) {
-                rot += view[i * 4 + k] * q[k][j];
-                pos += (view[12 + k] - pivot[k]) * q[k][j];
-            }
-            out[i * 4 + j] = rot;
-            if (i == 0) out[12 + j] = pos;
-        }
-}
-
-void freecam_push() {
-    float view[16];
-    if (!ps2::read_ee(kViewAddress, view, sizeof view)) return;
-    float out[16];
-    freecam_matrix(out, view);
-    std::vector<std::uint8_t> bytes(64);
-    std::memcpy(bytes.data(), out, 64);
-    ps2::write_ee_later(kFreeViewAddress, std::move(bytes));
-}
-
-void freecam_set(int mode) {
-    if (g_free.mode == mode) return;
-    g_free = FreeCam{};
-    g_free.mode = mode;
-    if (mode == 1) {
-        float distance = 0;
-        g_free.pivot = ps2::read_ee(0x41C890, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
-    }
-    if (!mode) {
-        ps2::write_ee_later(kFreeFlagAddress, {0, 0});
-        std::fprintf(stderr, "[freecam] off\n");
-        return;
-    }
-    freecam_push();
-    ps2::write_ee_later(kFreeFlagAddress, {1, 0});
-    std::fprintf(stderr, "[freecam] look around (right stick / I J K L swing the view around the player; F6 off)\n");
-}
-
-// once per frame, before the pads are read
-void freecam_update() {
-    if (!g_free.mode || g_menu.is_open()) return;
-    float lookx = 0, looky = 0;
-    const Uint8 *k = SDL_GetKeyboardState(nullptr);
-    SDL_GameController *pad = g_pads[0];
-    const auto axis = [&](SDL_GameControllerAxis a) {
-        const float f = pad ? SDL_GameControllerGetAxis(pad, a) / 32767.0f : 0.0f;
-        return std::fabs(f) < 0.15f ? 0.0f : f;
-    };
-    {
-        lookx = (k[SDL_SCANCODE_L] ? 1 : 0) - (k[SDL_SCANCODE_J] ? 1 : 0) + axis(SDL_CONTROLLER_AXIS_RIGHTX);
-        looky = (k[SDL_SCANCODE_I] ? 1 : 0) - (k[SDL_SCANCODE_K] ? 1 : 0) - axis(SDL_CONTROLLER_AXIS_RIGHTY);
-        // orbit: the view swings around the player and stays where it is put until F6 turns it off
-        g_free.yaw = std::max(-3.1f, std::min(3.1f, g_free.yaw + lookx * 0.02f));
-        g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.012f));
-    }
-    freecam_push();
-}
-
 void poll_port(int port) {
     static bool plugged[2] = {};
     SDL_GameController *pad = g_pads[port];
@@ -928,7 +847,6 @@ void poll_port(int port) {
         stick(pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
         stick(pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
     }
-    if (port == 0 && g_free.mode) rx = ry = 0x80;  // the right stick turns the view instead
     if (g_menu.is_open() || false) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
@@ -1142,7 +1060,7 @@ void toggle_lang() {
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
 #ifndef __ANDROID__
-    v.update_channel = s.dev_updates ? "Dev build" : "Stable";
+    v.update_channel = s.dev_updates ? "Preview" : "Stable";
     v.update_status = g_update_status;
 #endif
     v.resolution = pcsettings::resolution_name(s.resolution);
@@ -1459,7 +1377,7 @@ void touch_paint() {
                 style = type == SDL_CONTROLLER_TYPE_XBOX360 || type == SDL_CONTROLLER_TYPE_XBOXONE ? 1 : type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO ? 2 : 0;
                 break;
             }
-        changed = quickmenu::draw_hint_bar(w, h, style, g_free.mode, g_touch_picture);
+        changed = quickmenu::draw_hint_bar(w, h, style, 0, g_touch_picture);
     } else g_touch_picture.width = 0;  // hidden: no overlay at all, not a transparent one
     if (!changed) return;
 #ifdef PS2_GPU
@@ -1959,20 +1877,6 @@ void poll() {
             continue;
         }
 #endif
-        if (!g_menu.is_open() && g_note_text.empty()) {
-            int w = 0, h = 0;
-            window_pixels(w, h);
-            if (touch::event(e, w, h)) continue;
-        }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F6 && !g_menu.is_open()) {
-            freecam_set((g_free.mode + 1) % 2);  // off, look around
-            continue;
-        }
-        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK && g_pads[0] && !g_menu.is_open() &&
-            SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_LEFTSHOULDER) && SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) {
-            freecam_set((g_free.mode + 1) % 2);  // L1 + R1 + L3
-            continue;
-        }
         if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
@@ -2021,7 +1925,6 @@ void poll() {
     }
     window_stage("reading the controllers");
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
-    freecam_update();
     poll_port(0);
     poll_port(1);
     if (touch::take_menu_tap()) open_menu("the Menu button of the touch controls was tapped");

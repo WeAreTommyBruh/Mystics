@@ -1,0 +1,121 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Mystics",
+  "repo": "WeAreTommyBruh/Mystics",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso) of the USA PlayStation 2 release, serial SLUS-20414.",
+      "help": "The game is built on your PC from your own disc, and plays from it.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }],
+      "check": { "ids": ["SLUS-20414"], "iso9660": "SLUS_204.14" },
+      "dumps": [{ "name": "USA", "size": 2372698112, "crc32": "c113bfb8" }]
+    }
+  ],
+  "prepare": {
+    "program": ["build-windows.bat", "build.sh"],
+    "args": ["--prepare", "{input:game}"],
+    "label": "Building the game from your disc (10 to 30 minutes)",
+    "done": ["{data}/build-version.txt"]
+  },
+  "start": {
+    "program": ["Legaia2", "Legaia2.exe"],
+    "args": ["{input:game}"]
+  },
+  "saves": ["{install}/userdata/saves", "{install}/userdata/settings.ini"],
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/userdata/settings.ini" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "resolution", "label": "Resolution", "group": "Display",
+      "help": "The window's size, and what the game draws at.",
+      "choices": [
+        { "label": "640 x 480", "set": { "resolution": "640x480" } },
+        { "label": "1280 x 720", "set": { "resolution": "1280x720" } },
+        { "label": "1920 x 1080", "set": { "resolution": "1920x1080" } },
+        { "label": "2560 x 1440", "set": { "resolution": "2560x1440" } },
+        { "label": "3840 x 2160", "set": { "resolution": "3840x2160" } }
+      ],
+      "defaults": { "resolution": "1280x720" }
+    },
+    {
+      "id": "aspect", "label": "Aspect ratio", "group": "Display",
+      "help": "Fill widens the 3D view to the window's shape. 4:3 is the console's own.",
+      "choices": [
+        { "label": "Fill", "set": { "aspect": "fill" } },
+        { "label": "16:9", "set": { "aspect": "16:9" } },
+        { "label": "21:9", "set": { "aspect": "21:9" } },
+        { "label": "4:3", "set": { "aspect": "4:3" } }
+      ],
+      "defaults": { "aspect": "fill" }
+    },
+    {
+      "id": "display", "label": "Window mode", "group": "Display",
+      "choices": [
+        { "label": "Windowed", "set": { "display": "windowed" } },
+        { "label": "Borderless", "set": { "display": "borderless" } },
+        { "label": "Fullscreen", "set": { "display": "fullscreen" } }
+      ],
+      "defaults": { "display": "windowed" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "vsync": "on" } },
+        { "label": "Off", "set": { "vsync": "off" } }
+      ],
+      "defaults": { "vsync": "on" }
+    },
+    {
+      "id": "renderer", "label": "Renderer", "group": "Graphics", "advanced": true,
+      "help": "Auto picks the best one. Software draws on the CPU: slow, but works without a graphics driver.",
+      "choices": [
+        { "label": "Auto", "set": { "renderer": "auto" } },
+        { "label": "Vulkan", "set": { "renderer": "vulkan" } },
+        { "label": "OpenGL", "set": { "renderer": "opengl" } },
+        { "label": "Software", "set": { "renderer": "software" } }
+      ],
+      "defaults": { "renderer": "auto" }
+    },
+    {
+      "id": "random_encounters", "label": "Random encounters", "group": "Gameplay",
+      "help": "Off stops random battles. Scripted battles still happen.",
+      "choices": [
+        { "label": "On", "set": { "random_encounters": "on" } },
+        { "label": "Off", "set": { "random_encounters": "off" } }
+      ],
+      "defaults": { "random_encounters": "on" }
+    },
+    {
+      "id": "always_escape", "label": "Always escape", "group": "Gameplay",
+      "help": "Running away always works, in battles that let you run.",
+      "choices": [
+        { "label": "Off", "set": { "always_escape": "off" } },
+        { "label": "On", "set": { "always_escape": "on" } }
+      ],
+      "defaults": { "always_escape": "off" }
+    },
+    {
+      "id": "exp_multiplier", "label": "EXP multiplier", "group": "Gameplay",
+      "help": "Multiplies the characters' EXP after a battle. Ra-Seru EXP is unchanged.",
+      "slider": { "key": "exp_multiplier", "min": 1, "max": 10, "step": 1, "format": "%g" },
+      "defaults": { "exp_multiplier": "1" }
+    }
+  ],
+  "folders": {
+    "saves": [{ "path": "{install}/userdata/saves" }],
+    "logs": [{ "path": "{install}/userdata/logs" }],
+    "textures": [{ "path": "{install}/userdata/textures" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "Your memory card.", "open": "saves" },
+    { "id": "textures", "label": "HD Textures Folder", "help": "Put a texture pack here, then turn HD textures on in the game's Settings.", "open": "textures" },
+    { "id": "logs", "label": "Logs", "open": "logs" }
+  ]
+}
