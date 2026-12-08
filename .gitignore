@@ -29,6 +29,8 @@
 *.jpeg
 *.gif
 !/legaia2_collage*.png
+# the Android app icon (drawn for this project, not from the game): build-apk.sh needs it
+!/port/android/res/mipmap-xxxhdpi/ic_launcher.png
 *.webp
 *.bmp
 *.mp4
