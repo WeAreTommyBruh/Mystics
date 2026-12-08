@@ -257,3 +257,10 @@ only to the member still standing (Kazan +53,664; Maya and Ayne were knocked out
 party check (`0x24F190`) loops over the three party bytes and ORs each member's accessory flags at `0x3FB7B0 + id*0x48 + 0x1C`: Sharon's
 `0x2` there is why the level-90 save met no battles before, not Lang. Not tested: story scenes and scripted battles that may expect Lang.
 Experimental.
+
+**Battle scenes without Lang (2026-12-08).** Three commands of the battle's scene scripts look for character 0 in the battle party list at
+`0x314808` (three words). `0x14B468` and `0x14B5FC` stand Lang in the middle, the first other member at one side and every further one at the
+other, so a party without Lang had two members in one spot and nobody in the middle (the scene before Infinite One). `0x1506D8` makes Lang the
+acting unit. The host keeps a copy of the list at `0x8140` (`scene_party` in `port/standalone.ini`, `ps2::keep_scene_party`) in which the first
+member counts as 0 while Lang is absent, and toggles at `0x14B488`, `0x14B61C` and `0x1506E0` read it. Checked headless with Kazan, Maya and
+Sharon through the whole Infinite One scene into the next fight. The scene that uses `0x14B468` was not reached.

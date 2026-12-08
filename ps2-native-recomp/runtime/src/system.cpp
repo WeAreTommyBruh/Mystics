@@ -142,8 +142,20 @@ std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> g_ee_writes;
 
 std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>> g_ee_kept;  // keep_ee's, under the same lock
 
+std::uint32_t g_scene_party_from = 0, g_scene_party_to = 0;  // keep_scene_party's, under the same lock
+
+// The game's battle party list (three words: character ids, -1 none), with the first member as character 0 when 0 is not in it
+void write_scene_party() {
+    if (!g_scene_party_to) return;
+    std::int32_t ids[3];
+    std::memcpy(ids, PS2_RAM + g_scene_party_from, sizeof ids);
+    if (ids[0] > 0 && ids[1] != 0 && ids[2] != 0) ids[0] = 0;
+    std::memcpy(PS2_RAM + g_scene_party_to, ids, sizeof ids);
+}
+
 void write_ee_requests() {
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
+    write_scene_party();
     for (const auto *list : {&g_ee_writes, &g_ee_kept})
         for (const auto &[address, bytes] : *list)
             if (address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
@@ -690,6 +702,15 @@ void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes) {
 void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes) {
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
     g_ee_kept.emplace_back(address & 0x1FFFFFFFu, std::move(bytes));
+}
+
+void keep_scene_party(std::uint32_t from, std::uint32_t to) {
+    from &= 0x1FFFFFFCu;
+    to &= 0x1FFFFFFCu;
+    if (from > kRamSize - 12 || to > kRamSize - 12) return;
+    std::lock_guard<std::mutex> hold(g_ee_writes_lock);
+    g_scene_party_from = from;
+    g_scene_party_to = to;
 }
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }

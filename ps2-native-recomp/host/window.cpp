@@ -59,6 +59,7 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
+#include "steady.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
@@ -178,8 +179,8 @@ Uint32 g_note_until = 0;
 bool g_start_note = false;
 // Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
 // the sound (which plays faster, host/stretch.hpp) and a picture is shown only once about a refresh of the screen has gone by
-// (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off. How fast it really goes is what the PC can draw (KNOWN_ISSUES:
-// about 2 to 3x on the RX 5600 XT); showing every g_speedup-th picture then gave fewer, uneven pictures (27 a second at 4x resolution).
+// (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off. A PC that cannot keep the chosen speed gets the most it can
+// hold (steady.hpp; KNOWN_ISSUES: about 2 to 3x on the RX 5600 XT); showing every g_speedup-th picture then gave fewer, uneven pictures (27 a second at 4x resolution).
 std::atomic<int> g_speedup{1};  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
 std::atomic<std::uint64_t> g_speedup_gap{0};  // performance counter ticks between shown pictures while the speed-up is on
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
@@ -2116,18 +2117,18 @@ void wait_until(std::uint64_t target) {
     }
 }
 
+SteadySpeed g_steady;  // emulation thread
+
 void pace() {
     if (no_limit()) return;
     if (const int speed = g_speedup.load(std::memory_order_relaxed); speed > 1) {
-        const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-        const auto period = static_cast<std::uint64_t>(static_cast<double>(frequency) / (ps2::g_options.pal ? 50.0 : 60.0) / speed);
-        const std::uint64_t now = SDL_GetPerformanceCounter();
-        if (g_last && now < g_last + 2 * period) {
-            g_last += period;
-            wait_until(g_last);
-        } else {
-            g_last = now;  // the PC cannot keep this speed: as fast as it goes, without rushing to catch up
-        }
+        const double frequency = static_cast<double>(SDL_GetPerformanceFrequency()), before = g_steady.speed();
+        // the chosen speed, or the most the PC keeps up (steady.hpp)
+        wait_until(static_cast<std::uint64_t>(g_steady.frame(audio_seconds(), 1.0 / (ps2::g_options.pal ? 50.0 : 60.0), speed) * frequency));
+        g_last = SDL_GetPerformanceCounter();
+        static const bool log = !ps2::os::env("PS2_SPEED_LOG").empty();
+        if (log && g_steady.speed() != before)
+            std::fprintf(stderr, "[speed] frame %llu: the speed-up now holds %.2fx\n", static_cast<unsigned long long>(ps2::frames_run()), g_steady.speed());
         if (g_audio) {
             g_pipe->set_fast(true);  // the sound plays as fast as the game makes it, without a change of pitch
             g_pipe->frame(audio_seconds());  // how fast the game makes sound sets how fast it is played
@@ -2135,6 +2136,7 @@ void pace() {
         }
         return;
     }
+    g_steady.restart();
     if (g_audio) g_pipe->set_fast(false);
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {

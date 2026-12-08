@@ -43,7 +43,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   the game advances its logic once per screen refresh, so a faster refresh would speed the whole game up, and drawing in-between
   frames would need the runtime to interpolate every object and the camera, which needs knowledge of the game's own update code.
   Battles were not measured (no save state in a battle yet).
-- Speed-up (F3 / R3, 2x to 4x) runs as fast as the PC can draw, not always the chosen speed: in a window at 4x, the Avalon battle ran
+- Speed-up (F3 / R3, 2x to 4x) is not always the chosen speed. Since 2026-12-08 a PC that cannot keep it gets a lower speed it can hold
+  (in quarter steps, `host/steady.hpp`) instead of one that changes with every scene; it is raised again, slowly, when there is time to
+  spare. Checked with simulated loads (`tests/steady_test.cpp`), not yet watched on an idle PC. What the PC can do: in a window at 4x, the Avalon battle ran
   at about 1.8x (4x resolution) and 2.8x (1x resolution) on the RX 5600 XT, where the window thread is the limit. Since 2026-12-07 a
   picture is shown about once per screen refresh (35 to 50 a second at 4x resolution, about 52 at 1x, before: 27 and 41), and the sound
   plays sped up at the same pitch instead of being cut short (6 short gaps in 21 s at 4x resolution, none at 1x). R3 is held back from

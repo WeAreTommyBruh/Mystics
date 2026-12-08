@@ -94,6 +94,7 @@ struct Standalone {
     unsigned party_order_address = 0;
     // order_help: where the host keeps the ORDER menu's help line and the halfword that switches the game over to it (G9)
     unsigned order_help_address = 0, order_help_flag = 0;
+    unsigned scene_party_from = 0, scene_party_to = 0;  // the battle party list and the copy the battle scenes read (GAME_PATCHES.md G9)
     int render_lines = 448;
     bool wide_ui = false;
     std::string title_extra, title_extra_text;

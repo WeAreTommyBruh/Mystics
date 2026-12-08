@@ -103,6 +103,9 @@ void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes);
 // Writes bytes into EE RAM at every vertical blank from now on (a loaded state gets them back at once): text of the host's that a code
 // toggle points the game at, and the toggle's switch.
 void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes);
+// Keeps a copy of a three-word list of character ids (-1 none) at `to`, at every vertical blank, in which the first is 0 when none of them
+// is: scenes that look for character 0 find a stand-in.
+void keep_scene_party(std::uint32_t from, std::uint32_t to);
 
 struct ThreadContext {
     Reg128 r[32];

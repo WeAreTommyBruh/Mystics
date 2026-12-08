@@ -416,6 +416,11 @@ bool prepare(int &argc, char **&argv) {
             g_standalone.order_help_address = static_cast<unsigned>(std::strtoul(value.c_str(), &rest, 16));
             if (rest && *rest == ',') g_standalone.order_help_flag = static_cast<unsigned>(std::strtoul(rest + 1, nullptr, 16));
         }
+        else if (name == "scene_party") {
+            char *rest = nullptr;
+            g_standalone.scene_party_from = static_cast<unsigned>(std::strtoul(value.c_str(), &rest, 16));
+            if (rest && *rest == ',') g_standalone.scene_party_to = static_cast<unsigned>(std::strtoul(rest + 1, nullptr, 16));
+        }
         else if (name == "memcard") g_standalone.memcard = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;
@@ -473,6 +478,7 @@ bool prepare(int &argc, char **&argv) {
         std::vector<std::uint8_t> text(kOrderHelp.begin(), kOrderHelp.end());
         text.push_back(0);
         ps2::keep_ee(g_standalone.order_help_address, std::move(text));
+        if (g_standalone.scene_party_from && g_standalone.scene_party_to) ps2::keep_scene_party(g_standalone.scene_party_from, g_standalone.scene_party_to);
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
     if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");

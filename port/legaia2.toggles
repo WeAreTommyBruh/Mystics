@@ -51,3 +51,10 @@
 # Cross on a party slot with a reserve slot held (0x1C2B44): the checks see the id plus 1 (addiu a2,a1,1; slti v0,a2,6), so Lang is not 0
 001C2B44 24A60001 0001001E 1
 001C2B50 28C20006 0001001E 1
+# G9 battle scenes without Lang (same switch): three commands of the battle's scene scripts look for character 0 (Lang) in the battle party list
+# at 0x314808: 0x14B468 and 0x14B5FC stand Lang in the middle and the others at the sides (without Lang, two shared a side and the middle was
+# empty), 0x1506D8 makes Lang the acting unit. They read the host's copy at 0x8140 instead (addiu a0,a2,0x4808 -> ori a0,zero,0x8140), where
+# the first member counts as Lang while Lang is not in the party (port/standalone.ini scene_party).
+0014B488 34048140 0001001E 1
+0014B61C 34048140 0001001E 1
+001506E0 34048140 0001001E 1
