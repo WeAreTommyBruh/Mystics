@@ -1,6 +1,8 @@
 # Mystics
 Mystics is a fan-project static recomp of Legaia 2: Duel Saga made with [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp). This translates the compiled code of legaia 2 to C++. This is separate from the soon-to-be-deprecated [Legaia2-Decomp](https://github.com/WeAreTommyBruh/Legaia2-Decomp) (More details on that soon). This is for now an early community playtest so expect bugs.
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 - Screenshots of game running on debian 13.
 ![image](legaia2_collage_2.png)
 
@@ -26,6 +28,9 @@ Then run:
 Double-click `build-windows.bat`. The first time it installs what the build needs with winget (llvm-mingw, CMake, Ninja, Python, Git for Windows, 7-Zip), then builds the game.
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
+
+### RecompLauncher
+[RecompLauncher](https://recomplauncher.com) can do these steps for you, using `recomplauncher.json`: pick your `.iso` and it runs the build script (`--prepare`), then starts the game with your disc. The build tools still have to be installed first: on Linux the `apt` line above, on Windows run `build-windows.bat` yourself once. Under RecompLauncher the game's own update check is off, because the launcher brings the new releases. Settings and saves stay in `userdata/`.
 
 ### Android (experimental, not yet tested on a phone)
 Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
