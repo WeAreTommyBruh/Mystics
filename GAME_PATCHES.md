@@ -225,7 +225,14 @@ in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK"
 "(RB)(LB button)(A button)" and an A icon before ":OK", and the guild board's other symbols as Y and A / B icons. The LB badge (same patch
 as RB) was not seen.
 
-## G9. Lang in the reserve (host setting, no change to the game's code)
+## G9. Lang in the reserve (host setting and ORDER menu toggles)
+
+Since 2026-12-08 the game's own ORDER menu swaps Lang with the reserve too. It refused when the party's or the reserve's character was 0
+(Lang): branches at `0x1C27FC` and `0x1C2B48`, and the id range at `0x1C27DC`. The translator silently ignores a toggle on a branch, which
+is why the first try below did nothing. Nine toggles on the plain instructions around the branches get past them while the halfword at
+`0x1001E` is 1 (`port/legaia2.toggles`). TESTED headless: Lang with Maya and with Ayne, either one picked first, back again both ways,
+and Sharon with Maya and Lang with Sharon as before. The order bytes were right after leaving the menu; with the switch 0 it refuses.
+The text below describes the original menu and the Settings row, which still works.
 
 The party's order is five character bytes at EE `0x3FDC9C` (standalone.ini `party_order`): the three in the party, then the two in the
 reserve (0 Lang, 1 Maya, 2 Kazan, 3 Sharon, 4 Ayne, `FF` none). The ORDER menu copies them into a working list at `0x3A5438` (one word

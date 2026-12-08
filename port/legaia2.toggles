@@ -37,3 +37,17 @@
 # G9 the ORDER menu's help line: "Change party order" is loaded with lui a1,0x44 / addiu a1,a1,0x67D8; while the halfword at 0x1001E is 1
 # it is the host's longer line at 0x8100 instead (ori a1,zero,0x8100), "Change party order (Lang: experimental)" (port/standalone.ini order_help)
 001BA828 34058100 0001001E 1
+# G9 Lang in the ORDER menu (same switch): the menu refuses a swap between the party and the reserve when the party's character is 0 (Lang)
+# or the reserve's is. The refusals are branches, which a toggle cannot replace, so the instructions around them change instead.
+# Cross on a reserve slot with a party slot held (0x1C2764): any reserve id 0-4 passes (slti v0,a2,5), and the branch tests the party slot's
+# address (or v1,v0,zero), never 0, not its character. The swap then runs through a1 with the reserve slot's offset kept in t2.
+001C276C 00885018 0001001E 1
+001C27DC 28C20005 0001001E 1
+001C27F8 00401825 0001001E 1
+001C2800 8C650020 0001001E 1
+001C283C AC660020 0001001E 1
+001C2844 01491021 0001001E 1
+001C2848 AC450020 0001001E 1
+# Cross on a party slot with a reserve slot held (0x1C2B44): the checks see the id plus 1 (addiu a2,a1,1; slti v0,a2,6), so Lang is not 0
+001C2B44 24A60001 0001001E 1
+001C2B50 28C20006 0001001E 1

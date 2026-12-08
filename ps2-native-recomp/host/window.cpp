@@ -1107,7 +1107,7 @@ void poll_updates() {
 #endif
 
 // Lang in the party (Settings > Gameplay, GAME_PATCHES.md G9). Legaia 2 keeps the party's order as five character bytes (standalone.ini
-// party_order): three in the party, then two in the reserve, 0 is Lang, FF none. Its ORDER menu will not move Lang; this swaps him with the
+// party_order): three in the party, then two in the reserve, 0 is Lang, FF none. This swaps Lang with the
 // first reserve member, or back into the first slot. Lang's place (0-2 party, 3-4 reserve), or -1 when there is no party yet.
 int lang_place(std::uint8_t order[5]) {
     const unsigned address = pcsettings::standalone().party_order_address;
