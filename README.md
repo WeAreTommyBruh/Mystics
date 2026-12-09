@@ -62,6 +62,8 @@ Mystics loads enabled texture replacements and EE data patches from `userdata/mo
 
 ## HD texture packs
 
+**Smooth motion (120 Hz+)** under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
+
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
 
 ### Convert a PCSX2 texture pack

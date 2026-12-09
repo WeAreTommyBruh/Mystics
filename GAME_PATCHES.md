@@ -122,6 +122,23 @@ the window's (a 1868x978 window: 1.91), so a window wider than 16:9 has no black
 
 Status: TESTED headless 2026-11-28 at 1.91:1 (PS2_DISPLAY_ASPECT): the 3D widens (characters keep their size), UI as W4.
 
+## W6. Smooth motion (runtime display option, no change to the game's code)
+
+Legaia 2 draws a new picture every frame (60 a second) in the field and in battle, and its logic steps once per frame, so it cannot run
+faster. Settings > Graphics > Smooth motion makes in-between pictures for a screen of 2, 3 or 4 times that rate
+(`runtime/src/gs/gpu/frame_interp.inc`, shaders in `frame_interp_wgsl.hpp`). The game's picture goes into one of two textures of the
+window's size. Its brightness is kept at 1/4 and 1/8 size. A search at 1/8 size (+-6 places, +-48 window pixels) and a symmetric
+refinement at 1/4 size find the motion from the last picture, and a pass takes each place's best of its neighbours' motions. Then each
+in-between picture blends the two pictures moved along that motion, or shows the nearer picture where they do not agree. Each one and
+then the real picture are presented with VSync (Fifo), so the screen paces them and the game keeps its own speed. The quick menu's panel
+is drawn over each, never interpolated. The host asks for round(refresh / 59.94) - 1 pictures (0 to 3), none with the speed-up on or
+VSync off.
+
+Status: TESTED 2026-12-09 with `tests/interp_test.cpp` on frames saved from a Hunter's Wood battle, on an RX 5600 XT. Against the real
+middle frame of three, the made frame scored 24.3 and 25.4 dB where a plain blend scored 23.7 and 24.8 and repeating 22.0 and 22.9. In
+the field, with little motion, all three scored about the same (37.6 dB). It costs 2.2 ms of GPU time per game frame at 2560x1440 and
+0.3 ms at 640x448. The presenting in a window on a 120 Hz screen has not been seen yet.
+
 ## G1. Save anywhere (code toggle, always on)
 
 The field menu (Circle) greys out SAVE away from save points: 0x1AB3EC reads the area flags word at 0x422D28 and, when bit 0 is clear,

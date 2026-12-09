@@ -1022,6 +1022,9 @@ void window_pixels(int &w, int &h) {
 }
 
 void menu_paint(bool show_again);
+double screen_hz();
+std::uint32_t interpolation_steps();
+void apply_interpolation();
 
 // The time between shown pictures while the speed-up is on: one refresh of the window's screen, halved until it is 90 Hz or less (a
 // 144 Hz screen gets 72 pictures a second), and 10% short so a frame that comes a little early still counts. From the window thread.
@@ -1036,6 +1039,7 @@ void toggle_speedup() {
     const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : pcsettings::current().speedup;
     note_speedup_gap();
     g_speedup.store(speed, std::memory_order_relaxed);
+    apply_interpolation();
     if (g_pipe && speed <= 1) g_pipe->flush();  // no fast-forwarded sound left over after it
     g_note_text = speed > 1 ? "Speed-up " + std::to_string(speed) + "x" : "Normal speed";
     g_note_until = SDL_GetTicks() + 1500;
@@ -1185,6 +1189,11 @@ void player_values(quickmenu::Values &v) {
     v.hd_textures = s.hd_textures ? "On" : "Off";
     if (s.hd_textures && s.renderer == pcsettings::kRendererSoftware) v.hd_textures += " (GPU required)";
     else if (s.hd_textures != s.hd_textures_now) v.hd_textures += " (next start)";
+    if (!s.smooth_motion) v.smooth_motion = "Off";
+    else if (!g_gpu_present) v.smooth_motion = "On (GPU required)";
+    else if (!s.vsync) v.smooth_motion = "On (needs VSync)";
+    else if (!interpolation_steps()) v.smooth_motion = "On (needs a 120 Hz screen)";
+    else v.smooth_motion = "On (" + std::to_string(static_cast<int>(screen_hz() + 0.5)) + " Hz)";
     // Voices (host/undub.cpp): the Japanese disc is looked for at the start, and the game reads its file index once, so a change waits
     v.voices = s.japanese_voices ? "Japanese" : "English";
     v.voices_need_disc = s.japanese_voices && s.japanese_disc.empty();
@@ -1253,11 +1262,32 @@ void apply_display_settings() {
                  s.widescreen ? "16:9" : "4:3");
 }
 
+// Smooth motion (Settings > Graphics, frame_interp.inc): in-between pictures when the screen refreshes 2, 3 or 4 times per game frame
+// (120 Hz takes one, 240 Hz three; 144 Hz one). None while the speed-up runs or without vsync, whose wait for the screen paces them.
+double screen_hz() {
+    SDL_DisplayMode mode{};
+    return g_window && SDL_GetWindowDisplayMode(g_window, &mode) == 0 && mode.refresh_rate > 0 ? mode.refresh_rate : 60.0;
+}
+
+std::uint32_t interpolation_steps() {
+    const double game = ps2::g_options.pal ? 50.0 : 59.94;
+    return static_cast<std::uint32_t>(std::clamp(static_cast<int>(screen_hz() / game + 0.1) - 1, 0, 3));
+}
+
+void apply_interpolation() {
+#ifdef PS2_GPU
+    const pcsettings::Settings &s = pcsettings::current();
+    const bool on = g_gpu_present && s.smooth_motion && s.vsync && g_speedup.load(std::memory_order_relaxed) <= 1;
+    if (g_gpu_present) ps2::gs::gpu::set_interpolation(on ? interpolation_steps() : 0);
+#endif
+}
+
 void apply_vsync() {
 #ifdef PS2_GPU
     if (g_gpu_present) ps2::gs::gpu::set_vsync(pcsettings::current().vsync);
 #endif
     if (g_renderer) SDL_RenderSetVSync(g_renderer, pcsettings::current().vsync ? 1 : 0);
+    apply_interpolation();
 }
 
 // left/right (step -1/1) or Enter (1) on an entry of the settings menu; every change is used at once and written to settings.ini
@@ -1355,6 +1385,10 @@ void player_command(quickmenu::Command c, int step) {
         s.texture_filter = cycle(s.texture_filter, pcsettings::kTextureFilterCount);
         break;
     case Command::hd_textures: s.hd_textures = !s.hd_textures; break;
+    case Command::smooth_motion:
+        s.smooth_motion = !s.smooth_motion;
+        apply_interpolation();
+        break;
     case Command::renderer: {
         // the graphics device is opened when the game starts: the choice is written now and used from the next start
         const std::vector<int> offered = pcsettings::offered_renderers();
@@ -1649,7 +1683,7 @@ void menu_command(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
-                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
         menu_paint();
@@ -1733,7 +1767,7 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
+    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::quit:
@@ -1997,6 +2031,7 @@ void poll() {
             else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) update_display_aspect();
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) apply_interpolation();  // another screen, another rate
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(g_window, &w, &h);
@@ -2796,6 +2831,7 @@ int run_window(const std::function<int()> &emulate) {
     ps2::init_graphics();
     g_gpu_present = attach_gpu();
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
+    apply_interpolation();
     if (!g_gpu_present && !create_renderer()) return 1;
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     if (!threads) {

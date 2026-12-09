@@ -15,5 +15,8 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 bool present_again();
 // VSync on (Fifo) or off (Mailbox, else Immediate) while the game runs: the settings menu of a standalone game (host/settings.hpp)
 void set_vsync(bool on);
+// Frame interpolation for a screen faster than the game (120 Hz and up): `extra` pictures made in between two of the game's, from the motion
+// between them (frame_interp.inc); 0 off. Only with vsync on, where each present waits for the screen; the GPU renderer only.
+void set_interpolation(std::uint32_t extra);
 
 }  // namespace ps2::gs::gpu

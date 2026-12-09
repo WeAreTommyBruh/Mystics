@@ -72,6 +72,7 @@ struct Settings {
     int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
+    bool smooth_motion = false;        // Graphics > Smooth motion: in-between pictures on a 120 Hz+ screen (frame_interp.inc)
     bool japanese_voices = false;      // Gameplay > Voices: the Japanese disc's voices (host/undub.cpp, GAME_PATCHES.md G10)
     bool japanese_voices_now = false;  // what this run started with (not written)
     std::string japanese_disc;         // the player's Japanese disc image: the one written here, else one found in disc/ (standalone undub)

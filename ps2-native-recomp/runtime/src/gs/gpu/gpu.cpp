@@ -3402,6 +3402,20 @@ void ensure_capacity() {
     if (changed || !g_group) rebuild_group();
 }
 
+bool g_interp_drawing_frame = false;  // present() draws the game's picture into a texture of the frame interpolation (frame_interp.inc)
+
+// the overlay panel over what the render pass drew
+void draw_overlay(WGPURenderPassEncoder rp) {
+    if (!g_overlay.on || !g_overlay.group || !g_surface_width || !g_surface_height) return;
+    // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
+    const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
+    const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
+    wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
+    wgpuRenderPassEncoderSetPipeline(rp, g_overlay.pipeline);
+    wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
+    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+}
+
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
@@ -3422,15 +3436,7 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
     wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
-    if (!pipeline && g_overlay.on && g_overlay.group && g_surface_width && g_surface_height) {
-        // the panel's own rectangle, cut to the window (a window made smaller than the panel shows its top left part)
-        const std::uint32_t ox = std::min(g_overlay.x, g_surface_width - 1), oy = std::min(g_overlay.y, g_surface_height - 1);
-        const std::uint32_t ow = std::min(g_overlay.width, g_surface_width - ox), oh = std::min(g_overlay.height, g_surface_height - oy);
-        wgpuRenderPassEncoderSetViewport(rp, static_cast<float>(ox), static_cast<float>(oy), static_cast<float>(ow), static_cast<float>(oh), 0.0f, 1.0f);
-        wgpuRenderPassEncoderSetPipeline(rp, g_overlay.pipeline);
-        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_overlay.group, 0, nullptr);
-        wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
-    }
+    if (!pipeline && !g_interp_drawing_frame) draw_overlay(rp);  // a frame texture of the frame interpolation gets the panel later
     wgpuRenderPassEncoderEnd(rp);
     wgpuRenderPassEncoderRelease(rp);
 }
@@ -6271,6 +6277,9 @@ void picture_key(const DisplaySource &src, std::uint32_t (&key)[29]) {
     std::memcpy(key, words, sizeof words);
 }
 
+#include "frame_interp_wgsl.hpp"
+#include "frame_interp.inc"
+
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
     g_last_src = src;
@@ -6335,6 +6344,12 @@ bool present(const DisplaySource &src) {
     g_last_width = src.width;
     g_last_height = src.height;
     if (log.on) log.lap(log.flush);
+    // with a fast screen: in-between pictures and then this one (frame_interp.inc)
+    if (const std::uint32_t extra = interp::wanted(); extra && interp::present_frames(extra)) {
+        log.picture();
+        return true;
+    }
+    interp::g_res.have_last = false;  // a picture shown without it: the next one has nothing to start from
     static FakeStatus fake;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     const auto acquire_from = PresentLog::Clock::now();
@@ -6405,6 +6420,12 @@ bool present(const DisplaySource &src) {
     }
     log.picture();
     return true;
+}
+
+void set_interpolation(std::uint32_t extra) {
+    extra = std::min(extra, 3u);
+    if (interp::g_extra.exchange(extra) != extra)
+        std::fprintf(stderr, "[gpu] frame interpolation %s\n", extra ? (std::to_string(extra) + " picture(s) in between").c_str() : "off");
 }
 
 namespace {

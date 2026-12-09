@@ -25,7 +25,6 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Controller buttons cannot be remapped in the menu (the framework maps SDL's standard layout to the PS2 pad); keyboard and mouse can.
 - Volume is one master level: music and sound effects are mixed together by the emulated SPU2.
 - "Text and menus" sharpness applies from the next start (the GPU reads it when it starts).
-- No FPS option: Legaia 2 paces itself; a 60 FPS mode would need game patches that keep battle and animation timing (not investigated).
 - Untranslated game code found while playing is compiled on the spot by PS2-Native-Recomp's live translation, which needs a C++
   compiler on the player's PC. The exploring runs found none so far; if a player's PC has no compiler and the game reaches such code,
   it cannot continue there. Mitigation: more exploring runs (battles, world map, later chapters) before a build is handed out.
@@ -38,11 +37,13 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Renderer = Software draws at 1x only: the C++ GS has no upscaling, so Resolution then only sets the window size.
 
 ## Frame rate and speed-up
-- Legaia 2 already runs at a true 60 fps in the field (measured: every frame is a new animation step while walking; the frames
-  also alternate by half a line, which is the game's interlaced field output, not motion). Above 60 (120/144 Hz) is not offered:
-  the game advances its logic once per screen refresh, so a faster refresh would speed the whole game up, and drawing in-between
-  frames would need the runtime to interpolate every object and the camera, which needs knowledge of the game's own update code.
-  Battles were not measured (no save state in a battle yet).
+- Legaia 2 runs at a true 60 fps in the field and in battle (measured 2026-12-09: every frame is a new picture). Its logic steps once
+  per frame, so it cannot run above 60 itself. Settings > Graphics > Smooth motion (since 2026-12-09) shows in-between frames on a
+  120 Hz or faster screen, made from the motion between two of the game's frames (GAME_PATCHES.md W6). Like a TV's motion smoothing it
+  can smear fast effects (sparks, flashes) and cuts, and it shows each real frame about 8 ms later. It needs a GPU renderer and VSync,
+  and is off while the speed-up runs. A 144 or 165 Hz screen gets one in-between frame per game frame, so the frames are not all on
+  screen equally long (a variable-refresh screen avoids that). Its shaders were tested on saved frames; the in-window presenting has
+  not been seen on a fast screen yet.
 - Speed-up (F3 / R3, 2x to 4x) is not always the chosen speed. Since 2026-12-08 a PC that cannot keep it gets a lower speed it can hold
   (in quarter steps, `host/steady.hpp`) instead of one that changes with every scene; it is raised again, slowly, when there is time to
   spare. Checked with simulated loads (`tests/steady_test.cpp`), not yet watched on an idle PC. What the PC can do: in a window at 4x, the Avalon battle ran
