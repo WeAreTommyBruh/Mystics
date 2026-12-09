@@ -875,12 +875,17 @@ bool save_state(const std::string &path) {
     }
 }
 
+std::function<void()> g_state_loaded;
+
+void on_state_loaded(std::function<void()> hook) { g_state_loaded = std::move(hook); }
+
 bool load_state(const std::uint8_t *data, std::size_t size) {
     try {
         state::Reader r(data, size);
         machine_state(r);
         g_resumed = true;
         write_gameplay_assists();
+        if (g_state_loaded) g_state_loaded();
         std::fprintf(stderr, "[state] loaded frame %llu\n", static_cast<unsigned long long>(g_frames));
         return true;
     } catch (const std::exception &e) {

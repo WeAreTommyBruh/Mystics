@@ -145,6 +145,8 @@ void halt(const std::string &reason);
 bool save_state(const std::string &path);
 bool load_state(const std::string &path);
 bool load_state(const std::uint8_t *data, std::size_t size);
+// called after each state is loaded, from the thread that loads it (Legaia 2's host/undub.cpp puts its file index right in the loaded RAM)
+void on_state_loaded(std::function<void()> hook);
 bool halted();
 const std::string &halt_reason();
 std::uint64_t frame_count();

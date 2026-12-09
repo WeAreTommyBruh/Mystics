@@ -8,6 +8,7 @@
 #include "ps2/ee_live.hpp"
 #include "ps2/vu_live.hpp"
 #include "switch_file.hpp"
+#include "undub.hpp"
 
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
@@ -890,6 +891,9 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "[elf] cannot open disc image %s\n", ps2::g_options.disc_path.c_str());
             return 1;
         }
+        // PS2_UNDUB=<Japanese disc image>: Legaia 2's Japanese voices (Settings > Gameplay > Voices sets it, host/undub.cpp). Without it
+        // the English voice rows are still kept right in a loaded state
+        undub::start(ps2::os::env("PS2_UNDUB"));
         std::string why;
         if (!ps2::disc::read_boot_elf(program, disc_elf, why)) {
             std::fprintf(stderr, "[elf] %s\n", why.c_str());

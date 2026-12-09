@@ -24,6 +24,10 @@ bool open(const std::string &path);
 bool open(const std::string &name, std::uint64_t size, Reader reader, Probe probe = {});
 bool is_open();
 bool read(std::uint32_t sector, std::uint32_t count, void *out);
+// A change to what the game reads (Legaia 2's host/undub.cpp): called after every read with the sectors read, which it may change; it may
+// also serve sectors past the end of the image (they read as zeros otherwise). Returns true when it served any of them.
+using Patch = std::function<bool(std::uint32_t sector, std::uint32_t count, std::uint8_t *out)>;
+void set_patch(Patch patch);
 bool ready(std::uint32_t sector, std::uint32_t count);
 std::optional<Entry> find(const std::string &path);  // layer 0's file system first, as cdvdman's sceCdSearchFile
 std::optional<Entry> find(const std::string &path, int layer);  // sceCdLayerSearchFile: layer 1's entry when it has one

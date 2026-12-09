@@ -52,6 +52,8 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 
+**Voices** under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.
+
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 
 ## Mods

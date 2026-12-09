@@ -1185,6 +1185,11 @@ void player_values(quickmenu::Values &v) {
     v.hd_textures = s.hd_textures ? "On" : "Off";
     if (s.hd_textures && s.renderer == pcsettings::kRendererSoftware) v.hd_textures += " (GPU required)";
     else if (s.hd_textures != s.hd_textures_now) v.hd_textures += " (next start)";
+    // Voices (host/undub.cpp): the Japanese disc is looked for at the start, and the game reads its file index once, so a change waits
+    v.voices = s.japanese_voices ? "Japanese" : "English";
+    v.voices_need_disc = s.japanese_voices && s.japanese_disc.empty();
+    if (v.voices_need_disc) v.voices += " (no Japanese disc)";
+    else if (s.japanese_voices != s.japanese_voices_now) v.voices += " (next start)";
     v.sharp_now = g_sharp_now;
     v.sharp_next = g_sharp_next;
     v.controller.clear();
@@ -1345,6 +1350,7 @@ void player_command(quickmenu::Command c, int step) {
                                   static_cast<unsigned>(s.exp_multiplier));
         break;
     case Command::lang_party: toggle_lang(); break;
+    case Command::voices: s.japanese_voices = !s.japanese_voices; break;
     case Command::texture_filter:
         s.texture_filter = cycle(s.texture_filter, pcsettings::kTextureFilterCount);
         break;
@@ -1643,7 +1649,7 @@ void menu_command(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
-                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
         menu_paint();
@@ -1728,7 +1734,7 @@ void menu_command(quickmenu::Command c, int step) {
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party:
+    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");

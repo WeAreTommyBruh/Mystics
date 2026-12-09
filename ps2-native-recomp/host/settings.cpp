@@ -164,11 +164,30 @@ std::string system_cnf(const fs::path &image) {
     return {};
 }
 
-bool is_the_game(const fs::path &image) {
+bool has_serial(const fs::path &image, const std::string &serial) {
     std::error_code error;
-    if (!fs::is_regular_file(image, error)) return false;
+    if (serial.empty() || !fs::is_regular_file(image, error)) return false;
     const std::string cnf = system_cnf(image);
-    return !cnf.empty() && cnf.find("BOOT2") != std::string::npos && cnf.find(g_standalone.serial) != std::string::npos;
+    return !cnf.empty() && cnf.find("BOOT2") != std::string::npos && cnf.find(serial) != std::string::npos;
+}
+
+bool is_the_game(const fs::path &image) { return has_serial(image, g_standalone.serial); }
+
+// the Japanese disc for Settings > Gameplay > Voices (standalone.ini undub): the one the settings name, else one in disc/ or the program's folder
+std::string find_japanese_disc() {
+    const std::string &serial = g_standalone.undub_serial;
+    if (serial.empty()) return {};
+    if (!g_settings.japanese_disc.empty() && has_serial(ps2::os::path(g_settings.japanese_disc), serial)) return g_settings.japanese_disc;
+    std::error_code error;
+    for (const fs::path dir : {ps2::os::path(g_standalone.base_dir) / "disc", ps2::os::path(g_standalone.base_dir)}) {
+        if (!fs::is_directory(dir, error)) continue;
+        for (const fs::directory_entry &entry : fs::directory_iterator(dir, error)) {
+            std::string ending = ps2::os::utf8(entry.path().extension());
+            std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (ending == ".iso" && has_serial(entry.path(), serial)) return ps2::os::utf8(entry.path());
+        }
+    }
+    return {};
 }
 
 // The disc image: the one the settings remember, else one in the program's folder or its disc/ folder
@@ -219,6 +238,8 @@ void load_settings() {
         else if (name == "always_escape") g_settings.always_escape = value == "on";
         else if (name == "exp_multiplier") g_settings.exp_multiplier = std::clamp(number, 1, 10);
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
+        else if (name == "voices") g_settings.japanese_voices = value == "japanese";
+        else if (name == "japanese_disc") g_settings.japanese_disc = value;
         else if (name == "texture_filter") g_settings.texture_filter = std::clamp(number, 0, kTextureFilterCount - 1);
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 3);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
@@ -324,6 +345,8 @@ bool save() {
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
          << "exp_multiplier = " << s.exp_multiplier << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
+         << "voices = " << (s.japanese_voices ? "japanese" : "english") << "\n"
+         << "japanese_disc = " << s.japanese_disc << "\n"
          << "texture_filter = " << s.texture_filter << "\n"
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
@@ -422,6 +445,7 @@ bool prepare(int &argc, char **&argv) {
             if (rest && *rest == ',') g_standalone.scene_party_to = static_cast<unsigned>(std::strtoul(rest + 1, nullptr, 16));
         }
         else if (name == "memcard") g_standalone.memcard = value;
+        else if (name == "undub") g_standalone.undub_serial = value;
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;
         else if (name == "title_extra_text") g_standalone.title_extra_text = value;
@@ -482,6 +506,10 @@ bool prepare(int &argc, char **&argv) {
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
     if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");
+    // the Japanese voices (Settings > Gameplay > Voices): host/main.cpp gives the Japanese disc to host/undub.cpp once the disc is open
+    g_settings.japanese_disc = find_japanese_disc();
+    g_settings.japanese_voices_now = s.japanese_voices && !g_settings.japanese_disc.empty();
+    if (g_settings.japanese_voices_now && ps2::os::env("PS2_UNDUB").empty()) ps2::os::set_env("PS2_UNDUB", g_settings.japanese_disc);
     g_settings.hd_textures_now = s.hd_textures;
     if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const fs::path textures = user / "textures";

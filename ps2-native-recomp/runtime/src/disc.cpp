@@ -20,6 +20,7 @@ namespace {
 std::FILE *g_file = nullptr;
 Reader g_reader;
 Probe g_probe;
+Patch g_patch;
 std::uint64_t g_size = 0;
 std::uint32_t g_layer1 = 0;
 std::map<std::string, Entry> g_index;
@@ -184,12 +185,18 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     const std::size_t want = static_cast<std::size_t>(count) * kSector;
     if (cost::on()) cost::g_disc_bytes += want;
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
-    const std::size_t got = g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want);
+    // sectors past the end of the image are read only by a patch (set_patch), which serves them
+    const std::uint64_t total = g_size / kSector;
+    const std::size_t real = sector >= total ? 0 : static_cast<std::size_t>(std::min<std::uint64_t>(count, total - sector)) * kSector;
+    const std::size_t got = !g_patch ? g_reader(static_cast<std::uint64_t>(sector) * kSector, out, want)
+                            : real   ? g_reader(static_cast<std::uint64_t>(sector) * kSector, out, real)
+                                     : 0;
     if (hitch::on()) {  // PS2_HITCH_LOG=<ms>: a disc read that held the game up (one third of the limit, since a frame has other work too)
         const double ms = hitch::ms_since(started);
         if (ms > hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] disc read of %u sectors at sector %u (%.1f MB) took %.1f ms\n", count, sector, want / 1048576.0, ms);
     }
     if (got < want) std::memset(static_cast<std::uint8_t *>(out) + got, 0, want - got);
+    const bool patched = g_patch && g_indexed && g_patch(sector, count, static_cast<std::uint8_t *>(out));
     // A game on a two-layer disc reads the second layer with the same sector numbers, which simply continue: the layer
     // boundary is not a gap in the image. Say so once, and say it when a read comes back short (the rest is filled with
     // zeros, which would otherwise go unnoticed). PS2_TRACE_DISC=1 prints every read in layer 1 and past the 4 GiB line.
@@ -197,10 +204,12 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     static std::uint32_t short_reads = 0, layer1_reads = 0;
     if (g_indexed && g_layer1 && count && sector + count > g_layer1 && (!layer1_reads++ || trace))
         std::fprintf(stderr, "[disc] read in layer 1: sector %u count %u (read %u)\n", sector, count, layer1_reads);
-    if (got < want && count && short_reads++ < 20)
+    if (got < (g_patch ? real : want) && count && short_reads++ < 20)
         std::fprintf(stderr, "[disc] short read: sector %u count %u, %zu of %zu bytes (the rest is zero)\n", sector, count, got, want);
-    return got > 0 || !count;
+    return got > 0 || patched || !count;
 }
+
+void set_patch(Patch patch) { g_patch = std::move(patch); }
 
 namespace {
 
@@ -230,6 +239,9 @@ void self_check() {
 }
 
 bool ready(std::uint32_t sector, std::uint32_t count) {
+    const std::uint64_t total = g_size / kSector;  // a patch's sectors past the end are always there
+    if (sector >= total) return true;
+    count = static_cast<std::uint32_t>(std::min<std::uint64_t>(count, total - sector));
     return !g_probe || g_probe(static_cast<std::uint64_t>(sector) * kSector, static_cast<std::size_t>(count) * kSector);
 }
 

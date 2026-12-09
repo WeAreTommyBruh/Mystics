@@ -124,7 +124,7 @@ constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Co
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
-                                         Command::exp_multiplier, Command::lang_party, Command::rename, Command::back};
+                                         Command::exp_multiplier, Command::lang_party, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
@@ -247,6 +247,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
     case Command::lang_party: return {"Lang (experimental)", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
+    case Command::voices: return {"Voices", v.voices};
     case Command::rename: return {"Rename characters >", ""};
     case Command::texture_filter: return {"3D texture filtering", v.texture_filter};
     case Command::hd_textures: return {"HD textures", v.hd_textures};
@@ -415,7 +416,7 @@ Command Menu::side() const {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
     case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures:
-    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: return c;
+    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices: return c;
     default: return Command::none;
     }
 }
@@ -626,6 +627,9 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     static const std::string kLangWarning = "Experimental: Lang out of the party can break the game";
     if (page_ == Page::gameplay && command(selected_) == Command::lang_party)
         c.shaded((pad + bar_pad) * s, y, s, kLangWarning.substr(0, static_cast<std::size_t>(chars)), t.title);
+    // Japanese voices chosen without the Japanese disc: where to put it
+    else if (page_ == Page::gameplay && command(selected_) == Command::voices && values.voices_need_disc)
+        c.shaded((pad + bar_pad) * s, y, s, std::string("Put your Japanese disc (.iso) in the disc folder").substr(0, static_cast<std::size_t>(chars)), t.title);
     else
         c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
     y += 12 * s;

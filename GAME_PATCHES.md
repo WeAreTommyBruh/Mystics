@@ -264,3 +264,30 @@ other, so a party without Lang had two members in one spot and nobody in the mid
 acting unit. The host keeps a copy of the list at `0x8140` (`scene_party` in `port/standalone.ini`, `ps2::keep_scene_party`) in which the first
 member counts as 0 while Lang is absent, and toggles at `0x14B488`, `0x14B61C` and `0x1506E0` read it. Checked headless with Kazan, Maya and
 Sharon through the whole Infinite One scene into the next fight. The scene that uses `0x14B468` was not reached.
+
+## G10. Japanese voices (host setting, no change to the game's code)
+
+Settings > Gameplay > Voices plays the voice files of the player's own Japanese disc (Legaia Duel Saga, `SCPS_150.20`, standalone.ini
+`undub`) in place of the English ones. Nothing of the Japanese disc is copied or shipped: the image is read while the game runs. The
+program finds it in `disc/` (or the program's folder) by its SYSTEM.CNF, or at the path in settings.ini `japanese_disc`.
+
+The game finds every file through `FS.DIR`, an index of `FS.BIN`, `FS1.BIN` and `FS2.BIN`, which lie one after the other on the disc. It
+is scrambled after its 16-byte header (`0x18986C`): word ^= key, key = key * 5 + 1, from `0x6E6B7270` (`0x4A0C30`) times halfword 4 XOR
+halfword 6. The Japanese program uses the same key. Then a table of 4-byte file types, then 16-byte rows: 4 letters of the name, the type,
+0, the size in sectors (16 bits), the first sector counted from the start of `FS.BIN` (32 bits), 4 more letters. A folder's row (type 0)
+is followed by its rows, and its size field counts them. The voices are the 1,534 `.int` files of one folder (`lng_`, `ron_`, `kzn_`,
+`mya_`, `ain_` and others; the Japanese disc has 1,536). 1,532 have a Japanese file of the same name; 869 of those differ, and about 100
+differ in size (the largest, 576 sectors, is the same on both). `3ky_aa01` and `eri_sp01` exist only in English and stay English. The
+movies (`MOVIE.PSS`) are the same on both discs.
+
+`host/undub.cpp` gives the game a changed `FS.DIR` when it reads that file: each English voice row gets its Japanese file's size and a
+sector past the end of the US disc, and `ps2::disc::set_patch` serves those sectors from the Japanese image. So a Japanese file of
+another size needs no room on the US disc. The game keeps the unscrambled index at `0x588880` from the start on, so a loaded state would
+keep the voice rows of the run that saved it (pointing past the end of the disc, if Japanese voices were on then and are off now). After
+every state load (`ps2::on_state_loaded`) the host puts this run's rows back, English or Japanese. The setting takes effect at the next start.
+
+Status: TESTED headless 2026-12-09. A fresh boot with Japanese voices leaves the changed index in RAM (the first voice row at sector
+`0x104ADE` instead of `0x0EFA3A`). From a Hunter's Wood camp state saved without Japanese voices (Sharon put in the reserve so
+battles happen), a random battle read its voices from the Japanese image. The sound of the two runs is identical except for the voice
+lines (the battle-start cry and the attack shouts). A state saved with Japanese voices and loaded without them gets an index equal to an
+English boot's.

@@ -72,6 +72,9 @@ struct Settings {
     int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
+    bool japanese_voices = false;      // Gameplay > Voices: the Japanese disc's voices (host/undub.cpp, GAME_PATCHES.md G10)
+    bool japanese_voices_now = false;  // what this run started with (not written)
+    std::string japanese_disc;         // the player's Japanese disc image: the one written here, else one found in disc/ (standalone undub)
     int texture_filter = 0;
     int texture_filter_now = 0;
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest, 3 bilinear
@@ -86,6 +89,7 @@ struct Standalone {
     bool on = false;   // a standalone.ini was found and the program was started without a program or --disc of its own
     bool dev = false;  // --dev: the developer's quick menu, keys and title
     std::string title, serial, memcard = "memcard.ps2";
+    std::string undub_serial;  // undub: the Japanese disc's serial, for Settings > Gameplay > Voices
     unsigned aspect_flag = 0;
     unsigned gameplay_flags = 0;
     // party_names: the first character's name in EE RAM, the distance to the next one's, how many characters, letters in a name

@@ -680,7 +680,7 @@ if(PS2_GENERATED)
         # Android: SDL's Java activity loads libmain.so and calls SDL_main (host/main.cpp includes SDL_main.h there). The APK is put
         # together by android/ (gradle), which builds this through android/app/build.gradle's externalNativeBuild.
         find_package(SDL2 REQUIRED)
-        add_library(main SHARED host/main.cpp host/crash.cpp host/switch_file.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp
+        add_library(main SHARED host/main.cpp host/crash.cpp host/switch_file.cpp host/undub.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp
                     host/settings.cpp host/stretch.cpp host/touch.cpp)
         target_sources(main PRIVATE host/profile_android.cpp)  # PS2_PROFILE: a sampling profile, written after PS2_PROFILE_SECONDS
         target_compile_definitions(main PRIVATE PS2_WINDOW PS2_PROFILE)
@@ -688,7 +688,7 @@ if(PS2_GENERATED)
         return()
     endif()
 
-    add_executable(ps2run host/main.cpp host/crash.cpp host/switch_file.cpp)  # crash.cpp: the lines a crash writes to the log; switch_file.cpp: switches.txt
+    add_executable(ps2run host/main.cpp host/crash.cpp host/switch_file.cpp host/undub.cpp)  # crash.cpp: the lines a crash writes to the log; switch_file.cpp: switches.txt; undub.cpp: Japanese voices
     target_link_libraries(ps2run PRIVATE ps2game ps2runtime)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
         target_sources(ps2run PRIVATE host/profile.cpp)
