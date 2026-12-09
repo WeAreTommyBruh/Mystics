@@ -1,0 +1,421 @@
+#include "cheats.hpp"
+
+#include "ps2/system.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+namespace cheats {
+namespace {
+
+// --- Legaia 2 (SLUS-20414): where things are in EE RAM (GAME_PATCHES.md G11) ---
+constexpr std::uint32_t kGp = 0x4A5270;           // the game's gp, for its own routines
+constexpr std::uint32_t kFieldState = 0x49E8A4;   // gp-0x69CC: the field's state; 0xF walking about, 0xE (re)load the area
+constexpr std::uint32_t kAreaPath = 0x4222A8;     // the area file the field loads ("data/field/aa_pam/<area>.pam", lower case)
+constexpr std::uint32_t kLoadFlags = 0x4A3FDC;    // gp-0x1294: bit 0x40 is set by the game's area loader (0x2A24A0) before it loads
+constexpr std::uint32_t kMapIndex = 0x5F6E9C;     // the map of the area: an index into the area file's ARF list
+constexpr std::uint32_t kLoadCamera = 0x41ECA4;   // three floats the debug MAP CHANGE sets (0, -2000, 0) before a load
+constexpr std::uint32_t kAreaArchive = 0x41C750;  // the loaded area file in RAM ("EV" archive; its ARF chunk lists the maps)
+constexpr std::uint32_t kStats = 0x3FB7B0, kStatsStride = 0x48;  // per character: +0x20 max HP, +0x22 HP, +0x24 max MP, +0x26 MP, +0x28.. stats
+constexpr std::uint32_t kNames = 0x3FDE54, kNamesStride = 0x1D8;  // the party records' names (standalone.ini party_names)
+constexpr std::uint32_t kGame = 0x3FC3B8;          // +0 money; +0x174 the item slots' ids (1200 halfwords), +0xAD4 their counts (bytes)
+constexpr std::uint32_t kItemIds = kGame + 0x174, kItemCounts = kGame + 0xAD4, kItemSlots = 1200;
+constexpr std::uint32_t kItemTable = 0x3E13D0, kItemTableEntries = 29;  // {records, extra, first id, last id}, 12 bytes each
+constexpr std::uint32_t kAddItem = 0x254D00;       // the game's AddItem(id): one more of an item (99 at most), the menu's order rebuilt
+constexpr unsigned kFieldWalking = 0xF, kFieldLoadArea = 0xE;
+
+constexpr unsigned kMaxHp = 9999, kMaxMp = 999, kMaxStat = 999, kMaxMoney = 9999999;
+
+// The areas (the game's area files, data/field/aa_pam/*.pam), roughly in the order the story visits them. The names are the game's own
+// place names where it has one; a few areas the save screen never names show their file's name.
+struct Area {
+    const char *file, *name;
+};
+constexpr Area kAreas[] = {
+    {"nor", "Nohl"},
+    {"nor_2", "Nohl (later)"},
+    {"nor_3", "Nohl (end)"},
+    {"kariba", "Hunter's Wood"},
+    {"kariba_2", "Hunter's Wood (later)"},
+    {"keikoku", "Gale Canyon"},
+    {"drakin", "Darakin Citadel"},
+    {"drakin_2", "Darakin Citadel (later)"},
+    {"drakin_3", "Darakin Citadel (end)"},
+    {"doplin", "Doplin Castle"},
+    {"doplin_1", "Doplin Castle 2"},
+    {"doplin_2", "Doplin Castle 3"},
+    {"doplin_3", "Doplin Castle 4"},
+    {"gesui", "The Sewers"},
+    {"gabel", "Mt. Gabel"},
+    {"syugyoba", "Training grounds"},
+    {"jinga", "Hill of Giants, Jinga"},
+    {"mori", "The Forest Maze"},
+    {"yuno", "Forgotten Village, Yuno"},
+    {"krvia", "Freecity, Kravia"},
+    {"krv_kako", "Kravia (the past)"},
+    {"tanza", "Port Town, Tanza"},
+    {"tanza_in", "Tanza (inside)"},
+    {"azito", "Pirate's Hideout"},
+    {"volcano", "Volcanic Isle, Drokonia"},
+    {"volcano2", "Volcanic Isle 2"},
+    {"goodrich", "Phorchoon, Goodrich"},
+    {"goodmain", "Phorchoon (main)"},
+    {"goodaren", "Phorchoon (arena)"},
+    {"goodauch", "Phorchoon (auction)"},
+    {"goodcasi", "Phorchoon (casino)"},
+    {"kaze", "Wind Tower, Ellsworth"},
+    {"labyrins", "Underground Labyrinth"},
+    {"keikoku2", "The Thunder Mine"},
+    {"keikoku3", "The Thunder Mine 2"},
+    {"lake", "lake"},
+    {"hundred", "hundred"},
+    {"barrack", "barrack"},
+    {"dome", "dome"},
+    {"takara", "takara"},
+    {"qkyoku", "qkyoku"},
+    {"last", "Demiurge Tower"},
+    {"last_2", "Demiurge Tower 2"},
+    {"world", "World map"},
+    {"camp", "Camp"},
+};
+constexpr int kAreaCount = static_cast<int>(sizeof kAreas / sizeof kAreas[0]);
+
+// The item groups the page offers, by item id (the game's own id ranges, kItemTable)
+struct Group {
+    const char *name;
+    unsigned first, last;
+};
+constexpr Group kGroups[] = {
+    {"Accessories", 1, 100},         {"Lang's weapons", 301, 350}, {"Lang's armor", 351, 440},  {"Maya's equipment", 441, 502},
+    {"Kazan's equipment", 503, 564}, {"Sharon's equipment", 565, 654}, {"Ayne's equipment", 655, 695}, {"Items", 700, 949},
+    {"Special items", 950, 1049},   {"Materials", 1050, 1249},    {"Origin stones", 1250, 1349}, {"Food", 1400, 1599},
+    {"Seeds", 1600, 1659},           {"Key items", 1660, 1729},
+};
+constexpr int kGroupCount = static_cast<int>(sizeof kGroups / sizeof kGroups[0]);
+
+struct Stat {
+    const char *name;
+    std::uint32_t offset;
+};
+constexpr Stat kStatRows[] = {{"STR", 0x28}, {"DEF (high)", 0x2A}, {"DEF (low)", 0x2C}, {"INT", 0x2E}, {"MEN", 0x30}, {"AGL", 0x32}, {"CHA", 0x34}};
+constexpr int kStatCount = static_cast<int>(sizeof kStatRows / sizeof kStatRows[0]);
+
+enum RowId { kTeleport, kMap, kCharacter, kHp, kMp, kFirstStat, kMaxOut = kFirstStat + kStatCount, kRestore, kMoney, kGroup, kItem, kAmount, kGiveGroup, kRows };
+
+constexpr int kAmounts[] = {1, 10, 99};
+
+int g_area = 0, g_map = -1, g_character = 0, g_group = 0, g_item = 0, g_amount = 0;
+
+// Writes wait for the next vertical blank (ps2::write_ee_later), and the menu holds the game before it: what is written is kept here
+// too, laid over what is read, until the game has run a couple of frames.
+struct Pending {
+    std::uint32_t address;
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t frame;
+};
+std::vector<Pending> g_pending;
+
+void write(std::uint32_t address, std::vector<std::uint8_t> bytes) {
+    g_pending.push_back({address, bytes, ps2::frames_run()});
+    ps2::write_ee_later(address, std::move(bytes));
+}
+
+bool read(std::uint32_t address, void *out, std::size_t size) {
+    if (!ps2::read_ee(address, out, size)) return false;
+    const std::uint64_t now = ps2::frames_run();
+    std::erase_if(g_pending, [now](const Pending &p) { return now > p.frame + 2; });
+    for (const Pending &p : g_pending)
+        for (std::size_t i = 0; i < p.bytes.size(); ++i)
+            if (p.address + i >= address && p.address + i < address + size) static_cast<std::uint8_t *>(out)[p.address + i - address] = p.bytes[i];
+    return true;
+}
+
+std::uint32_t read32(std::uint32_t address) {
+    std::uint32_t v = 0;
+    read(address, &v, sizeof v);
+    return v;
+}
+unsigned read16(std::uint32_t address) {
+    std::uint16_t v = 0;
+    read(address, &v, sizeof v);
+    return v;
+}
+void write16(std::uint32_t address, unsigned v) { write(address, {static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8)}); }
+void write32(std::uint32_t address, std::uint32_t v) {
+    write(address, {static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 24)});
+}
+
+std::string read_text(std::uint32_t address, std::size_t most) {
+    std::string s(most, '\0');
+    if (!read(address, s.data(), most)) return "";
+    s.resize(std::strlen(s.c_str()));
+    return s;
+}
+
+bool game_loaded() { return read16(kStats + 0x20) > 0 && read16(kStats + 0x20) <= kMaxHp; }
+std::uint32_t character_base() { return kStats + static_cast<std::uint32_t>(g_character) * kStatsStride; }
+
+std::string character_name(int n) {
+    std::string name = read_text(kNames + static_cast<std::uint32_t>(n) * kNamesStride, 8);
+    static const char *const kDefault[] = {"Lang", "Maya", "Kazan", "Sharon", "Ayne"};
+    return name.empty() ? kDefault[n] : name;
+}
+
+// --- items: names from the game's own tables (a record per id, its name pointer first; 0x20 bytes for the four kinds of equipment,
+// 0x14 for accessories, 0x18 for the rest). Ids whose name is not plain English (unused, Japanese placeholders) or "None" are left out.
+std::string item_name(unsigned id) {
+    for (std::uint32_t e = 0; e < kItemTableEntries; ++e) {
+        const std::uint32_t at = kItemTable + e * 12;
+        const std::uint32_t records = read32(at);
+        const unsigned first = read16(at + 8), last = read16(at + 10);
+        if (id < first || id > last || !records) continue;
+        std::uint8_t kind = 0;
+        read(records + 0xA, &kind, 1);
+        kind &= 0x1F;
+        const std::uint32_t size = kind < 4 ? 0x20 : kind == 4 ? 0x14 : 0x18;
+        const std::string name = read_text(read32(records + (id - first) * size), 40);
+        if (name.empty() || name == "None") return "";
+        for (unsigned char c : name)
+            if (c < 32 || c > 126) return "";
+        return name;
+    }
+    return "";
+}
+
+struct Item {
+    unsigned id;
+    std::string name;
+};
+std::vector<Item> g_items;  // the chosen group's
+int g_items_group = -1;
+
+const std::vector<Item> &items() {
+    if (g_items_group != g_group) {
+        g_items.clear();
+        for (unsigned id = kGroups[g_group].first; id <= kGroups[g_group].last; ++id)
+            if (std::string name = item_name(id); !name.empty()) g_items.push_back({id, std::move(name)});
+        g_items_group = g_group;
+        g_item = 0;
+    }
+    return g_items;
+}
+
+unsigned item_count(unsigned id) {
+    std::vector<std::uint16_t> ids(kItemSlots);
+    if (!read(kItemIds, ids.data(), ids.size() * 2)) return 0;
+    for (std::uint32_t i = 0; i < kItemSlots; ++i)
+        if (ids[i] == id) {
+            std::uint8_t n = 0;
+            read(kItemCounts + i, &n, 1);
+            return n;
+        }
+    return 0;
+}
+
+void give(unsigned id, int amount) {
+    for (int i = 0; i < amount; ++i) ps2::call_ee_later(kAddItem, kGp, id);
+}
+
+// --- the maps of the area the field has loaded: the ARF chunk of the area file ("EV", its size, then chunks: tag, data offset, count,
+// count offsets from the file's start), each a path such as "data/field/last/sou12.pac"
+std::vector<std::string> area_maps() {
+    std::vector<std::string> maps;
+    const std::uint32_t base = read32(kAreaArchive) & 0x1FFFFFFF;
+    char magic[2] = {};
+    if (!read(base, magic, 2) || magic[0] != 'E' || magic[1] != 'V') return maps;
+    const std::uint32_t size = std::min<std::uint32_t>(read32(base + 4), 0x80000);
+    std::vector<std::uint8_t> file(size);
+    if (size < 16 || !read(base, file.data(), size)) return maps;
+    for (std::uint32_t p = 8; p + 12 <= size; p += 4) {
+        if (std::memcmp(&file[p], "ARF\x01", 4) != 0) continue;
+        std::uint32_t count = 0;
+        std::memcpy(&count, &file[p + 8], 4);
+        if (count == 0 || count > 200 || p + 12 + count * 4 > size) continue;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            std::uint32_t offset = 0;
+            std::memcpy(&offset, &file[p + 12 + i * 4], 4);
+            std::string path = offset < size ? std::string(reinterpret_cast<const char *>(&file[offset]), strnlen(reinterpret_cast<const char *>(&file[offset]), size - offset)) : "";
+            if (const std::size_t slash = path.rfind('/'); slash != std::string::npos) path = path.substr(slash + 1);
+            if (path.size() > 4 && path.compare(path.size() - 4, 4, ".pac") == 0) path.resize(path.size() - 4);
+            maps.push_back(path);
+        }
+        break;
+    }
+    return maps;
+}
+
+std::string current_area_file() {
+    std::string path = read_text(kAreaPath, 64);
+    const std::size_t slash = path.rfind('/');
+    if (slash != std::string::npos) path = path.substr(slash + 1);
+    if (path.size() > 4 && path.compare(path.size() - 4, 4, ".pam") == 0) path.resize(path.size() - 4);
+    return path;
+}
+
+std::string teleport(const std::string &area_file, unsigned map) {
+    if (!game_loaded()) return "Load a save first";
+    if (read32(kFieldState) != kFieldWalking) return "Only while walking about (not in a battle, menu or scene)";
+    std::string path = "data/field/aa_pam/" + area_file + ".pam";
+    std::vector<std::uint8_t> text(path.begin(), path.end());
+    text.push_back(0);
+    write(kAreaPath, text);
+    write(kMapIndex, {static_cast<std::uint8_t>(map), 0, 0, 0});
+    write(kLoadCamera, {0, 0, 0, 0, 0, 0, 0xFA, 0xC4, 0, 0, 0, 0});  // 0, -2000.0f, 0
+    write32(kLoadFlags, read32(kLoadFlags) | 0x40);
+    write32(kFieldState, kFieldLoadArea);  // the field loads the area at its next pass (0x2AFBB0), as the debug MAP CHANGE does
+    std::fprintf(stderr, "[cheats] teleport to %s, map %u\n", path.c_str(), map);
+    return "";
+}
+
+std::string change_stat(std::uint32_t offset, int step, unsigned most) {
+    const unsigned now = read16(character_base() + offset);
+    write16(character_base() + offset, static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 0, static_cast<int>(most))));
+    return "";
+}
+
+// HP and MP: the maximum goes up and down, and the current value is filled to it
+std::string change_pool(std::uint32_t max_offset, int step, unsigned most) {
+    const unsigned now = read16(character_base() + max_offset);
+    const unsigned to = static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 1, static_cast<int>(most)));
+    write16(character_base() + max_offset, to);
+    write16(character_base() + max_offset + 2, to);
+    return "";
+}
+
+void restore_party() {
+    for (std::uint32_t n = 0; n < 5; ++n) {
+        const std::uint32_t base = kStats + n * kStatsStride;
+        write16(base + 0x22, read16(base + 0x20));
+        write16(base + 0x26, read16(base + 0x24));
+    }
+}
+
+}  // namespace
+
+bool available(const std::string &serial) { return serial == "SLUS_204.14"; }
+
+std::vector<Row> rows() {
+    std::vector<Row> r(kRows);
+    const bool loaded = game_loaded();
+    r[kTeleport] = {"Teleport to", std::string(kAreas[g_area].name)};
+    {
+        const std::vector<std::string> maps = loaded ? area_maps() : std::vector<std::string>{};
+        static std::string area_seen;
+        if (const std::string area = current_area_file(); area != area_seen) area_seen = area, g_map = -1;  // a new area: start at its map now
+        if (maps.empty()) r[kMap] = {"Map in this area", "-"};
+        else {
+            if (g_map < 0 || g_map >= static_cast<int>(maps.size())) g_map = std::clamp(static_cast<int>(read32(kMapIndex)), 0, static_cast<int>(maps.size()) - 1);
+            r[kMap] = {"Map in this area (" + current_area_file() + ")", maps[static_cast<std::size_t>(g_map)] + "  " + std::to_string(g_map + 1) + "/" + std::to_string(maps.size())};
+        }
+    }
+    r[kCharacter] = {"Character", character_name(g_character)};
+    const std::uint32_t base = character_base();
+    const auto number = [&](std::uint32_t offset) { return loaded ? std::to_string(read16(base + offset)) : std::string("-"); };
+    r[kHp] = {"HP", loaded ? number(0x22) + " / " + number(0x20) : "-"};
+    r[kMp] = {"MP", loaded ? number(0x26) + " / " + number(0x24) : "-"};
+    for (int i = 0; i < kStatCount; ++i) r[kFirstStat + i] = {kStatRows[i].name, number(kStatRows[i].offset)};
+    r[kMaxOut] = {"Max out " + character_name(g_character), ""};
+    r[kRestore] = {"Restore the party's HP and MP", ""};
+    r[kMoney] = {"Money", loaded ? std::to_string(read32(kGame)) + " G" : "-"};
+    r[kGroup] = {"Item group", kGroups[g_group].name};
+    const std::vector<Item> &list = loaded ? items() : g_items;
+    if (list.empty()) r[kItem] = {"Give item", "-"};
+    else {
+        g_item = std::clamp(g_item, 0, static_cast<int>(list.size()) - 1);
+        const Item &it = list[static_cast<std::size_t>(g_item)];
+        r[kItem] = {"Give item (have " + std::to_string(item_count(it.id)) + ")", it.name};
+    }
+    r[kAmount] = {"How many", std::to_string(kAmounts[g_amount])};
+    r[kGiveGroup] = {"Give every item in this group", ""};
+    return r;
+}
+
+std::string help(int row) {
+    switch (row) {
+    case kTeleport: return "Enter: go there. The story stays where it is";
+    case kMap: return "Enter: go to this map of the area you are in";
+    case kCharacter: return "The character the lines below change";
+    case kHp: case kMp: return "< > change the maximum (current is filled)   Enter: max";
+    case kMaxOut: return "HP 9999, MP 999 and every stat 999";
+    case kMoney: return "< > 10000 G   Enter: 9999999 G";
+    case kItem: return "< > choose   Enter: give (when the game goes on)";
+    case kGiveGroup: return "Gives \"How many\" of each item in the group";
+    default: return row >= kFirstStat && row < kFirstStat + kStatCount ? "< > 10   Enter: 999. Changing equipment can recount it" : "";
+    }
+}
+
+std::string side(int row, int step) {
+    const auto cycle = [step](int value, int count) { return count > 0 ? (value + step % count + count) % count : 0; };
+    if (!game_loaded() && row != kTeleport && row != kGroup && row != kAmount && row != kCharacter) return "Load a save first";
+    switch (row) {
+    case kTeleport: g_area = cycle(g_area, kAreaCount); return "";
+    case kMap: g_map = cycle(g_map, static_cast<int>(area_maps().size())); return "";
+    case kCharacter: g_character = cycle(g_character, 5); return "";
+    case kHp: return change_pool(0x20, step * 100, kMaxHp);
+    case kMp: return change_pool(0x24, step * 10, kMaxMp);
+    case kMoney: {
+        const std::int64_t to = std::clamp<std::int64_t>(static_cast<std::int64_t>(read32(kGame)) + step * 10000, 0, kMaxMoney);
+        write32(kGame, static_cast<std::uint32_t>(to));
+        return "";
+    }
+    case kGroup: g_group = cycle(g_group, kGroupCount); return "";
+    case kItem: g_item = cycle(g_item, static_cast<int>(items().size())); return "";
+    case kAmount: g_amount = cycle(g_amount, 3); return "";
+    default:
+        if (row >= kFirstStat && row < kFirstStat + kStatCount) return change_stat(kStatRows[row - kFirstStat].offset, step * 10, kMaxStat);
+        return "";
+    }
+}
+
+std::string choose(int row, bool &close) {
+    close = false;
+    if (row == kCharacter || row == kGroup || row == kAmount) return side(row, 1);
+    if (!game_loaded()) return "Load a save first";
+    switch (row) {
+    case kTeleport: {
+        const std::string why = teleport(kAreas[g_area].file, 0);
+        close = why.empty();
+        return why.empty() ? std::string("Teleported to ") + kAreas[g_area].name : why;
+    }
+    case kMap: {
+        const std::vector<std::string> maps = area_maps();
+        if (maps.empty() || g_map < 0) return "No map list here";
+        const std::string why = teleport(current_area_file(), static_cast<unsigned>(g_map));
+        close = why.empty();
+        return why.empty() ? "Teleported to " + maps[static_cast<std::size_t>(g_map)] : why;
+    }
+    case kHp: change_pool(0x20, kMaxHp, kMaxHp); return "HP " + std::to_string(kMaxHp);
+    case kMp: change_pool(0x24, kMaxMp, kMaxMp); return "MP " + std::to_string(kMaxMp);
+    case kMaxOut:
+        change_pool(0x20, kMaxHp, kMaxHp);
+        change_pool(0x24, kMaxMp, kMaxMp);
+        for (const Stat &s : kStatRows) write16(character_base() + s.offset, kMaxStat);
+        return character_name(g_character) + " maxed out";
+    case kRestore: restore_party(); return "HP and MP restored";
+    case kMoney: write32(kGame, kMaxMoney); return "Money " + std::to_string(kMaxMoney) + " G";
+    case kItem: {
+        const std::vector<Item> &list = items();
+        if (list.empty()) return "";
+        const Item &it = list[static_cast<std::size_t>(std::clamp(g_item, 0, static_cast<int>(list.size()) - 1))];
+        give(it.id, kAmounts[g_amount]);
+        std::fprintf(stderr, "[cheats] give %d x item %u (%s)\n", kAmounts[g_amount], it.id, it.name.c_str());
+        return "Gave " + std::to_string(kAmounts[g_amount]) + " x " + it.name;
+    }
+    case kGiveGroup: {
+        const std::vector<Item> &list = items();
+        for (const Item &it : list) give(it.id, kAmounts[g_amount]);
+        std::fprintf(stderr, "[cheats] give %d x each of %zu items (%s)\n", kAmounts[g_amount], list.size(), kGroups[g_group].name);
+        return "Gave " + std::to_string(list.size()) + " items x " + std::to_string(kAmounts[g_amount]);
+    }
+    default:
+        if (row >= kFirstStat && row < kFirstStat + kStatCount) {
+            write16(character_base() + kStatRows[row - kFirstStat].offset, kMaxStat);
+            return std::string(kStatRows[row - kFirstStat].name) + " " + std::to_string(kMaxStat);
+        }
+        return "";
+    }
+}
+
+}  // namespace cheats

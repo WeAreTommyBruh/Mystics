@@ -19,14 +19,17 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, speedup, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
+    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
     exp_multiplier,
     lang_party, // Lang in the party or in the reserve (the game's ORDER menu moves Lang too, GAME_PATCHES G9)
     smooth_motion,  // in-between pictures on a 120 Hz+ screen (frame_interp.inc)
     voices,     // English or the Japanese disc's voices (host/undub.cpp, GAME_PATCHES G10)
     rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
     display_settings, graphics_settings, gameplay_settings, update_settings, update_channel, check_update, open_update_source, back,
-    name_edit   // names page: the highlighted character's name is being typed (editing() is true from now on)
+    name_edit,  // names page: the highlighted character's name is being typed (editing() is true from now on)
+    debug_settings,  // the settings menu's entry that opens the debug and cheats page (host/cheats.hpp; the menu switches page by itself)
+    debug_row,       // debug page: Enter on the highlighted line (debug_row() says which)
+    debug_side       // debug page: left or right on the highlighted line
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -54,13 +57,18 @@ struct Values {
     std::string voices;       // "English" or "Japanese", with a note for the next start or a missing disc
     bool voices_need_disc = false;  // Japanese chosen, and no Japanese disc image found
     std::string name_edit;
+    // the debug and cheats page: its lines (a name and its value), what the last line chosen did, and the help of the highlighted one
+    struct DebugRow {
+        std::string name, value;
+    };
+    std::vector<DebugRow> debug_rows;
+    std::string debug_note, debug_help;
     std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
     bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
-    int speedup = 4;
 };
 
 // The panel: straight (not premultiplied) RGBA, one std::uint32_t per pixel with red in the low byte, placed at x, y in window pixels.
@@ -90,6 +98,9 @@ public:
     bool editing() const { return editing_; }            // the highlighted line's name is being typed
     int name_row() const { return selected_; }           // the highlighted character
     void stop_edit() { editing_ = false; }
+    // --- the debug and cheats page: one line per thing it changes, scrolled ---
+    bool on_debug_page() const { return page_ == Page::debug; }
+    int debug_row() const { return selected_; }          // the highlighted line (Back after the last)
     bool back();                                         // return to the parent page; false on the main page
     void draw(int window_width, int window_height, const Values &values, Picture &out);
     // The player layout: the settings menu of a standalone game, drawn in the look of the game's own windows (a dark see-through box,
@@ -106,7 +117,7 @@ private:
     Command command(int index) const;
     int selected_ = 0;
     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
-    enum class Page { main, display, graphics, gameplay, updates, keys, names } page_ = Page::main;
+    enum class Page { main, display, graphics, gameplay, updates, keys, names, debug } page_ = Page::main;
     int main_selected_ = 0;
     int gameplay_selected_ = 0;
     int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
@@ -114,12 +125,15 @@ private:
     bool capturing_ = false;
     bool editing_ = false;
     int name_rows_ = 0;
+    int debug_rows_ = 0;       // debug page: number of lines before Back
+    void fit_debug();          // scrolls the debug page so that the highlighted line is shown
     bool defaults_armed_ = false;  // "Put back the default keys" was chosen once
     void fit();                // scrolls the keys page so that the highlighted line is shown
     int count() const;         // lines that can be highlighted on the current page
     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
     void draw_player(int window_width, int window_height, const Values &values, Picture &out);
     void draw_names(int window_width, int window_height, const Values &values, Picture &out);
+    void draw_debug(int window_width, int window_height, const Values &values, Picture &out);
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;

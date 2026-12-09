@@ -245,7 +245,6 @@ void load_settings() {
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 3);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
         else if (name == "anti_blur") g_settings.anti_blur = value != "off";
-        else if (name == "speedup") g_settings.speedup = std::clamp(number, 2, 4);
         else if (name == "renderer") {
             for (int i = 0; i < kRendererCount; ++i)
                 if (value == renderer_word(i)) g_settings.renderer = i;
@@ -353,8 +352,7 @@ bool save() {
          << "text = " << s.sharp_2d << "\n"
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
-         << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n"
-         << "speedup = " << s.speedup << "\n";
+         << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n";
     const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);

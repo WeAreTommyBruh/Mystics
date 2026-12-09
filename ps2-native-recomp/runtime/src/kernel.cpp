@@ -21,6 +21,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <vector>
 
 namespace ps2::kernel {
@@ -112,7 +113,7 @@ bool g_in_handler = false;
 // The game routines the kernel is running to the end right now (run_guest), innermost last: what each is, where, and since when.
 // A routine that never returns is stuck there with the clock still running (issue #127), so the closing lines and the F9 report name
 // it. Written on entry and on return only, never per instruction.
-enum class Routine : std::uint8_t { kIntc = 1, kDmac, kAlarm, kSyscall };
+enum class Routine : std::uint8_t { kIntc = 1, kDmac, kAlarm, kSyscall, kHost };
 struct GuestCall {
     std::uint32_t address;
     Routine kind;
@@ -233,6 +234,7 @@ std::string routine_words(Routine kind, std::uint32_t number) {
     case Routine::kIntc: std::snprintf(b, sizeof b, "INTC %u (%s) handler", number, irq_name(false, number)); break;
     case Routine::kDmac: std::snprintf(b, sizeof b, "DMAC %u (%s) handler", number, irq_name(true, number)); break;
     case Routine::kAlarm: std::snprintf(b, sizeof b, "alarm %u callback", number); break;
+    case Routine::kHost: std::snprintf(b, sizeof b, "routine the host called (call_ee_later)"); break;
     default: std::snprintf(b, sizeof b, "system call 0x%02X (set by the game)", number); break;
     }
     return b;
@@ -294,6 +296,25 @@ std::uint32_t run_guest(Cpu &c, Routine kind, std::uint32_t number, std::uint32_
 }
 
 void run_traced(Cpu &c, bool dmac, unsigned cause, const std::vector<Handler> &handlers);
+
+// call_ee_later's routines (ps2/system.hpp): asked for on the host's thread, run on the game's at the next point it could take an
+// interrupt, one after another in the order asked
+struct HostCall {
+    std::uint32_t address, gp, a0, a1;
+};
+std::mutex g_host_calls_lock;
+std::vector<HostCall> g_host_calls;
+std::atomic<bool> g_host_calls_waiting{false};
+
+void run_host_calls(Cpu &c) {
+    std::vector<HostCall> calls;
+    {
+        std::lock_guard<std::mutex> hold(g_host_calls_lock);
+        calls.swap(g_host_calls);
+        g_host_calls_waiting.store(false, std::memory_order_relaxed);
+    }
+    for (const HostCall &h : calls) run_guest(c, Routine::kHost, 0, h.address, h.a0, h.a1, 0, h.gp);
+}
 
 void run_intc(Cpu &c, unsigned cause) {
     hw::intc_ack(cause);
@@ -737,6 +758,7 @@ void service(Cpu &c) {
             if (dmac) run_dmac(c, static_cast<unsigned>(std::countr_zero(dmac)));
             else run_intc(c, static_cast<unsigned>(std::countr_zero(pending)));
         }
+        if (g_host_calls_waiting.load(std::memory_order_relaxed) && c.pc != kIdle) run_host_calls(c);
     }
     // Threads start with kIdle as their return address, and the idle loop is the only other way to get
     // there with no thread current. A thread that is still current and running at kIdle has returned from
@@ -1472,6 +1494,12 @@ const char *syscall_name(std::uint32_t n) {
 }
 
 namespace ps2 {
+
+void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1) {
+    std::lock_guard<std::mutex> hold(kernel::g_host_calls_lock);
+    kernel::g_host_calls.push_back({address, gp, a0, a1});
+    kernel::g_host_calls_waiting.store(true, std::memory_order_relaxed);
+}
 
 void syscall(Cpu &c, std::uint32_t pc) {
     ++hw::g_slow_seq;  // a system call is something a waiting loop is not skipped over (hw.cpp, spin_watch)

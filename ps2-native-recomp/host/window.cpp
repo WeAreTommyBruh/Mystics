@@ -53,13 +53,13 @@
 
 #include "keymap.hpp"
 #include "quickmenu.hpp"
+#include "cheats.hpp"
 #include "touch.hpp"
 #include "settings.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
-#include "steady.hpp"
 #include "stretch.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
@@ -157,6 +157,7 @@ std::string g_key_note;  // the keys page's message line: what the last change d
 // the names page: the name being typed, and names written since the menu opened (the game writes them at its next vertical blank,
 // which comes only once the menu lets it go on)
 std::string g_name_edit;
+std::string g_debug_note;  // what the debug page's last line did (host/cheats.hpp)
 std::map<int, std::string> g_new_names;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
@@ -179,8 +180,9 @@ Uint32 g_note_until = 0;
 bool g_start_note = false;
 // Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
 // the sound (which plays faster, host/stretch.hpp) and a picture is shown only once about a refresh of the screen has gone by
-// (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off. A PC that cannot keep the chosen speed gets the most it can
-// hold (steady.hpp; KNOWN_ISSUES: about 2 to 3x on the RX 5600 XT); showing every g_speedup-th picture then gave fewer, uneven pictures (27 a second at 4x resolution).
+// (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off, kSpeedup: on. A PC that cannot keep 4x runs as fast as it
+// can; showing every g_speedup-th picture instead gave fewer, uneven pictures (27 a second at 4x resolution).
+constexpr int kSpeedup = 4;
 std::atomic<int> g_speedup{1};  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
 std::atomic<std::uint64_t> g_speedup_gap{0};  // performance counter ticks between shown pictures while the speed-up is on
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
@@ -1036,7 +1038,7 @@ void note_speedup_gap() {
 }
 
 void toggle_speedup() {
-    const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : pcsettings::current().speedup;
+    const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : kSpeedup;
     note_speedup_gap();
     g_speedup.store(speed, std::memory_order_relaxed);
     apply_interpolation();
@@ -1162,7 +1164,6 @@ void player_values(quickmenu::Values &v) {
     if (s.xbox_icons != s.xbox_icons_now) v.button_icons += " (next start)";
     v.volume = s.volume;
     v.anti_blur = s.anti_blur;
-    v.speedup = s.speedup;
     v.renderer = pcsettings::renderer_label(s.renderer);
     v.look = keymap::look_name(s.look & ~1);  // smooth edges is shown under Anti-aliasing, FSR on its own line
     v.fsr = s.fsr;
@@ -1182,6 +1183,13 @@ void player_values(quickmenu::Values &v) {
         v.lang_party = at < 0 ? "" : at < 3 ? "In the party" : "In the reserve";
     }
     v.name_edit = g_name_edit;
+    if (g_menu.on_debug_page()) {
+        if (cheats::available(pcsettings::standalone().serial)) {
+            for (const cheats::Row &r : cheats::rows()) v.debug_rows.push_back({r.name, r.value});
+            v.debug_help = cheats::help(g_menu.debug_row());
+            v.debug_note = g_debug_note;
+        } else v.debug_note = "Nothing here for this game";
+    }
     v.texture_filter = pcsettings::kTextureFilters[s.texture_filter].label;
     if (s.renderer == pcsettings::kRendererSoftware) v.texture_filter += " (GPU required)";
     else if (s.texture_filter != s.texture_filter_now || s.renderer_now == pcsettings::kRendererSoftware)
@@ -1362,10 +1370,6 @@ void player_command(quickmenu::Command c, int step) {
         s.sharp_2d = g_sharp_next;
         break;
     case Command::volume: s.volume = std::clamp(s.volume + (step < 0 ? -1 : 1), 0, 10); break;
-    case Command::speedup:
-        s.speedup = std::clamp(s.speedup + (step < 0 ? -1 : 1), 2, 4);
-        if (g_speedup.load(std::memory_order_relaxed) > 1) g_speedup.store(s.speedup, std::memory_order_relaxed);  // on now: the new speed at once
-        break;
     case Command::anti_blur:
         s.anti_blur = !s.anti_blur;
         ps2::set_anti_blur(s.anti_blur);  // the next frame the game draws
@@ -1432,6 +1436,23 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
+        // PS2_MENU_PPM=<folder>: every drawing of the menu as menu_NNN.ppm there, for checking a page without a screen (a test run's)
+        if (const std::string folder = ps2::os::env("PS2_MENU_PPM"); !folder.empty()) {
+            static int number = 0;
+            char name[32];
+            std::snprintf(name, sizeof name, "/menu_%03d.ppm", number++);
+            if (std::FILE *f = ps2::os::open(folder + name, "wb")) {
+                const quickmenu::Picture &p = g_menu_picture;
+                std::fprintf(f, "P6\n%d %d\n255\n", p.width, p.height);
+                for (const std::uint32_t px : p.rgba) {
+                    const unsigned a = px >> 24;  // over black, as the panel is over a dark game picture
+                    const unsigned char rgb[3] = {static_cast<unsigned char>((px & 0xFF) * a / 255), static_cast<unsigned char>((px >> 8 & 0xFF) * a / 255),
+                                                  static_cast<unsigned char>((px >> 16 & 0xFF) * a / 255)};
+                    std::fwrite(rgb, 1, 3, f);
+                }
+                std::fclose(f);
+            }
+        }
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
@@ -1682,7 +1703,7 @@ void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
-                            c == Command::anti_blur || c == Command::speedup || c == Command::antialias || c == Command::fsr ||
+                            c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
@@ -1702,6 +1723,17 @@ void menu_command(quickmenu::Command c, int step) {
         check_for_updates();
 #endif
         break;
+    case Command::debug_settings: g_debug_note.clear(); break;
+    case Command::debug_row: {
+        bool close = false;
+        g_debug_note = cheats::choose(g_menu.debug_row(), close);
+        if (close) {
+            close_menu(g_debug_note.c_str());
+            return;
+        }
+        break;
+    }
+    case Command::debug_side: g_debug_note = cheats::side(g_menu.debug_row(), step); break;
     case Command::open_update_source:
 #ifndef __ANDROID__
         if (SDL_OpenURL(updates::source_page(pcsettings::current().dev_updates)) != 0)
@@ -1767,7 +1799,7 @@ void menu_command(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
+    case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::quit:
@@ -2158,18 +2190,26 @@ void wait_until(std::uint64_t target) {
     }
 }
 
-SteadySpeed g_steady;  // emulation thread
+// The speed-up's clock (emulation thread): when the current frame may end, 0 while the speed-up is off. It always aims at 4x. A frame
+// that ends late is not made up for by rushing the next ones; more than kFastSlack behind, the clock starts again from now. A slow PC
+// therefore runs as fast as each moment allows. (Until 2026-12-09 a lower speed was held after a slow spell, and raised a quarter step
+// at a time no more often than every 8 to 24 s: a load at the title or in a menu left the speed-up near 1.5x there for over a minute.)
+std::uint64_t g_fast_next = 0;
+constexpr double kFastSlack = 0.1;  // seconds
 
 void pace() {
     if (no_limit()) return;
     if (const int speed = g_speedup.load(std::memory_order_relaxed); speed > 1) {
-        const double frequency = static_cast<double>(SDL_GetPerformanceFrequency()), before = g_steady.speed();
-        // the chosen speed, or the most the PC keeps up (steady.hpp)
-        wait_until(static_cast<std::uint64_t>(g_steady.frame(audio_seconds(), 1.0 / (ps2::g_options.pal ? 50.0 : 60.0), speed) * frequency));
+        const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+        const auto period = static_cast<std::uint64_t>(frequency / ((ps2::g_options.pal ? 50.0 : 60.0) * speed));
+        const std::uint64_t now = SDL_GetPerformanceCounter();
+        if (g_fast_next && now < g_fast_next + static_cast<std::uint64_t>(kFastSlack * frequency)) {
+            g_fast_next += period;
+            wait_until(g_fast_next);
+        } else {
+            g_fast_next = now;  // the first sped-up frame, or far behind (a load, a scene the PC cannot run at 4x)
+        }
         g_last = SDL_GetPerformanceCounter();
-        static const bool log = !ps2::os::env("PS2_SPEED_LOG").empty();
-        if (log && g_steady.speed() != before)
-            std::fprintf(stderr, "[speed] frame %llu: the speed-up now holds %.2fx\n", static_cast<unsigned long long>(ps2::frames_run()), g_steady.speed());
         if (g_audio) {
             g_pipe->set_fast(true);  // the sound plays as fast as the game makes it, without a change of pitch
             g_pipe->frame(audio_seconds());  // how fast the game makes sound sets how fast it is played
@@ -2177,7 +2217,7 @@ void pace() {
         }
         return;
     }
-    g_steady.restart();
+    g_fast_next = 0;
     if (g_audio) g_pipe->set_fast(false);
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
@@ -2654,10 +2694,10 @@ bool open_window(bool fullscreen) {
         apply_display_settings();  // the window size or full screen mode of the player's settings
         update_display_aspect();
     }
-    // PS2_SPEEDUP=2..4: start with the speed-up on at that speed (for measuring it; the player uses F3 / R3)
-    if (const int speed = std::atoi(ps2::os::env("PS2_SPEEDUP").c_str()); speed >= 2 && speed <= 4) {
+    // PS2_SPEEDUP=1: start with the speed-up on (for measuring it; the player uses F3 / R3)
+    if (const std::string speedup = ps2::os::env("PS2_SPEEDUP"); !speedup.empty() && speedup != "0") {
         note_speedup_gap();
-        g_speedup.store(speed, std::memory_order_relaxed);
+        g_speedup.store(kSpeedup, std::memory_order_relaxed);
     }
 #ifdef _WIN32
     SDL_SysWMinfo wm_info;

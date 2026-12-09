@@ -1,0 +1,28 @@
+#pragma once
+
+// Settings > Debug and cheats (GAME_PATCHES.md G11): Legaia 2's own debug features, made usable from the settings menu. Teleport to any
+// area and map with the game's own area loader (the one its leftover MAP CHANGE debug menu uses), change a character's HP, MP and
+// stats, set the money, and give any item, weapon or piece of equipment with the game's own routine. Everything here is Legaia 2's
+// (SLUS-20414) EE RAM: host/window.cpp shows the page only for that game.
+
+#include <string>
+#include <vector>
+
+namespace cheats {
+
+// Is this game's debug page (standalone.ini serial SLUS_204.14)
+bool available(const std::string &serial);
+
+struct Row {
+    std::string name, value;
+};
+
+// The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.
+std::vector<Row> rows();
+std::string help(int row);
+// Left and right (step -1 or 1) on a line: go through its values. Enter: do what the line does. Both say what they did in a short
+// note (empty for nothing to say). close is set when the menu should give the game back at once (a teleport shows straight away).
+std::string side(int row, int step);
+std::string choose(int row, bool &close);
+
+}  // namespace cheats

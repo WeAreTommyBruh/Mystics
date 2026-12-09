@@ -34,6 +34,12 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   `build-windows.bat` (native build on Windows) has not been run on Windows yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
+- Debug and cheats (GAME_PATCHES.md G11) was tested headless only (2026-12-09).
+  - A teleport keeps the story's flags, so an area can show people and events of the chapter you are in, and a key event of another
+    chapter can be missing or play out of turn. A save made after a teleport keeps that. Save to another slot first.
+  - Some of the 45 areas (lake, hundred, barrack, dome, takara, qkyoku) show their file's name: the game names them nowhere, and not
+    all were visited.
+  - Stats written by the page can be recounted by the game when equipment changes.
 - Renderer = Software draws at 1x only: the C++ GS has no upscaling, so Resolution then only sets the window size.
 
 ## Frame rate and speed-up
@@ -44,9 +50,10 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   and is off while the speed-up runs. A 144 or 165 Hz screen gets one in-between frame per game frame, so the frames are not all on
   screen equally long (a variable-refresh screen avoids that). Its shaders were tested on saved frames; the in-window presenting has
   not been seen on a fast screen yet.
-- Speed-up (F3 / R3, 2x to 4x) is not always the chosen speed. Since 2026-12-08 a PC that cannot keep it gets a lower speed it can hold
-  (in quarter steps, `host/steady.hpp`) instead of one that changes with every scene; it is raised again, slowly, when there is time to
-  spare. Checked with simulated loads (`tests/steady_test.cpp`), not yet watched on an idle PC. What the PC can do: in a window at 4x, the Avalon battle ran
+- Speed-up (F3 / R3) is 4x, and a PC that cannot keep 4x runs as fast as it can, so the speed can change from scene to scene. Since
+  2026-12-09 it no longer holds a lower speed after a slow spell: that held speed rose a quarter step at a time, no more than every 8
+  to 24 s, so a load at the title or in a menu left the speed-up near 1.5x there (measured headless at 4x resolution, where the load
+  menu itself runs at 4.2x and the field at 3.4x without a window). The 2x and 3x choices are gone. What the PC can do: in a window at 4x, the Avalon battle ran
   at about 1.8x (4x resolution) and 2.8x (1x resolution) on the RX 5600 XT, where the window thread is the limit. Since 2026-12-07 a
   picture is shown about once per screen refresh (35 to 50 a second at 4x resolution, about 52 at 1x, before: 27 and 41), and the sound
   plays sped up at the same pitch instead of being cut short (6 short gaps in 21 s at 4x resolution, none at 1x). R3 is held back from

@@ -119,15 +119,16 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
 #ifndef __ANDROID__
                                        Command::update_settings,
 #endif
-                                       Command::quit};
+                                       Command::debug_settings, Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
-constexpr Command kGameplayCommands[] = {Command::speedup, Command::random_encounters, Command::always_escape,
+constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape,
                                          Command::exp_multiplier, Command::lang_party, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
+constexpr int kDebugVisible = 14;  // lines of the debug page shown at once; the page scrolls
 
 constexpr std::uint32_t rgba(int r, int g, int b, int a) {
     return static_cast<std::uint32_t>(r) | static_cast<std::uint32_t>(g) << 8 | static_cast<std::uint32_t>(b) << 16 | static_cast<std::uint32_t>(a) << 24;
@@ -228,6 +229,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::graphics_settings: return {"Graphics >", ""};
     case Command::gameplay_settings: return {"Gameplay >", ""};
     case Command::update_settings: return {"Updates >", ""};
+    case Command::debug_settings: return {"Debug and cheats >", ""};
     case Command::update_channel: return {"Update channel", v.update_channel};
     case Command::check_update: return {"Check for updates", v.update_status};
     case Command::open_update_source: return {"Open source page >", ""};
@@ -241,7 +243,6 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::button_icons: return {"Button icons", v.button_icons};
     case Command::renderer: return {"Renderer", v.renderer};
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
-    case Command::speedup: return {"Speed-up (F3 / R3)", std::to_string(v.speedup) + "x"};
     case Command::look: return {"Screen filtering", v.look};
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
@@ -305,6 +306,7 @@ Command Menu::command(int index) const { return commands()[index]; }
 int Menu::count() const {
     if (page_ == Page::keys) return key_rows_ + 2;
     if (page_ == Page::names) return name_rows_ + 1;
+    if (page_ == Page::debug) return debug_rows_ + 1;
     return static_cast<int>(commands().size());
 }
 
@@ -315,6 +317,13 @@ void Menu::fit() {
         if (selected_ >= top_ + shown) top_ = selected_ - shown + 1;
     }
     top_ = std::clamp(top_, 0, std::max(0, key_rows_ - shown));
+}
+
+void Menu::fit_debug() {
+    const int n = debug_rows_ + 1, shown = std::min(n, kDebugVisible);
+    if (selected_ < top_) top_ = selected_;
+    if (selected_ >= top_ + shown) top_ = selected_ - shown + 1;
+    top_ = std::clamp(top_, 0, std::max(0, n - shown));
 }
 
 bool Menu::back() {
@@ -344,6 +353,7 @@ void Menu::move(int delta) {
     const int n = count();
     selected_ = (selected_ + delta % n + n) % n;
     if (page_ == Page::keys) fit();
+    if (page_ == Page::debug) fit_debug();
 }
 
 Command Menu::choose() {
@@ -371,6 +381,11 @@ Command Menu::choose() {
         back();
         return Command::none;
     }
+    if (page_ == Page::debug) {
+        if (selected_ < debug_rows_) return Command::debug_row;
+        back();
+        return Command::none;
+    }
     const Command c = command(selected_);
     if (c == Command::back) {
         back();
@@ -387,6 +402,13 @@ Command Menu::choose() {
         default: page_ = Page::gameplay; break;
         }
         return Command::none;
+    }
+    if (c == Command::debug_settings) {
+        main_selected_ = selected_;
+        page_ = Page::debug;
+        selected_ = 0;
+        top_ = 0;
+        return c;
     }
     if (c == Command::rename) {
         gameplay_selected_ = selected_;
@@ -412,11 +434,12 @@ Command Menu::choose() {
 
 Command Menu::side() const {
     if (page_ == Page::keys || page_ == Page::names) return Command::none;
+    if (page_ == Page::debug) return selected_ < debug_rows_ ? Command::debug_side : Command::none;
     const Command c = command(selected_);
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
-    case Command::anti_blur: case Command::speedup: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
+    case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices: return c;
     default: return Command::none;
     }
@@ -431,6 +454,12 @@ bool Menu::select_at(int x, int y) {
         if (now < 0) return false;
         if (now != selected_) defaults_armed_ = false;
         selected_ = now;
+        return true;
+    }
+    if (page_ == Page::debug) {
+        const int shown = std::min(debug_rows_ + 1, kDebugVisible);
+        if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + shown * entry_h_) return false;
+        selected_ = top_ + (y - entry_y_) / entry_h_;
         return true;
     }
     if (editing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + count() * entry_h_) return false;
@@ -516,6 +545,10 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     }
     if (page_ == Page::names) {
         draw_names(window_width, window_height, values, out);
+        return;
+    }
+    if (page_ == Page::debug) {
+        draw_debug(window_width, window_height, values, out);
         return;
     }
     if (player_) {
@@ -692,6 +725,73 @@ void Menu::draw_names(int window_width, int window_height, const Values &values,
     c.shaded((pad + bar_pad) * s, y, s, hint, t.dim);
     y += 12 * s;
     c.shaded((pad + bar_pad) * s, y, s, pad_hint, t.dim);
+}
+
+void Menu::draw_debug(int window_width, int window_height, const Values &values, Picture &out) {
+    const Theme &t = player_ ? kPlayerTheme : kDevTheme;
+    static const std::string kHint = "Enter / {ok}: do   < >: change   Esc / {back}: back";
+    debug_rows_ = static_cast<int>(values.debug_rows.size());
+    selected_ = std::clamp(selected_, 0, debug_rows_);
+    fit_debug();
+    const int n = debug_rows_ + 1, shown = std::min(n, kDebugVisible);
+    constexpr int kNameChars = 30, kValueChars = 28;
+    const int chars = std::max(static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars);
+    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
+    const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
+    const int units_h = pad + 8 + 12 + shown * bar_h + gap + 11 + 12 + 12 + 8 + pad;
+    const int s = std::clamp(std::min(window_height * 17 / 20 / units_h, window_width * 9 / 10 / units_w), 1, 8);
+    out.width = units_w * s;
+    out.height = units_h * s;
+    out.x = std::max(0, (window_width - out.width) / 2);
+    out.y = std::max(0, (window_height - out.height) / 2);
+    out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
+    g_pad_style = values.pad_style;
+    Canvas c{out};
+    c.frame(out.width, s, t.frame);
+    const auto fit_text = [](const std::string &line, std::size_t max) { return line.size() <= max ? line : line.substr(0, max - 3) + "..."; };
+    int y = pad * s;
+    c.shaded((pad + bar_pad) * s, y, s, "Debug and cheats", t.title);
+    if (n > shown) {
+        const std::string where = std::to_string(top_ + 1) + "-" + std::to_string(top_ + shown) + " of " + std::to_string(n);
+        c.shaded(out.width - (pad + bar_pad) * s - static_cast<int>(where.size()) * 6 * s + s, y, s, where, t.dim);
+    }
+    y += 8 * s + 6 * s;
+    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+    y += 6 * s;
+    entry_x_ = out.x + pad * s;
+    entry_y_ = out.y + y;
+    entry_w_ = out.width - 2 * pad * s;
+    entry_h_ = bar_h * s;
+    const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
+    for (int r = 0; r < shown; ++r) {
+        const int i = top_ + r;
+        const bool lit = i == selected_;
+        if (lit) {
+            c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
+            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
+        }
+        const std::uint32_t color = lit ? t.bar_text : t.text;
+        if (i == debug_rows_) {
+            c.shaded(name_x, y + 3 * s, s, "Back", color);
+        } else {
+            const Values::DebugRow &row = values.debug_rows[static_cast<std::size_t>(i)];
+            c.shaded(name_x, y + 3 * s, s, fit_text(row.name, kNameChars), color);
+            if (!row.value.empty()) {
+                const std::string value = fit_text(row.value, kValueChars - 4);
+                const std::string text = lit ? "< " + value + " >" : value;
+                c.shaded(value_right - static_cast<int>(text.size()) * 6 * s + s, y + 3 * s, s, text, lit ? t.bar_text : t.bar_dim);
+            }
+        }
+        y += bar_h * s;
+    }
+    y += gap * s;
+    c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+    y += 6 * s;
+    c.shaded((pad + bar_pad) * s, y, s, fit_text(values.debug_note, static_cast<std::size_t>(chars)), t.title);
+    y += 12 * s;
+    c.shaded((pad + bar_pad) * s, y, s, fit_text(values.debug_help, static_cast<std::size_t>(chars)), t.dim);
+    y += 12 * s;
+    c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player) {

@@ -100,6 +100,9 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
 bool read_ee(std::uint32_t address, void *out, std::size_t size);
 // Writes bytes into EE RAM at the next vertical blank: the host thread asks, the game's thread writes.
 void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes);
+// Runs a routine of the game's (a0, a1, the game's gp) on the game's thread, at the next point where it could take an interrupt, nested
+// as an interrupt handler is: the game's own code does a change for the host (the debug page gives an item with the game's routine).
+void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1 = 0);
 // Writes bytes into EE RAM at every vertical blank from now on (a loaded state gets them back at once): text of the host's that a code
 // toggle points the game at, and the toggle's switch.
 void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes);

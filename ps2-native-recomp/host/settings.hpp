@@ -82,7 +82,6 @@ struct Settings {
     int volume = 10;         // 0 to 10
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
-    int speedup = 4;         // 2 to 4: how fast the speed-up key (F3, or R3 on a controller) runs the game while it is on
     int renderer_now = kRendererAuto;  // the one this run started with (not written)
 };
 

@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <tuple>
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
 #include <pthread.h>
@@ -56,6 +57,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 #endif
 
@@ -153,7 +155,33 @@ void write_scene_party() {
     std::memcpy(PS2_RAM + g_scene_party_to, ids, sizeof ids);
 }
 
+// PS2_POKE=frame:hexaddr:hexbytes[;...] (bytes in memory order, "s" before them for a text string written with its ending zero):
+// writes main memory once at the vertical blank of that frame. For trying out a write the host would make (the debug page's).
+void write_pokes() {
+    static const std::vector<std::tuple<std::uint64_t, std::uint32_t, std::vector<std::uint8_t>>> pokes = [] {
+        std::vector<std::tuple<std::uint64_t, std::uint32_t, std::vector<std::uint8_t>>> list;
+        const char *spec = std::getenv("PS2_POKE");
+        for (std::string rest = spec ? spec : ""; !rest.empty();) {
+            const std::size_t semi = rest.find(';');
+            const std::string one = rest.substr(0, semi);
+            rest = semi == std::string::npos ? "" : rest.substr(semi + 1);
+            const std::size_t a = one.find(':'), b = one.find(':', a + 1);
+            if (a == std::string::npos || b == std::string::npos) continue;
+            std::vector<std::uint8_t> bytes;
+            const std::string data = one.substr(b + 1);
+            if (!data.empty() && data[0] == 's') bytes.assign(data.begin() + 1, data.end()), bytes.push_back(0);
+            else
+                for (std::size_t i = 0; i + 1 < data.size(); i += 2) bytes.push_back(static_cast<std::uint8_t>(std::strtoul(data.substr(i, 2).c_str(), nullptr, 16)));
+            list.emplace_back(std::strtoull(one.c_str(), nullptr, 10), static_cast<std::uint32_t>(std::strtoul(one.c_str() + a + 1, nullptr, 16)), bytes);
+        }
+        return list;
+    }();
+    for (const auto &[frame, address, bytes] : pokes)
+        if (frame == g_frames && address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
+}
+
 void write_ee_requests() {
+    write_pokes();
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
     write_scene_party();
     for (const auto *list : {&g_ee_writes, &g_ee_kept})

@@ -308,3 +308,64 @@ Status: TESTED headless 2026-12-09. A fresh boot with Japanese voices leaves the
 battles happen), a random battle read its voices from the Japanese image. The sound of the two runs is identical except for the voice
 lines (the battle-start cry and the attack shouts). A state saved with Japanese voices and loaded without them gets an index equal to an
 English boot's.
+
+## G11. Debug and cheats (Settings page, no change to the game's code)
+
+Settings > Debug and cheats (`host/cheats.cpp`) works the game's RAM from the settings menu, while the menu holds the game. Its writes
+go through `ps2::write_ee_later` (the next vertical blank). The page lays them over what it reads, so it shows a change at once.
+
+- **Teleport** uses the area loader of the game's leftover debug menu. That menu still exists: word `0x49EA48` = 1 draws DEBUG MODE /
+  LOAD DATA with MAP CHANGE and AREA CHANGE, but they do not take the first pad's input. The handler at `0x297518` does the following,
+  and the page does the same:
+  - Writes the area file's path, `data/field/aa_pam/<area>.pam`, at `0x4222A8`. The game builds it with strcpy/strcat and lower-cases it.
+  - Sets bit `0x40` of `0x4A3FDC` (gp-0x1294).
+  - Writes the map index at `0x5F6E9C`.
+  - Sets the three floats at `0x41ECA4` to (0, -2000, 0).
+  - Sets the field state `0x49E8A4` (gp-0x69CC) to `0xE`.
+
+  On its next pass the field calls `0x2AFBB0`, which loads the area and map and sets the state back to `0xF`. The page only teleports
+  in state `0xF` (walking about). The 45 area files are listed in `host/cheats.cpp`. The maps of the loaded area come from the `ARF`
+  chunk of the area file in RAM (pointer at `0x41C750`, an "EV" archive): count, then offsets to `data/field/<area>/<map>.pac` paths.
+  The story flags stay as they are, so an area can show the state the story is in now, not the one of its own chapter.
+- **Characters**: the stats are at `0x3FB7B0` + n × `0x48`, with n = 0 Lang, 1 Maya, 2 Kazan, 3 Sharon and 4 Ayne.
+  - `+0x20` max HP, `+0x22` HP, `+0x24` max MP, `+0x26` MP.
+  - `+0x28` STR, `+0x2A` DEF high, `+0x2C` DEF low, `+0x2E` INT, `+0x30` MEN, `+0x32` AGL, `+0x34` CHA.
+
+  These were checked by writing 101 to 108 and reading the Status screen. `+0x36` is not shown there. Level is `+0x3E`; the page
+  leaves it alone, since EXP would not match.
+- **Money** is the word at `0x3FC3B8` (the game's main struct). Items are 1,200 slots there: ids at `+0x174` (halfwords), counts at
+  `+0xAD4` (bytes).
+- **Items** are given with the game's own AddItem (`0x254D00`, a0 = id). It fills a slot, stops at 99, marks the item as seen in the
+  bitset at `+0x94` and rebuilds the item menu's order. The host calls it through the runtime's `ps2::call_ee_later` (new): the routine
+  runs on the game's thread at the next point that could take an interrupt, nested like an interrupt handler, with the game's gp
+  `0x4A5270`.
+
+  Item names come from the game's table at `0x3E13D0`: 29 rows of {records, extra, first id, last id}. A record starts with its name
+  pointer. Records are `0x20` bytes for weapons and armor (kinds 0 to 3, the kind is byte `+0xA` & 0x1F), `0x14` for accessories and
+  `0x18` for everything else. Ids whose name is Japanese (unused placeholders) or "None" are left out.
+
+  The id ranges:
+
+  | Ids | Items |
+  |---|---|
+  | 1-100 | Accessories |
+  | 301-440 | Lang |
+  | 441-502 | Maya |
+  | 503-564 | Kazan |
+  | 565-654 | Sharon |
+  | 655-695 | Ayne |
+  | 700-949 | Items |
+  | 950-1049 | Special |
+  | 1050-1249 | Materials |
+  | 1250-1349 | Origin stones |
+  | 1400-1599 | Food |
+  | 1600-1659 | Seeds |
+  | 1660-1729 | Key items |
+
+Status: TESTED headless 2026-12-09, from the Demiurge Tower save, in the standalone program with a virtual controller script
+(`PS2_PAD_SCRIPT`), and with the page's drawings saved by the new `PS2_MENU_PPM` switch.
+- Max out Lang and Money max: the game's menu showed HP 9999/9999, MP 999/999 and 9999999 G.
+- Giving Broad Sword 1 and then 10 times left a slot with count 11 and its seen bit set.
+- Teleport to Nohl, then "Map in this area" to map 3, loaded the town and then a house inside it.
+
+Also tested: the Volcanic Isle through `PS2_POKE` (new: `frame:address:bytes`, written once at that frame's vertical blank).
