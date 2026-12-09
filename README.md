@@ -27,9 +27,6 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
-### RecompLauncher
-[RecompLauncher](https://recomplauncher.com) can do these steps for you, using `recomplauncher.json`: pick your `.iso` and it runs the build script (`--prepare`), then starts the game with your disc. The build tools still have to be installed first: on Linux the `apt` line above, on Windows run `build-windows.bat` yourself once. Under RecompLauncher the game's own update check is off, because the launcher brings the new releases. Settings and saves stay in `userdata/`.
-
 ### Android (experimental, not yet tested on a phone)
 Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
 ```bash
