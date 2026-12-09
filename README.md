@@ -56,11 +56,12 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Debug and cheats** in **Settings** can:
 - teleport to any area of the game, or to any map of the area you are in;
+- start any boss fight (119 of them, story bosses and the arena's) right where you stand;
 - change a character's HP, MP and stats, or max them out;
 - restore the party, and set your money;
 - give any item, weapon or piece of equipment (1, 10 or 99 at a time, or a whole group).
 
-Teleporting works while you walk about, and leaves the story where it is.
+Teleporting and boss fights work while you walk about, and leave the story where it is. After a boss fight you are back where you were.
 
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 

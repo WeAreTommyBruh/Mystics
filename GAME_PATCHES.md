@@ -327,6 +327,19 @@ go through `ps2::write_ee_later` (the next vertical blank). The page lays them o
   in state `0xF` (walking about). The 45 area files are listed in `host/cheats.cpp`. The maps of the loaded area come from the `ARF`
   chunk of the area file in RAM (pointer at `0x41C750`, an "EV" archive): count, then offsets to `data/field/<area>/<map>.pac` paths.
   The story flags stay as they are, so an area can show the state the story is in now, not the one of its own chapter.
+- **Boss fight** starts a battle against one boss where the party stands, the way a roaming enemy's touch does:
+  - The enemy list at `0x3147C8`: four words of monster ids, -1 for none. The battle's setup reads it (loop at `0x117BC8`, which
+    adds each enemy with `0x125440`, a0 = 1).
+  - The party list at `0x314808`: four words, the party order bytes at `0x3FDC9C` as words (what `0x2A4D18` writes at a touch).
+  - Bit `0x200` of `0x422D24` and bits `0x404` of `0x4A4120` (gp-0x1150), which the touch sets at `0x2A4FC0`. Without `0x200` the
+    game ends the battle in field state `0x12`, its leftover debug program, instead of going back to walking (`0x2AED50`).
+  - Field state `0x49E8A4` = `0xA` (battle start). Only from `0xF`, walking about.
+
+  A monster id is an index into the monster table at `0x401FB0` (`0x70` bytes each: name pointer, then the `.tms`, `.tmd`, `.mov` and
+  `.mad` paths at `+0x50` to `+0x5C`). The game's boss check (`0x255CF8`) reads byte `+0x9E` of the battle's enemy record (`0x417528`
+  + slot × `0xB0`) and counts above 8 as a boss; that byte comes from byte `0x13C` of the monster's `.mad` file. The page's 119
+  bosses were found by starting a fight with every id from 0 to 315 and reading that byte and the HP. Ids with HP 1 or 9999999
+  (scripted fights) are left out. Names repeat, since several bosses are fought more than once, so the page shows the HP too.
 - **Characters**: the stats are at `0x3FB7B0` + n × `0x48`, with n = 0 Lang, 1 Maya, 2 Kazan, 3 Sharon and 4 Ayne.
   - `+0x20` max HP, `+0x22` HP, `+0x24` max MP, `+0x26` MP.
   - `+0x28` STR, `+0x2A` DEF high, `+0x2C` DEF low, `+0x2E` INT, `+0x30` MEN, `+0x32` AGL, `+0x34` CHA.
@@ -367,5 +380,8 @@ Status: TESTED headless 2026-12-09, from the Demiurge Tower save, in the standal
 - Max out Lang and Money max: the game's menu showed HP 9999/9999, MP 999/999 and 9999999 G.
 - Giving Broad Sword 1 and then 10 times left a slot with count 11 and its seen bit set.
 - Teleport to Nohl, then "Map in this area" to map 3, loaded the town and then a house inside it.
+- Boss fight (TESTED 2026-12-09, from a Hunter's Wood state): picking Gather Crab on the page started the fight; after winning, the
+  field went back to state `0xF` with Lang walking where he stood. Writing the same values by hand for Avalon (id 291) and for
+  every other id also started their fights.
 
 Also tested: the Volcanic Isle through `PS2_POKE` (new: `frame:address:bytes`, written once at that frame's vertical blank).

@@ -24,7 +24,13 @@ constexpr std::uint32_t kGame = 0x3FC3B8;          // +0 money; +0x174 the item 
 constexpr std::uint32_t kItemIds = kGame + 0x174, kItemCounts = kGame + 0xAD4, kItemSlots = 1200;
 constexpr std::uint32_t kItemTable = 0x3E13D0, kItemTableEntries = 29;  // {records, extra, first id, last id}, 12 bytes each
 constexpr std::uint32_t kAddItem = 0x254D00;       // the game's AddItem(id): one more of an item (99 at most), the menu's order rebuilt
-constexpr unsigned kFieldWalking = 0xF, kFieldLoadArea = 0xE;
+constexpr unsigned kFieldWalking = 0xF, kFieldLoadArea = 0xE, kFieldBattle = 0xA;
+// A battle (GAME_PATCHES.md G11): the field fills these when a roaming enemy is touched, then sets kFieldState to kFieldBattle.
+constexpr std::uint32_t kEnemyList = 0x3147C8;    // four words: the enemies' monster ids (-1 for none), read by the battle's setup (0x117BC8)
+constexpr std::uint32_t kPartyList = 0x314808;    // four words: the party (the order bytes kPartyOrder as words; 0x2A4D18)
+constexpr std::uint32_t kPartyOrder = 0x3FDC9C;   // the party order (standalone.ini party_order): character numbers, -1 for none
+constexpr std::uint32_t kBattleFlags = 0x422D24;  // bit 0x200: back to the field after the battle (without it the game opens a debug program)
+constexpr std::uint32_t kFieldFlags = 0x4A4120;   // gp-0x1150: the touch sets bits 0x404
 
 constexpr unsigned kMaxHp = 9999, kMaxMp = 999, kMaxStat = 999, kMaxMoney = 9999999;
 
@@ -95,6 +101,137 @@ constexpr Group kGroups[] = {
 };
 constexpr int kGroupCount = static_cast<int>(sizeof kGroups / sizeof kGroups[0]);
 
+// The bosses: every monster the game's own boss check (0x255CF8: byte +0x9E of its battle record above 8) counts as one, found by
+// starting a battle with each monster id. Ids whose HP is 1 or 9999999 (scripted fights that cannot be played out) are left out. In
+// the game's id order; the HP tells apart a boss met more than once (0 for the party's own members, whose HP is the save's).
+struct Boss {
+    int id;
+    const char *name;
+    unsigned hp;
+};
+constexpr Boss kBosses[] = {
+    {13, "Gather Crab", 1288},
+    {57, "Gold Eyes", 40960},
+    {58, "Velna", 46016},
+    {62, "Elfin", 2347},
+    {63, "Mighty Balken", 1775},
+    {65, "Elliott", 1193},
+    {83, "Mountain Morg", 896},
+    {84, "Bubba", 56064},
+    {89, "Marienne", 1445},
+    {100, "Slogar", 16763},
+    {107, "Raynof the Brave", 28067},
+    {111, "Black Swordsman", 84041},
+    {112, "Zoan Stoara", 27338},
+    {114, "Elliott", 78239},
+    {115, "Marienne", 91040},
+    {119, "Vestra", 98880},
+    {136, "Inferno", 13246},
+    {147, "Val Kenus", 86028},
+    {151, "Maya", 0},
+    {152, "Var Zelph", 142273},
+    {154, "Var Kurtz", 52217},
+    {155, "Storm Idol", 45248},
+    {156, "Vixon the Great", 81683},
+    {161, "Wicked Crystal", 60808},
+    {162, "Wicked Crystal", 60808},
+    {163, "Wicked Crystal", 60808},
+    {170, "Kazan", 0},
+    {171, "Avalon", 257088},
+    {172, "Infinite One", 365856},
+    {173, "Rauss", 220297},
+    {175, "Lang", 0},
+    {176, "Maya", 0},
+    {177, "Kazan", 0},
+    {178, "Sharon", 0},
+    {179, "Ayne", 0},
+    {180, "Dark Jackal", 16009},
+    {181, "Dangerous Zone", 13962},
+    {182, "Wasteland Outlaw", 14005},
+    {183, "Gormekila", 12000},
+    {184, "Helhound", 22500},
+    {185, "Beefcake", 30289},
+    {186, "Dark Executioner", 25000},
+    {187, "Gorva", 50000},
+    {188, "Doplin Knight", 10570},
+    {189, "Vixon the Great", 55000},
+    {190, "Bubba", 100000},
+    {191, "Stiel", 260000},
+    {192, "Lyps Master", 15072},
+    {195, "Direwolf", 15021},
+    {196, "Baki Knight", 18352},
+    {197, "Salamander", 14016},
+    {200, "Gust Raven", 16059},
+    {201, "Deep Invader", 17028},
+    {202, "Abyss Servant", 11988},
+    {205, "Gorva", 50000},
+    {206, "Luo de Nash", 16120},
+    {207, "Mythical Giant", 44640},
+    {210, "Mortarhead", 9720},
+    {211, "Hellspawn", 80257},
+    {212, "Goa Munk", 16601},
+    {213, "Ram Demon", 160968},
+    {220, "Bakinator", 15029},
+    {221, "Gnasher", 16394},
+    {222, "Doplin Warrior", 15000},
+    {223, "Spicy Pudding", 6003},
+    {224, "Dino Rex", 7052},
+    {225, "Hyde Servant", 20713},
+    {226, "Twin Jaws", 24780},
+    {227, "Ajazworg", 33570},
+    {228, "Hectonkeires", 80000},
+    {229, "Zoan Digre", 150000},
+    {235, "Sloaga", 50467},
+    {236, "Zoan Stora", 40027},
+    {237, "Val Kenus", 71980},
+    {238, "Arzel Gos", 53792},
+    {239, "Marienne", 60000},
+    {240, "Elliott", 80000},
+    {241, "Mighty Balken", 30063},
+    {242, "Raynof the Brave", 48899},
+    {243, "Vixon the Great", 81683},
+    {244, "Mighty Balken", 40000},
+    {245, "Raynof the Brave", 50000},
+    {246, "Vixon the Great", 90515},
+    {247, "Avalon", 666048},
+    {248, "Stiel", 1080000},
+    {249, "Rauss", 140265},
+    {250, "Bubba", 140000},
+    {251, "Velna", 140000},
+    {252, "Vestra", 80735},
+    {255, "Subterranean", 44132},
+    {256, "Nightspawn", 30389},
+    {257, "Steel Beast", 50489},
+    {258, "Dark Warrior", 20011},
+    {259, "Avenging Spirit", 32691},
+    {260, "Demon Dog", 20012},
+    {261, "Death Dealer", 36104},
+    {262, "Fatal Sorceror", 50296},
+    {263, "Wings of Death", 70459},
+    {264, "Nether Demon", 56000},
+    {265, "Prancing Jester", 20480},
+    {266, "Death Guardian", 181284},
+    {267, "Bloody Idol", 260577},
+    {268, "Underground King", 60030},
+    {269, "Earthlord", 600000},
+    {275, "Lyps", 16800},
+    {276, "Gorgoneon", 140260},
+    {277, "Gauraze", 180524},
+    {278, "Zahatule", 10024},
+    {279, "Latulgus", 220571},
+    {280, "Stiel", 200371},
+    {281, "Lava Beast", 40525},
+    {282, "Dimension Key", 60808},
+    {283, "Nogartaris", 120256},
+    {284, "Ruglionaut", 337568},
+    {285, "Warmonger", 32107},
+    {286, "Zahatule", 100123},
+    {287, "Maid of Mayhem", 200290},
+    {291, "Avalon", 69760},
+    {306, "Rauss", 10185},
+};
+constexpr int kBossCount = static_cast<int>(sizeof kBosses / sizeof kBosses[0]);
+
 struct Stat {
     const char *name;
     std::uint32_t offset;
@@ -102,11 +239,11 @@ struct Stat {
 constexpr Stat kStatRows[] = {{"STR", 0x28}, {"DEF (high)", 0x2A}, {"DEF (low)", 0x2C}, {"INT", 0x2E}, {"MEN", 0x30}, {"AGL", 0x32}, {"CHA", 0x34}};
 constexpr int kStatCount = static_cast<int>(sizeof kStatRows / sizeof kStatRows[0]);
 
-enum RowId { kTeleport, kMap, kCharacter, kHp, kMp, kFirstStat, kMaxOut = kFirstStat + kStatCount, kRestore, kMoney, kGroup, kItem, kAmount, kGiveGroup, kRows };
+enum RowId { kTeleport, kMap, kBoss, kCharacter, kHp, kMp, kFirstStat, kMaxOut = kFirstStat + kStatCount, kRestore, kMoney, kGroup, kItem, kAmount, kGiveGroup, kRows };
 
 constexpr int kAmounts[] = {1, 10, 99};
 
-int g_area = 0, g_map = -1, g_character = 0, g_group = 0, g_item = 0, g_amount = 0;
+int g_area = 0, g_map = -1, g_boss = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 0;
 
 // Writes wait for the next vertical blank (ps2::write_ee_later), and the menu holds the game before it: what is written is kept here
 // too, laid over what is read, until the game has run a couple of frames.
@@ -269,6 +406,37 @@ std::string teleport(const std::string &area_file, unsigned map) {
     return "";
 }
 
+std::string boss_label(const Boss &b) {
+    if (!b.hp) return b.name;
+    std::string hp = std::to_string(b.hp);
+    for (int i = static_cast<int>(hp.size()) - 3; i > 0; i -= 3) hp.insert(static_cast<std::size_t>(i), ",");
+    return std::string(b.name) + "  (" + hp + " HP)";
+}
+
+// Starts a battle against one boss where the party stands, as a roaming enemy's touch does (0x2BC814 / 0x2A4FC0): the enemy and party
+// lists, the touch's flags, then the field's battle state. The battle takes the place's own background and music.
+std::string fight(const Boss &b) {
+    if (!game_loaded()) return "Load a save first";
+    if (read32(kFieldState) != kFieldWalking) return "Only while walking about (not in a battle, menu or scene)";
+    std::int8_t order[4] = {};
+    read(kPartyOrder, order, sizeof order);
+    if (order[0] < 0) return "No party";
+    std::vector<std::uint8_t> party, enemies;
+    const auto word = [](std::vector<std::uint8_t> &out, std::int32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(v) >> (8 * i)));
+    };
+    for (std::int8_t c : order) word(party, c);
+    word(enemies, b.id);
+    for (int i = 0; i < 3; ++i) word(enemies, -1);
+    write(kEnemyList, enemies);
+    write(kPartyList, party);
+    write32(kBattleFlags, read32(kBattleFlags) | 0x200);
+    write32(kFieldFlags, read32(kFieldFlags) | 0x404);
+    write32(kFieldState, kFieldBattle);
+    std::fprintf(stderr, "[cheats] boss fight: monster %d (%s)\n", b.id, b.name);
+    return "";
+}
+
 std::string change_stat(std::uint32_t offset, int step, unsigned most) {
     const unsigned now = read16(character_base() + offset);
     write16(character_base() + offset, static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 0, static_cast<int>(most))));
@@ -310,6 +478,7 @@ std::vector<Row> rows() {
             r[kMap] = {"Map in this area (" + current_area_file() + ")", maps[static_cast<std::size_t>(g_map)] + "  " + std::to_string(g_map + 1) + "/" + std::to_string(maps.size())};
         }
     }
+    r[kBoss] = {"Boss fight", boss_label(kBosses[g_boss])};
     r[kCharacter] = {"Character", character_name(g_character)};
     const std::uint32_t base = character_base();
     const auto number = [&](std::uint32_t offset) { return loaded ? std::to_string(read16(base + offset)) : std::string("-"); };
@@ -336,6 +505,7 @@ std::string help(int row) {
     switch (row) {
     case kTeleport: return "Enter: go there. The story stays where it is";
     case kMap: return "Enter: go to this map of the area you are in";
+    case kBoss: return "< > choose   Enter: fight it alone, here";
     case kCharacter: return "The character the lines below change";
     case kHp: case kMp: return "< > change the maximum (current is filled)   Enter: max";
     case kMaxOut: return "HP 9999, MP 999 and every stat 999";
@@ -348,10 +518,11 @@ std::string help(int row) {
 
 std::string side(int row, int step) {
     const auto cycle = [step](int value, int count) { return count > 0 ? (value + step % count + count) % count : 0; };
-    if (!game_loaded() && row != kTeleport && row != kGroup && row != kAmount && row != kCharacter) return "Load a save first";
+    if (!game_loaded() && row != kTeleport && row != kBoss && row != kGroup && row != kAmount && row != kCharacter) return "Load a save first";
     switch (row) {
     case kTeleport: g_area = cycle(g_area, kAreaCount); return "";
     case kMap: g_map = cycle(g_map, static_cast<int>(area_maps().size())); return "";
+    case kBoss: g_boss = cycle(g_boss, kBossCount); return "";
     case kCharacter: g_character = cycle(g_character, 5); return "";
     case kHp: return change_pool(0x20, step * 100, kMaxHp);
     case kMp: return change_pool(0x24, step * 10, kMaxMp);
@@ -385,6 +556,11 @@ std::string choose(int row, bool &close) {
         const std::string why = teleport(current_area_file(), static_cast<unsigned>(g_map));
         close = why.empty();
         return why.empty() ? "Teleported to " + maps[static_cast<std::size_t>(g_map)] : why;
+    }
+    case kBoss: {
+        const std::string why = fight(kBosses[g_boss]);
+        close = why.empty();
+        return why.empty() ? std::string("Fighting ") + kBosses[g_boss].name : why;
     }
     case kHp: change_pool(0x20, kMaxHp, kMaxHp); return "HP " + std::to_string(kMaxHp);
     case kMp: change_pool(0x24, kMaxMp, kMaxMp); return "MP " + std::to_string(kMaxMp);
