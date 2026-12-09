@@ -1027,6 +1027,7 @@ void menu_paint(bool show_again);
 double screen_hz();
 std::uint32_t interpolation_steps();
 void apply_interpolation();
+void apply_vsync();
 
 // The time between shown pictures while the speed-up is on: one refresh of the window's screen, halved until it is 90 Hz or less (a
 // 144 Hz screen gets 72 pictures a second), and 10% short so a frame that comes a little early still counts. From the window thread.
@@ -1041,7 +1042,8 @@ void toggle_speedup() {
     const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : kSpeedup;
     note_speedup_gap();
     g_speedup.store(speed, std::memory_order_relaxed);
-    apply_interpolation();
+    if (pcsettings::standalone().on) apply_vsync();  // also applies the interpolation
+    else apply_interpolation();
     if (g_pipe && speed <= 1) g_pipe->flush();  // no fast-forwarded sound left over after it
     g_note_text = speed > 1 ? "Speed-up " + std::to_string(speed) + "x" : "Normal speed";
     g_note_until = SDL_GetTicks() + 1500;
@@ -1290,11 +1292,15 @@ void apply_interpolation() {
 #endif
 }
 
+// VSync is the player's setting, but off while the speed-up runs: with it on, the window thread waits for the screen at every picture
+// it shows, and once the pictures queued ahead are used up (a few seconds) the game is held near the screen's rate, 1x on a 60 Hz
+// screen. Off is Mailbox when the surface offers it, so it does not tear. A developer run keeps the present mode it started with.
 void apply_vsync() {
+    const bool on = pcsettings::current().vsync && g_speedup.load(std::memory_order_relaxed) <= 1;
 #ifdef PS2_GPU
-    if (g_gpu_present) ps2::gs::gpu::set_vsync(pcsettings::current().vsync);
+    if (g_gpu_present) ps2::gs::gpu::set_vsync(on);
 #endif
-    if (g_renderer) SDL_RenderSetVSync(g_renderer, pcsettings::current().vsync ? 1 : 0);
+    if (g_renderer) SDL_RenderSetVSync(g_renderer, on ? 1 : 0);
     apply_interpolation();
 }
 
@@ -2873,6 +2879,7 @@ int run_window(const std::function<int()> &emulate) {
     std::fprintf(stderr, "[window] %s\n", g_gpu_present ? "presenting through WebGPU" : "presenting through SDL");
     apply_interpolation();
     if (!g_gpu_present && !create_renderer()) return 1;
+    if (pcsettings::standalone().on && g_speedup.load(std::memory_order_relaxed) > 1) apply_vsync();  // PS2_SPEEDUP=1
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;

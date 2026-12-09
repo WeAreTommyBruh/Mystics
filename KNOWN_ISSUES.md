@@ -56,7 +56,10 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   menu itself runs at 4.2x and the field at 3.4x without a window). The 2x and 3x choices are gone. What the PC can do: in a window at 4x, the Avalon battle ran
   at about 1.8x (4x resolution) and 2.8x (1x resolution) on the RX 5600 XT, where the window thread is the limit. Since 2026-12-07 a
   picture is shown about once per screen refresh (35 to 50 a second at 4x resolution, about 52 at 1x, before: 27 and 41), and the sound
-  plays sped up at the same pitch instead of being cut short (6 short gaps in 21 s at 4x resolution, none at 1x). R3 is held back from
+  plays sped up at the same pitch instead of being cut short (6 short gaps in 21 s at 4x resolution, none at 1x). VSync is off while the speed-up runs (Mailbox, so it does not tear) and comes back with normal
+  speed: with VSync on, the window thread waited for the screen at every picture, and after a few seconds the speed-up fell to 1x on a
+  60 Hz screen (measured 2026-12-09: title and menus 60 -> 240 frames a second, the Avalon battle 60 -> about 80, the Hunter's Wood
+  field about 135 either way, which is this PC's limit there). R3 is held back from
   the game in the standalone game (Legaia 2 does not appear to use it).
 - Widescreen UI (GAME_PATCHES W4) is a rule about how the game draws 2D, checked on the dialogue, menus, field HUD and save list.
   The battle's command, Arts list and Select Enemy screens were checked headless (2026-11-29); a screen that draws its 2D another way
