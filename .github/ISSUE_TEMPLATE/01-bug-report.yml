@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a crash, performance problem, or other unexpected behavior in Mystics.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include where you were in the game and what you did before the problem.
+  - type: input
+    id: build
+    attributes:
+      label: Mystics version or commit
+      placeholder: "Example: v0.1.6"
+  - type: textarea
+    id: system
+    attributes:
+      label: System and settings
+      description: Include your operating system, CPU, GPU, and any relevant game settings.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output
+      description: Paste the relevant lines from userdata/logs/. Remove personal details before posting.
+      render: text

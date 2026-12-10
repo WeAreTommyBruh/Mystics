@@ -1,0 +1,16 @@
+name: Idea or feature request
+description: Suggest a gameplay option, quality-of-life change, or other improvement to Mystics.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to see?
+      description: Describe the change and how you would use it in the game.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Share a gameplay example or explain which current behavior you would like to improve.
