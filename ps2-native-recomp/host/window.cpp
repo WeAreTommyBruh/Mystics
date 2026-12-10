@@ -1027,13 +1027,12 @@ std::uint32_t interpolation_steps();
 void apply_interpolation();
 void apply_vsync();
 
-// The time between shown pictures while the speed-up is on: one refresh of the window's screen, halved until it is 90 Hz or less (a
-// 144 Hz screen gets 72 pictures a second), and 10% short so a frame that comes a little early still counts. From the window thread.
+// The target time between shown pictures during speed-up, based on the display refresh. On a
+// fast screen, halve the rate until it is at most 90 Hz (a 144 Hz screen targets 72 pictures/s).
 void note_speedup_gap() {
-    SDL_DisplayMode mode{};
-    double hz = g_window && SDL_GetWindowDisplayMode(g_window, &mode) == 0 && mode.refresh_rate > 0 ? mode.refresh_rate : 60.0;
+    double hz = screen_hz();
     while (hz > 90.0) hz /= 2.0;
-    g_speedup_gap.store(static_cast<std::uint64_t>(static_cast<double>(SDL_GetPerformanceFrequency()) / hz * 0.9), std::memory_order_relaxed);
+    g_speedup_gap.store(static_cast<std::uint64_t>(static_cast<double>(SDL_GetPerformanceFrequency()) / hz), std::memory_order_relaxed);
 }
 
 void toggle_speedup() {
@@ -1299,13 +1298,13 @@ void apply_interpolation() {
 #endif
 }
 
-// VSync is the player's setting, but off while the speed-up runs: with it on, the window thread waits for the screen at every picture
-// it shows, and once the pictures queued ahead are used up (a few seconds) the game is held near the screen's rate, 1x on a 60 Hz
-// screen. Off is Mailbox when the surface offers it, so it does not tear. A developer run keeps the present mode it started with.
+// During speed-up, even a Mailbox acquire can hold up the game while the compositor returns a
+// buffer. Prefer Immediate when available, then restore the player's setting at normal speed.
 void apply_vsync() {
-    const bool on = pcsettings::current().vsync && g_speedup.load(std::memory_order_relaxed) <= 1;
+    const bool fast = g_speedup.load(std::memory_order_relaxed) > 1;
+    const bool on = pcsettings::current().vsync && !fast;
 #ifdef PS2_GPU
-    if (g_gpu_present) ps2::gs::gpu::set_vsync(on);
+    if (g_gpu_present) ps2::gs::gpu::set_vsync(on, fast);
 #endif
     if (g_renderer) SDL_RenderSetVSync(g_renderer, on ? 1 : 0);
     apply_interpolation();
@@ -2186,7 +2185,10 @@ void poll() {
             else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
         }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) update_display_aspect();
-        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) apply_interpolation();  // another screen, another rate
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
+            note_speedup_gap();
+            apply_interpolation();
+        }
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
             int w = 0, h = 0;
             SDL_GetWindowSizeInPixels(g_window, &w, &h);
@@ -2252,15 +2254,24 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
 
 // Emulation thread, once or twice per frame (the same answer for one frame).
 bool shown_this_frame() {
-    if (g_speedup.load(std::memory_order_relaxed) <= 1) return true;
-    static std::uint64_t asked = ~0ull, shown_at = 0;
+    static std::uint64_t asked = ~0ull, next = 0;
     static bool answer = true;
+    if (g_speedup.load(std::memory_order_relaxed) <= 1) {
+        asked = ~0ull;
+        next = 0;
+        return true;
+    }
     const std::uint64_t frame = ps2::frames_run();
     if (frame == asked) return answer;
     asked = frame;
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    answer = now - shown_at >= g_speedup_gap.load(std::memory_order_relaxed);
-    if (answer) shown_at = now;
+    const std::uint64_t period = g_speedup_gap.load(std::memory_order_relaxed);
+    answer = now >= next;
+    // Keep the cadence when a frame is a little late. Skip past missed slots after a stall.
+    if (answer) {
+        if (now - next >= period) next = now;
+        next += period;
+    }
     return answer;
 }
 
@@ -2321,12 +2332,8 @@ void wait_until(std::uint64_t target) {
     }
 }
 
-// The speed-up's clock (emulation thread): when the current frame may end, 0 while the speed-up is off. It always aims at 4x. A frame
-// that ends late is not made up for by rushing the next ones; more than kFastSlack behind, the clock starts again from now. A slow PC
-// therefore runs as fast as each moment allows. (Until 2026-12-09 a lower speed was held after a slow spell, and raised a quarter step
-// at a time no more often than every 8 to 24 s: a load at the title or in a menu left the speed-up near 1.5x there for over a minute.)
+// The speed-up clock targets 4x and drops missed frame deadlines after a stall.
 std::uint64_t g_fast_next = 0;
-constexpr double kFastSlack = 0.1;  // seconds
 
 void pace() {
     if (no_limit()) return;
@@ -2334,12 +2341,9 @@ void pace() {
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const auto period = static_cast<std::uint64_t>(frequency / ((ps2::g_options.pal ? 50.0 : 60.0) * speed));
         const std::uint64_t now = SDL_GetPerformanceCounter();
-        if (g_fast_next && now < g_fast_next + static_cast<std::uint64_t>(kFastSlack * frequency)) {
-            g_fast_next += period;
-            wait_until(g_fast_next);
-        } else {
-            g_fast_next = now;  // the first sped-up frame, or far behind (a load, a scene the PC cannot run at 4x)
-        }
+        g_fast_next += period;
+        if (now >= g_fast_next + period) g_fast_next = now;
+        wait_until(g_fast_next);
         g_last = SDL_GetPerformanceCounter();
         if (g_audio) {
             g_pipe->set_fast(true);  // the sound plays as fast as the game makes it, without a change of pitch

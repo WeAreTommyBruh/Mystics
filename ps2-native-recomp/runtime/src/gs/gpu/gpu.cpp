@@ -6207,13 +6207,17 @@ bool attach_surface(const SurfaceTarget &target) {
     return g_blit != nullptr;
 }
 
-// VSync on: Fifo (every picture waits for the screen). Off: Mailbox when offered (no tearing, no wait), else Immediate. From the window
-// thread, as a resize.
-void set_vsync(bool on) {
+// VSync on uses Fifo. Off prefers Mailbox. Speed-up prefers Immediate to reduce acquire waits.
+// From the window thread, as a resize.
+void set_vsync(bool on, bool low_latency) {
     if (!g_surface) return;
     const auto offered = [](WGPUPresentMode m) { return std::find(g_offered_present.begin(), g_offered_present.end(), m) != g_offered_present.end(); };
     WGPUPresentMode mode = WGPUPresentMode_Fifo;
-    if (!on) mode = offered(WGPUPresentMode_Mailbox) ? WGPUPresentMode_Mailbox : offered(WGPUPresentMode_Immediate) ? WGPUPresentMode_Immediate : WGPUPresentMode_Fifo;
+    if (!on) {
+        if (low_latency && offered(WGPUPresentMode_Immediate)) mode = WGPUPresentMode_Immediate;
+        else if (offered(WGPUPresentMode_Mailbox)) mode = WGPUPresentMode_Mailbox;
+        else if (offered(WGPUPresentMode_Immediate)) mode = WGPUPresentMode_Immediate;
+    }
     if (mode == g_present_mode) return;
     g_present_mode = mode;
     std::fprintf(stderr, "[gpu] vsync %s: present mode %s\n", on ? "on" : "off", mode == WGPUPresentMode_Fifo ? "fifo" : mode == WGPUPresentMode_Mailbox ? "mailbox" : "immediate");

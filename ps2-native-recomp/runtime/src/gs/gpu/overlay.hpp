@@ -13,8 +13,8 @@ void set_overlay(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t h
 // The last picture of the game once more, with the picture look of now and the overlay: for a game that waits (the menu is open) and
 // sends no new pictures. False when there is no window surface or no picture yet.
 bool present_again();
-// VSync on (Fifo) or off (Mailbox, else Immediate) while the game runs: the settings menu of a standalone game (host/settings.hpp)
-void set_vsync(bool on);
+// VSync on uses Fifo. Off prefers Mailbox, or Immediate during speed-up (low_latency).
+void set_vsync(bool on, bool low_latency);
 // Frame interpolation for a screen faster than the game (120 Hz and up): `extra` pictures made in between two of the game's, from the motion
 // between them (frame_interp.inc); 0 off. Only with vsync on, where each present waits for the screen; the GPU renderer only.
 void set_interpolation(std::uint32_t extra);
