@@ -243,7 +243,7 @@ enum RowId { kTeleport, kMap, kBoss, kCharacter, kHp, kMp, kFirstStat, kMaxOut =
 
 constexpr int kAmounts[] = {1, 10, 99};
 
-int g_area = 0, g_map = -1, g_boss = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 0;
+int g_area = 0, g_map = -1, g_boss = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 1;
 
 // Writes wait for the next vertical blank (ps2::write_ee_later), and the menu holds the game before it: what is written is kept here
 // too, laid over what is read, until the game has run a couple of frames.
@@ -340,15 +340,14 @@ const std::vector<Item> &items() {
 }
 
 unsigned item_count(unsigned id) {
-    std::vector<std::uint16_t> ids(kItemSlots);
-    if (!read(kItemIds, ids.data(), ids.size() * 2)) return 0;
+    std::uint16_t ids[kItemSlots];
+    std::uint8_t counts[kItemSlots];
+    if (!read(kItemIds, ids, sizeof ids) || !read(kItemCounts, counts, sizeof counts)) return 0;
+    // Equipment can occupy several separate slots with the same item ID.
+    unsigned total = 0;
     for (std::uint32_t i = 0; i < kItemSlots; ++i)
-        if (ids[i] == id) {
-            std::uint8_t n = 0;
-            read(kItemCounts + i, &n, 1);
-            return n;
-        }
-    return 0;
+        if (ids[i] == id) total += counts[i];
+    return total;
 }
 
 void give(unsigned id, int amount) {
@@ -443,12 +442,17 @@ std::string change_stat(std::uint32_t offset, int step, unsigned most) {
     return "";
 }
 
-// HP and MP: the maximum goes up and down, and the current value is filled to it
+// HP and MP: changing the maximum also fills the current value.
+void set_pool(std::uint32_t max_offset, unsigned value) {
+    const std::uint32_t address = character_base() + max_offset;
+    write16(address, value);
+    write16(address + 2, value);
+}
+
 std::string change_pool(std::uint32_t max_offset, int step, unsigned most) {
     const unsigned now = read16(character_base() + max_offset);
     const unsigned to = static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 1, static_cast<int>(most)));
-    write16(character_base() + max_offset, to);
-    write16(character_base() + max_offset + 2, to);
+    set_pool(max_offset, to);
     return "";
 }
 
@@ -496,7 +500,7 @@ std::vector<Row> rows() {
         const Item &it = list[static_cast<std::size_t>(g_item)];
         r[kItem] = {"Give item (have " + std::to_string(item_count(it.id)) + ")", it.name};
     }
-    r[kAmount] = {"How many", std::to_string(kAmounts[g_amount])};
+    r[kAmount] = {"How many", std::to_string(g_amount)};
     r[kGiveGroup] = {"Give every item in this group", ""};
     return r;
 }
@@ -507,13 +511,39 @@ std::string help(int row) {
     case kMap: return "Enter: go to this map of the area you are in";
     case kBoss: return "< > choose   Enter: fight it alone, here";
     case kCharacter: return "The character the lines below change";
-    case kHp: case kMp: return "< > change the maximum (current is filled)   Enter: max";
+    case kHp: case kMp: return "Type a number to set and fill the maximum   Enter: max";
     case kMaxOut: return "HP 9999, MP 999 and every stat 999";
-    case kMoney: return "< > 10000 G   Enter: 9999999 G";
+    case kMoney: return "Type a number   < > 10000 G   Enter: max";
+    case kAmount: return "Type 1 to 99   < > choose a preset";
     case kItem: return "< > choose   Enter: give (when the game goes on)";
     case kGiveGroup: return "Gives \"How many\" of each item in the group";
-    default: return row >= kFirstStat && row < kFirstStat + kStatCount ? "< > 10   Enter: 999. Changing equipment can recount it" : "";
+    default: return row >= kFirstStat && row < kFirstStat + kStatCount ? "Type a number   < > 10   Enter: max" : "";
     }
+}
+
+unsigned number_limit(int row) {
+    if (row == kAmount) return 99;
+    if (row == kHp) return kMaxHp;
+    if (row == kMp) return kMaxMp;
+    if (row == kMoney) return kMaxMoney;
+    if (row >= kFirstStat && row < kFirstStat + kStatCount) return kMaxStat;
+    return 0;
+}
+
+std::string set_number(int row, unsigned value) {
+    const unsigned max = number_limit(row);
+    if (!max) return "Choose a numeric row";
+    const unsigned min = (row == kHp || row == kMp || row == kAmount) ? 1 : 0;
+    if (value < min || value > max) return "Enter a value from " + std::to_string(min) + " to " + std::to_string(max);
+    if (row != kAmount && !game_loaded()) return "Load a save first";
+    switch (row) {
+    case kHp: set_pool(0x20, value); break;
+    case kMp: set_pool(0x24, value); break;
+    case kMoney: write32(kGame, value); break;
+    case kAmount: g_amount = static_cast<int>(value); break;
+    default: write16(character_base() + kStatRows[row - kFirstStat].offset, value); break;
+    }
+    return {};
 }
 
 std::string side(int row, int step) {
@@ -533,7 +563,12 @@ std::string side(int row, int step) {
     }
     case kGroup: g_group = cycle(g_group, kGroupCount); return "";
     case kItem: g_item = cycle(g_item, static_cast<int>(items().size())); return "";
-    case kAmount: g_amount = cycle(g_amount, 3); return "";
+    case kAmount: {
+        const auto first = std::begin(kAmounts), last = std::end(kAmounts);
+        const auto next = step > 0 ? std::upper_bound(first, last, g_amount) : std::lower_bound(first, last, g_amount);
+        g_amount = step > 0 ? (next == last ? *first : *next) : (next == first ? *(last - 1) : *(next - 1));
+        return "";
+    }
     default:
         if (row >= kFirstStat && row < kFirstStat + kStatCount) return change_stat(kStatRows[row - kFirstStat].offset, step * 10, kMaxStat);
         return "";
@@ -575,15 +610,15 @@ std::string choose(int row, bool &close) {
         const std::vector<Item> &list = items();
         if (list.empty()) return "";
         const Item &it = list[static_cast<std::size_t>(std::clamp(g_item, 0, static_cast<int>(list.size()) - 1))];
-        give(it.id, kAmounts[g_amount]);
-        std::fprintf(stderr, "[cheats] give %d x item %u (%s)\n", kAmounts[g_amount], it.id, it.name.c_str());
-        return "Gave " + std::to_string(kAmounts[g_amount]) + " x " + it.name;
+        give(it.id, g_amount);
+        std::fprintf(stderr, "[cheats] give %d x item %u (%s)\n", g_amount, it.id, it.name.c_str());
+        return "Gave " + std::to_string(g_amount) + " x " + it.name;
     }
     case kGiveGroup: {
         const std::vector<Item> &list = items();
-        for (const Item &it : list) give(it.id, kAmounts[g_amount]);
-        std::fprintf(stderr, "[cheats] give %d x each of %zu items (%s)\n", kAmounts[g_amount], list.size(), kGroups[g_group].name);
-        return "Gave " + std::to_string(list.size()) + " items x " + std::to_string(kAmounts[g_amount]);
+        for (const Item &it : list) give(it.id, g_amount);
+        std::fprintf(stderr, "[cheats] give %d x each of %zu items (%s)\n", g_amount, list.size(), kGroups[g_group].name);
+        return "Gave " + std::to_string(list.size()) + " items x " + std::to_string(g_amount);
     }
     default:
         if (row >= kFirstStat && row < kFirstStat + kStatCount) {

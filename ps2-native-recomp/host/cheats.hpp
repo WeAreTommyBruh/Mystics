@@ -21,6 +21,9 @@ struct Row {
 // The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.
 std::vector<Row> rows();
 std::string help(int row);
+// Zero means the row has no numeric editor.
+unsigned number_limit(int row);
+std::string set_number(int row, unsigned value);
 // Left and right (step -1 or 1) on a line: go through its values. Enter: do what the line does. Both say what they did in a short
 // note (empty for nothing to say). close is set when the menu should give the game back at once (a teleport shows straight away).
 std::string side(int row, int step);

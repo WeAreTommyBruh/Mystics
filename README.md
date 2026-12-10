@@ -60,7 +60,9 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 - start any boss fight (119 of them, story bosses and the arena's) right where you stand;
 - change a character's HP, MP and stats, or max them out;
 - restore the party, and set your money;
-- give any item, weapon or piece of equipment (1, 10 or 99 at a time, or a whole group).
+- give any item, weapon or piece of equipment (1 to 99 at a time, or a whole group).
+
+Highlight HP, MP, a stat, Money or How many and type the exact value. Press Enter to apply it or Esc to cancel. Setting HP or MP changes the maximum and fills it.
 
 Teleporting and boss fights work while you walk about, and leave the story where it is. After a boss fight you are back where you were.
 

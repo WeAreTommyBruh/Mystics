@@ -65,7 +65,7 @@ struct Values {
         std::string section;  // a heading over the line, or empty
     };
     std::vector<DebugRow> debug_rows;
-    std::string debug_note, debug_help;
+    std::string debug_note, debug_help, debug_number;
     std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;
     std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start

@@ -890,8 +890,8 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
             const Values::DebugRow &row = values.debug_rows[static_cast<std::size_t>(i)];
             c.shaded(name_x, y + 2 * s, s, fit_text(row.name, kNameChars), color);
             if (!row.value.empty()) {
-                const std::string value = fit_text(row.value, kValueChars - 4);
-                const std::string text = lit ? "< " + value + " >" : value;
+                std::string text = fit_text(row.value, kValueChars - 4);
+                if (lit) text = values.debug_number.empty() ? "< " + text + " >" : values.debug_number + "_";
                 c.shaded(value_right - static_cast<int>(text.size()) * 6 * s + s, y + 2 * s, s, text, lit ? t.bar_text : t.bar_dim);
             }
         }
@@ -902,9 +902,10 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
     y += 6 * s;
     c.shaded((pad + bar_pad) * s, y, s, fit_text(values.debug_note, static_cast<std::size_t>(chars)), t.title);
     y += 12 * s;
-    c.shaded((pad + bar_pad) * s, y, s, fit_text(values.debug_help, static_cast<std::size_t>(chars)), t.dim);
+    const std::string help = values.debug_number.empty() ? values.debug_help : "Enter: apply   Backspace: delete   Esc: cancel";
+    c.shaded((pad + bar_pad) * s, y, s, fit_text(help, static_cast<std::size_t>(chars)), t.dim);
     y += 12 * s;
-    c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
+    if (values.debug_number.empty()) c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
 }
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out, bool player) {

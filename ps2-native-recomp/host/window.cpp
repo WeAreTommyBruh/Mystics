@@ -163,6 +163,7 @@ std::string g_key_note;  // the keys page's message line: what the last change d
 // which comes only once the menu lets it go on)
 std::string g_name_edit;
 std::string g_debug_note;  // what the debug page's last line did (host/cheats.hpp)
+std::string g_debug_number;
 std::map<int, std::string> g_new_names;
 bool g_menu_redraw = false;  // show the picture again: the panel changed while the game sends none
 quickmenu::Picture g_menu_picture;
@@ -1187,6 +1188,7 @@ void player_values(quickmenu::Values &v) {
             for (const cheats::Row &r : cheats::rows()) v.debug_rows.push_back({r.name, r.value, r.section});
             v.debug_help = cheats::help(g_menu.debug_row());
             v.debug_note = g_debug_note;
+            v.debug_number = g_debug_number;
         } else v.debug_note = "Nothing here for this game";
     }
     v.texture_filter = pcsettings::kTextureFilters[s.texture_filter].label;
@@ -1576,6 +1578,7 @@ void open_menu(const char *why) {
 }
 
 void close_menu(const char *why) {
+    g_debug_number.clear();
     if (!g_menu.is_open()) return;
     g_menu.close();
     g_block_input[0] = g_block_input[1] = true;
@@ -1766,6 +1769,11 @@ void menu_command_now(quickmenu::Command c, int step) {
         break;
     case Command::debug_settings: g_debug_note.clear(); break;
     case Command::debug_row: {
+        if (!g_debug_number.empty()) {
+            g_debug_note = cheats::set_number(g_menu.debug_row(), static_cast<unsigned>(std::stoul(g_debug_number)));
+            if (g_debug_note.empty()) g_debug_number.clear();
+            break;
+        }
         bool close = false;
         g_debug_note = cheats::choose(g_menu.debug_row(), close);
         if (close) {
@@ -1879,6 +1887,50 @@ bool menu_pointer_select() {
     return g_menu.select_at(x, y);
 }
 
+bool debug_number_event(const SDL_Event &e) {
+    if (e.type == SDL_KEYDOWN) {
+        const SDL_Scancode key = e.key.keysym.scancode;
+        char digit = '\0';
+        if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) digit = '1' + (key - SDL_SCANCODE_1);
+        else if (key >= SDL_SCANCODE_KP_1 && key <= SDL_SCANCODE_KP_9) digit = '1' + (key - SDL_SCANCODE_KP_1);
+        else if (key == SDL_SCANCODE_0 || key == SDL_SCANCODE_KP_0) digit = '0';
+        if (digit && cheats::number_limit(g_menu.debug_row())) {
+            if (!e.key.repeat && g_debug_number.size() < 8) {
+                g_debug_note.clear();
+                if (g_debug_number == "0") g_debug_number.clear();
+                g_debug_number += digit;
+                menu_paint();
+            }
+            return true;
+        }
+        if (g_debug_number.empty()) return false;
+        if (key == SDL_SCANCODE_RETURN || key == SDL_SCANCODE_KP_ENTER) {
+            if (!e.key.repeat) menu_command(quickmenu::Command::debug_row, 1);
+            return true;
+        }
+        if (key == SDL_SCANCODE_ESCAPE) g_debug_number.clear();
+        else if (key == SDL_SCANCODE_BACKSPACE) g_debug_number.pop_back();
+        else return true;
+        g_debug_note.clear();
+        menu_paint();
+        return true;
+    }
+    if (g_debug_number.empty()) return false;
+    switch (e.type) {
+    case SDL_CONTROLLERBUTTONDOWN:
+        if (e.cbutton.button == SDL_CONTROLLER_BUTTON_A) menu_command(quickmenu::Command::debug_row, 1);
+        else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+            g_debug_number.clear();
+            g_debug_note.clear();
+            menu_paint();
+        }
+        return true;
+    case SDL_CONTROLLERAXISMOTION: case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEWHEEL:
+        return true;
+    default: return false;
+    }
+}
+
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
 bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
@@ -1911,6 +1963,7 @@ bool menu_event(const SDL_Event &e) {
     };
     if (g_menu.capturing()) return capture_event(e);
     if (g_menu.editing()) return name_event(e);
+    if (g_menu.on_debug_page() && debug_number_event(e)) return true;
     switch (e.type) {
     case SDL_KEYDOWN: {
         const SDL_Scancode k = e.key.keysym.scancode;
