@@ -55,7 +55,7 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Voices** *(dev build only for now)* under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.
 
-**Debug and cheats** *(dev build only for now)* in **Settings** can:
+**Debug and cheats** in **Settings** can:
 - teleport to any area of the game, or to any map of the area you are in;
 - start any boss fight (119 of them, story bosses and the arena's) right where you stand;
 - change a character's HP, MP and stats, or max them out;
@@ -74,7 +74,7 @@ Mystics loads enabled texture replacements and EE data patches from `userdata/mo
 
 ## HD texture packs
 
-**Smooth motion (120 Hz+)** *(dev build only for now)* under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
+**Smooth motion (120 Hz+)** under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
 
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
 
