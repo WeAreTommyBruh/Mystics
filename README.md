@@ -27,6 +27,8 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
 ### Android (experimental, not yet tested on a phone)
+**Dev build only for now:** this is not in a release yet.
+
 Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
 ```bash
 ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
@@ -51,9 +53,9 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 
-**Voices** under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.
+**Voices** *(dev build only for now)* under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.
 
-**Debug and cheats** in **Settings** can:
+**Debug and cheats** *(dev build only for now)* in **Settings** can:
 - teleport to any area of the game, or to any map of the area you are in;
 - start any boss fight (119 of them, story bosses and the arena's) right where you stand;
 - change a character's HP, MP and stats, or max them out;
@@ -66,11 +68,13 @@ Teleporting and boss fights work while you walk about, and leave the story where
 
 ## Mods
 
+**Dev build only for now:** this is not in a release yet.
+
 Mystics loads enabled texture replacements and EE data patches from `userdata/mods/`. See the [modding guide](docs/MODDING.md) to install or make a mod.
 
 ## HD texture packs
 
-**Smooth motion (120 Hz+)** under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
+**Smooth motion (120 Hz+)** *(dev build only for now)* under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
 
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
 
