@@ -31,9 +31,6 @@
 0026653C 8C82C3B8 00010018 1
 00266540 8F83E8F0 00010018 1
 00266544 00431021 00010018 1
-# G7 freecam: the scene's view matrix is copied to the scratchpad from the camera at 0x41C840 (addiu a1,s0,0x80); while the halfword at
-# 0x1001C is 1 it is copied from 0x8000 instead (ori a1,zero,0x8000), where the host writes the moved view (GAME_PATCHES.md G7).
-002B0588 34058000 0001001C 1
 # G9 the ORDER menu's help line: "Change party order" is loaded with lui a1,0x44 / addiu a1,a1,0x67D8; while the halfword at 0x1001E is 1
 # it is the host's longer line at 0x8100 instead (ori a1,zero,0x8100), "Change party order (Lang: experimental)" (port/standalone.ini order_help)
 001BA828 34058100 0001001E 1

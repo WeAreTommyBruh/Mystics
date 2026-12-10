@@ -26,36 +26,19 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
-### Android (experimental, not yet tested on a phone)
-**Dev build only for now:** this is not in a release yet.
-
-Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
-```bash
-ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
-```
-This makes `Mystics-arm64.apk`. Install it on a 64-bit phone with Android 9 or newer and Vulkan. The first time you open the app, tap **Choose disc image**, pick your `.iso` and wait for the copy to finish, then tap **Continue**. The app checks that it is the right disc. After that, the app goes straight to the game.
-- On-screen controls: D-pad (also moves the left stick), the four face buttons, L1/L2/R1/R2, Select, Start and Menu (Settings). A game controller hides them until you touch the screen again.
-- It starts at the console's own resolution (Settings → Display → "Native (fastest)") for weaker phones.
-- Leaving the app pauses the game and saves the memory card.
-- Like the PC build, the APK holds the game's own code: dont share it.
-
 ## Checking for updates
 
 The Windows and Linux builds check GitHub at startup. Open **F1 → Updates** to check again or change the saved **Update channel**.
-**Stable** checks published releases. **Dev build** follows the latest source on `main` and shows when it differs from your build.
+**Stable** checks published releases. **Preview** follows the latest source on `main` and shows when it differs from your build.
 Use **Open source page** to get the selected source and rebuild with your disc. The checker uses `curl`.
 
 ## Gameplay settings
 
 Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
 
-**Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu, story and minigame text names VIEW, MENU, LB, RB, LT, RT and A instead of SELECT, START, L1, R1, L2, R2 and X. It takes effect the next time the game starts.
-
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 
-**Voices** *(dev build only for now)* under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.
-
-**Debug and cheats** *(dev build only for now)* in **Settings** can:
+**Debug and cheats** in **Settings** can:
 - teleport to any area of the game, or to any map of the area you are in;
 - start any boss fight (119 of them, story bosses and the arena's) right where you stand;
 - change a character's HP, MP and stats, or max them out;
@@ -66,15 +49,9 @@ Teleporting and boss fights work while you walk about, and leave the story where
 
 **Rename characters** under **Settings > Gameplay** renames any party member at any time. Type the new name (up to 6 letters) and press Enter. On a controller, Up and Down change the last letter, Right adds a letter, Left removes one, and Cross confirms. The new name is part of your save the next time you save.
 
-## Mods
-
-**Dev build only for now:** this is not in a release yet.
-
-Mystics loads enabled texture replacements and EE data patches from `userdata/mods/`. See the [modding guide](docs/MODDING.md) to install or make a mod.
-
 ## HD texture packs
 
-**Smooth motion (120 Hz+)** *(dev build only for now)* under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
+**Smooth motion (120 Hz+)** under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
 
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
 

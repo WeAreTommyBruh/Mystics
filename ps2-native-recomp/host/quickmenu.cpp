@@ -120,11 +120,11 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::update_settings,
 #endif
                                        Command::debug_settings, Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape,
-                                         Command::exp_multiplier, Command::lang_party, Command::voices, Command::rename, Command::back};
+                                         Command::exp_multiplier, Command::lang_party, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
@@ -661,7 +661,7 @@ const char *section_before(bool main_page, Command c) {
     case Command::look: return "Picture";
     case Command::texture_filter: return "Textures";
     case Command::random_encounters: return "Battles";
-    case Command::lang_party: return "Party and voices";
+    case Command::lang_party: return "Party";
     case Command::update_channel: return "Updates";
     case Command::back: return main_page ? nullptr : "";
     default: return nullptr;
@@ -671,7 +671,7 @@ constexpr int kSectionUnits = 17, kDividerUnits = 7;  // the space a heading (di
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    const char *title = "Settings - Dev build";
+    const char *title = "Settings";
     switch (page_) {
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;

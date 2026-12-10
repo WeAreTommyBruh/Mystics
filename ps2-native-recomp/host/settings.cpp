@@ -223,8 +223,6 @@ void load_settings() {
                 if (value == display_mode_name(i)) g_settings.display = i;
         }
         else if (name == "vsync") g_settings.vsync = value != "off";
-        else if (name == "button_hints") g_settings.hints = value == "on";
-        else if (name == "button_icons") g_settings.xbox_icons = value == "xbox";
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
@@ -335,8 +333,6 @@ bool save() {
          << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : s.ultrawide ? "21:9" : "16:9") << "\n"
          << "display = " << display_mode_name(s.display) << "\n"
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
-         << "button_hints = " << (s.hints ? "on" : "off") << "\n"
-         << "button_icons = " << (s.xbox_icons ? "xbox" : "playstation") << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
          << "update_channel = " << (s.dev_updates ? "dev" : "stable") << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"
@@ -505,11 +501,10 @@ bool prepare(int &argc, char **&argv) {
         if (g_standalone.scene_party_from && g_standalone.scene_party_to) ps2::keep_scene_party(g_standalone.scene_party_from, g_standalone.scene_party_to);
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
-    if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");
+    (void)mods_enabled;
     // the Japanese voices (Settings > Gameplay > Voices): host/main.cpp gives the Japanese disc to host/undub.cpp once the disc is open
     g_settings.japanese_disc = find_japanese_disc();
     g_settings.japanese_voices_now = s.japanese_voices && !g_settings.japanese_disc.empty();
-    if (g_settings.japanese_voices_now && ps2::os::env("PS2_UNDUB").empty()) ps2::os::set_env("PS2_UNDUB", g_settings.japanese_disc);
     g_settings.hd_textures_now = s.hd_textures;
     if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const fs::path textures = user / "textures";

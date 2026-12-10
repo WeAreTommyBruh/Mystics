@@ -41,7 +41,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   `build-windows.bat` (native build on Windows) has not been run on Windows yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
-- Debug and cheats (GAME_PATCHES.md G11) was tested headless only (2026-12-09).
+- Debug and cheats (GAME_PATCHES.md G11):
   - A teleport keeps the story's flags, so an area can show people and events of the chapter you are in, and a key event of another
     chapter can be missing or play out of turn. A save made after a teleport keeps that. Save to another slot first.
   - Some of the 45 areas (lake, hundred, barrack, dome, takara, qkyoku) show their file's name: the game names them nowhere, and not

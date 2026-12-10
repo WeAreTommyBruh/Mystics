@@ -197,51 +197,6 @@ Verified on Linux with the same Avalon boss save state at 1x and 3x. The results
 
 The name entry the game shows when a character joins allows 6 letters and writes the name into the character's record at +0x1AC (Lang's at `0x3FDE54`). Settings > Gameplay > Rename characters reads each name from there (`party_names` in `port/standalone.ini`) and writes the new one with zeros after it at the next vertical blank. The name is then part of the record and is saved with the game. Typed names use the ASCII letters, digits and symbols that the game's own name grid also has.
 
-## G7. Freecam (host feature with one code toggle)
-
-The camera struct is at EE `0x41C7C0` (eye position, orientation matrix at `+0x40`). `0x154398` builds the view matrix at `+0x80` (`0x41C840`: three
-rotation rows, position row at `0x41C870`) and the scene function copies it to the scratchpad at `0x2B0588` (`addiu a1,s0,0x80` then `jal 0x18EAD8`).
-Writing the main-RAM matrix does nothing, because the game rebuilds it every frame, and the scratchpad matrices at `0x70003D80` are temporaries.
-`port/legaia2.toggles` replaces `0x2B0588` by `ori a1,zero,0x8000` while the halfword at `0x1001C` is 1. The host (`freecam_update`, window.cpp)
-then writes the game's view moved by a position offset and turned by yaw and pitch (row-vector convention, p' = (p - d) Q) into `0x8000` each frame.
-F6, or L1 + R1 + L3, turns the look-around camera on and off: the right stick or I J K L swing the view around the player (pivot: the camera struct's distance at `0x41C890`) and keep it there; the game keeps its pad otherwise.
-
-Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
-a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
-
-## G8. Xbox button icons and button names (runtime option, no change to the game's code)
-
-Settings > Display > Button icons = Xbox (`PS2_PAD_ICONS=xbox`, next start). Read at the first upload, not when the program loads (a
-standalone game sets it from its settings after that).
-
-Icons. Legaia 2 writes the face buttons into its text as Shift-JIS symbols (`81 9B`, `81 A2`, ...) and draws them, like its other button
-badges, from 8-bit atlases (TBW 8, uploaded from their left edge). The runtime (`padicons` in runtime/src/gs/gs.cpp) holds each upload of
-at least 150 texels' width to TBP `0x3340` or `0x3940` until it is whole, recognises what it holds by a few texels, and repaints it with
-the atlas's own palette before either renderer sees it:
-- `0x3340`, the battle and world-map icons (CLUT `0x3F28`). Face buttons on dark discs at x 2-93, y 194-213 (disc edges: index `0xC8` at
-  x 2, 21, 26, 45, 51, 70, 74, 93 of row 203): each symbol (indices `0xCF`-`0xE0`) is painted out in the disc's grey `0xCE` and gets a
-  letter, X blue (195) on the square, Y yellow (25) on the triangle, B red (`0xD9`) on the circle, A green (237) on the cross. The L1 and R1
-  badges (white `0xA9` on blue `0x9F`, rows 110-119): the 1 at x 32-37 and 69-74 becomes a B (LB, RB). Both are drawn half as high as
-  they are, so the letters are made of rows two texels high.
-- `0x3940`, the camp's atlas (CLUT `0x3F48`): the grey SELECT badge (x 98-145, y 160-170, letters `0x1A` on `0x1C`) reads VIEW.
-
-Names. The game names buttons in words in its executable and in story and minigame text it loads (some compressed on the disc: event
-skipping "press the SELECT and START buttons", the planting minigame's "(R1 button)" and "(X button)", "the L2 and R2 buttons", the slot
-machine). So the runtime (`rename_buttons` in runtime/src/system.cpp) changes the text where it is read: at each vertical blank four
-megabytes of main memory are searched (all of it every 8 frames) for zero-terminated strings with a lowercase "button" (the battle's
-capital "BUTTON TO SELECT" banners are left alone), and in them the whole words SELECT, START, L1, R1, L2, R2 and "X button" become VIEW,
-MENU, LB, RB, LT, RT and "A button"; the guild board's plain multiplication sign before ":CONFIRM" (`81 7E`) becomes the Cross icon code
-(`81 9B`, drawn as A). A string keeps its length; what a shorter word leaves becomes spaces before its end.
-
-`PS2_GSTEX_DUMP=frame,tbp,tbw,psm,cbp,w,h,file` (with `PS2_GS=cpu`) writes such a texture and its indices for this kind of work.
-
-Status: TESTED 2026-12-05/06. In a game window with the setting on: battle Arts banner (B), world map (A ENTER, B MENU), field menu INFO
-("Press VIEW button for help"). Headless: Arts list (RB badge), camp (VIEW HELP), field menu INFO through the memory search; a state taken
-in Hunter's Wood holds the slot machine's RB / RT / VIEW lines, "MENU button OK", both "LT//RT buttons" lines and a loaded story line
-("pressing VIEW and MENU buttons simultaneously"). The planting minigame and the guild board were not reached in play; their lines, written into the field menu's INFO line, came out as
-"(RB)(LB button)(A button)" and an A icon before ":OK", and the guild board's other symbols as Y and A / B icons. The LB badge (same patch
-as RB) was not seen.
-
 ## G9. Lang in the reserve (host setting and ORDER menu toggles)
 
 Since 2026-12-08 the game's own ORDER menu swaps Lang with the reserve too. It refused when the party's or the reserve's character was 0
@@ -281,46 +236,6 @@ other, so a party without Lang had two members in one spot and nobody in the mid
 acting unit. The host keeps a copy of the list at `0x8140` (`scene_party` in `port/standalone.ini`, `ps2::keep_scene_party`) in which the first
 member counts as 0 while Lang is absent, and toggles at `0x14B488`, `0x14B61C` and `0x1506E0` read it. Checked headless with Kazan, Maya and
 Sharon through the whole Infinite One scene into the next fight. The scene that uses `0x14B468` was not reached.
-
-## G10. Japanese voices (host setting, no change to the game's code)
-
-Settings > Gameplay > Voices plays the voice files of the player's own Japanese disc (Legaia Duel Saga, `SCPS_150.20`, standalone.ini
-`undub`) in place of the English ones. Nothing of the Japanese disc is copied or shipped: the image is read while the game runs. The
-program finds it in `disc/` (or the program's folder) by its SYSTEM.CNF, or at the path in settings.ini `japanese_disc`.
-
-The game finds every file through `FS.DIR`, an index of `FS.BIN`, `FS1.BIN` and `FS2.BIN`, which lie one after the other on the disc. It
-is scrambled after its 16-byte header (`0x18986C`): word ^= key, key = key * 5 + 1, from `0x6E6B7270` (`0x4A0C30`) times halfword 4 XOR
-halfword 6. The Japanese program uses the same key. Then a table of 4-byte file types, then 16-byte rows: 4 letters of the name, the type,
-0, the size in sectors (16 bits), the first sector counted from the start of `FS.BIN` (32 bits), 4 more letters. A folder's row (type 0)
-is followed by its rows, and its size field counts them. The voices are in four folders, which the host swaps file by file (same folder,
-name and type):
-
-| folder | what | files | Japanese file of the same name | differ |
-| --- | --- | --- | --- | --- |
-| `voicar01` | voice clips (`lng_`, `ron_`, `kzn_`, `mya_`, `ain_` and others) | 1,534 `.int` | 1,532 | 869 |
-| `se_sp01` | battle shouts (`ain_at02`, `3ky_sp02`) | 464 `.int` | 463 | 323 |
-| `snd_at` | each character's battle sound bank (`ain_at`, `3ky_jo`): the battle-start cry and attack shouts | 298 `.snd` | 298 | 131 |
-| `evena` | the story scenes' voices (`s05_a`, `s09_b`) | 108 `.int` | 108 | 105 |
-
-Only `voicar01` was swapped at first, so a battle mixed Japanese clips with English shouts from the other folders (2026-12-10). Files
-of another size are fine (the largest `voicar01` file, 576 sectors, is the same on both). `3ky_aa01` and `eri_sp01` exist only in
-English and stay English. The movies (`MOVIE.PSS`) are the same on both discs. Other folders differ too (field maps, battle data), but
-those are not sound.
-
-`host/undub.cpp` gives the game a changed `FS.DIR` when it reads that file: each English row of those folders gets its Japanese file's size and a
-sector past the end of the US disc, and `ps2::disc::set_patch` serves those sectors from the Japanese image. So a Japanese file of
-another size needs no room on the US disc. The game keeps the unscrambled index at `0x588880` from the start on, so a loaded state would
-keep the voice rows of the run that saved it (pointing past the end of the disc, if Japanese voices were on then and are off now). After
-every state load (`ps2::on_state_loaded`) the host puts this run's rows back (the whole row table), English or Japanese. The setting
-takes effect at the next start.
-
-Status: TESTED headless 2026-12-09. A fresh boot with Japanese voices leaves the changed index in RAM (the first voice row at sector
-`0x104ADE` instead of `0x0EFA3A`). From a Hunter's Wood camp state saved without Japanese voices (Sharon put in the reserve so
-battles happen), a random battle read its voices from the Japanese image. The sound of the two runs is identical except for the voice
-lines (the battle-start cry and the attack shouts). A state saved with Japanese voices and loaded without them gets an index equal to an
-English boot's. 2026-12-10, all four folders: a Debug and cheats boss fight (Gather Crab, from the Hunter's Wood state) reads its battle banks from
-the Japanese image; the sound chip's output (`PS2_DUMP_AUDIO`, one thread) of that fight is the same as the English run's except for
-the battle-start cry and an attack shout.
 
 ## G11. Debug and cheats (Settings page, no change to the game's code)
 
