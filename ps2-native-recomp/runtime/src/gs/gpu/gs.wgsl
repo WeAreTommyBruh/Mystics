@@ -10,6 +10,8 @@ struct Params {
 @group(0) @binding(5) var<storage, read_write> scratch: array<u32>;
 @group(0) @binding(6) var<storage, read> cache: array<u32>;
 @group(0) @binding(7) var<storage, read_write> decoded: array<u32>;
+// One bit per sample of `vram` (video effects, g_marks in gpu.cpp): 1 where a drawing without a real depth test wrote the colour last.
+@group(0) @binding(8) var<storage, read_write> marks: array<atomic<u32>>;
 
 override SCALE: u32 = 1u;
 override TILE: u32 = 16u;
@@ -551,7 +553,16 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (psm == PSMCT16 || psm == PSMCT16S) {
         c = ((c & 0x1Fu) << 3u) | ((c & 0x3E0u) << 6u) | ((c & 0x7C00u) << 9u);
     }
-    c = c | 0xFF000000u;
+    if (psm < PSMZ32) {
+        c = c | 0xFF000000u;
+    } else if (prm(19u) != 0u) {
+        // a depth buffer (video effects) keeps all its bits; where the picture shown (prm 20 to 22) has a 2D pixel, the nearest depth
+        let cl = locate(prm(22u), prm(20u), prm(21u), prm(3u) + gid.x / SCALE, prm(4u) + sy / SCALE);
+        let i = cl.word * SCALE * SCALE + (sy % SCALE) * SCALE + gid.x % SCALE;
+        if ((atomicLoad(&marks[i >> 5u]) & (1u << (i & 31u))) != 0u) {
+            c = 0xFFFFFFFFu;
+        }
+    }
     // The second read circuit (prm 9..18): its rectangle goes over the picture of the main one (PMODE ALP is 0xFF, all of it shows).
     if (prm(9u) != 0u) {
         let lx = i32(gid.x) - bitcast<i32>(prm(15u)) * i32(SCALE);
@@ -633,6 +644,7 @@ const F_FBA: u32 = 4096u;
 const F_TCC: u32 = 8192u;
 const F_BILINEAR: u32 = 16384u;
 const F_AEM: u32 = 32768u;
+const F_MARK: u32 = 65536u;  // keep `marks` (video effects on)
 
 fn load_setup(at: u32) -> Setup {
     var s: Setup;
@@ -899,6 +911,9 @@ override SHARP: u32 = 0u;
 // PS2_SCALE_EDGES=0 turns it off)
 override EDGE_CLAMP: bool = true;
 var<private> sharp_sprite: bool = false;
+// The shape is a 2D piece (a sprite, or an upright textured rectangle at one depth): `marks` counts it 2D even with a depth test (the
+// battle panels' AP numbers are drawn depth-tested over the scene).
+var<private> piece_2d: bool = false;
 var<private> upscaled_source: bool = false;
 
 fn sharpen(f: f32) -> f32 {
@@ -1494,6 +1509,16 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             mask = mask | 0xFF000000u;
         }
         write_frame(s, fl, k, u32(r) | (u32(g) << 8u) | (u32(b) << 16u) | (out_a << 24u), mask);
+        if (has(s, F_MARK)) {  // video effects: 3D (a real depth test) or 2D (none, or ALWAYS)
+            // (read first: a pixel is mostly what it was the frame before, and 32 neighbours share a word that atomics would queue on)
+            let i = fl.word * SCALE * SCALE + k;
+            let bit = 1u << (i & 31u);
+            let was = (atomicLoad(&marks[i >> 5u]) & bit) != 0u;
+            let is_2d = piece_2d || !has(s, F_ZTE) || mode(s, 8u, 2u) == 1u;
+            if (was != is_2d) {
+                atomicXor(&marks[i >> 5u], bit);
+            }
+        }
     }
     if (write_z && zte) {
         store(zl, k, z);
@@ -1539,6 +1564,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     var filter_texture = false;
     var footprint = Footprint(vec2<f32>(0.0), 1.0, 1u);
     sharp_sprite = false;
+    piece_2d = kind != 0u;
     let allow_filter = (data[p + 1u] & 0x200u) != 0u;
     switch kind {
         case 0u {
@@ -1569,6 +1595,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
             let rect = flat && upright && level && has(s, F_TME);
             let ui = rect || (level && has(s, F_FST) && !has(s, F_ZTE));
+            piece_2d = rect;
             filter_texture = allow_filter && select(TEXTURE_FILTER != 0u, SHARP == 3u, ui);
             let scaled_rect = SCALE > 1u && rect;
             let a0 = scaled_rect && (x1 == x2 || y1 == y2);

@@ -743,6 +743,11 @@ void keep_scene_party(std::uint32_t from, std::uint32_t to) {
 
 void set_video_options(std::uint32_t options) { g_video_options.store(options, std::memory_order_relaxed); }
 std::uint32_t video_options() { return g_video_options.load(std::memory_order_relaxed); }
+namespace {
+std::atomic<std::uint32_t> g_video_effects{0};
+}
+void set_video_effects(std::uint32_t effects) { g_video_effects.store(effects, std::memory_order_relaxed); }
+std::uint32_t video_effects() { return g_video_effects.load(std::memory_order_relaxed); }
 void set_video_scale(std::uint32_t scale) { g_video_scale.store(scale, std::memory_order_relaxed); }
 std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxed); }
 namespace {

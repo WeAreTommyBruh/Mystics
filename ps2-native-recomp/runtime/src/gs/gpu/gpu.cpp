@@ -128,6 +128,14 @@ std::uint32_t g_texture_filter = 0;
 bool g_scale_edges = true;  // PS2_SCALE_EDGES=0: upscaled 2D pieces drawn as triangles may read past their texels (EDGE_CLAMP in gs.wgsl)
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
+// The depth of the picture shown (ambient occlusion and depth of field, ps2::video_effects): the game's depth buffer copied out next to
+// the two fields, by the same display step, in the same layout. kNoDepth: none this picture.
+std::uint32_t depth_base() { return g_copy_words + 2u * g_field_words; }
+constexpr std::uint32_t kNoDepth = 0xFFFFFFFFu;
+// The depth buffer the 3D drawing writes (block address, as DisplaySource has them): the last drawing with the depth test and depth
+// writes on. Written while drawings are set up, read at the present. Legaia 2 draws its 3D into a frame off the screen (0x3140) and
+// copies it to the one shown, so the frame shown is not compared with the one drawn into.
+std::atomic<std::uint32_t> g_depth_zbp{kNoDepth}, g_depth_zpsm{0};
 
 bool g_timestamps = false;
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
@@ -137,6 +145,9 @@ bool g_query_pending = false, g_query_ready = false;
 std::uint64_t g_measured_ns = 0, g_measured = 0, g_total_passes = 0;
 WGPUDevice g_device = nullptr;
 WGPUQueue g_queue = nullptr;
+// One bit per sample of GS memory (video effects): set where the last colour written there came from a drawing without a real depth
+// test (the 2D pictures over the scene: menus, text, the battle panels), cleared where a drawing with one wrote it (the 3D scene).
+WGPUBuffer g_marks = nullptr;
 WGPUBuffer g_vram = nullptr, g_tables = nullptr, g_params = nullptr, g_data = nullptr, g_clut = nullptr, g_scratch = nullptr, g_readback = nullptr, g_decoded = nullptr;
 std::uint32_t g_decoded_used = 0;
 bool g_rendered[512] = {};
@@ -465,7 +476,7 @@ struct Job {
     WGPUBuffer data = nullptr, params = nullptr;
     bool measure = false, writes = false;  // writes: the job writes the arena, shape and parameter records first
     bool blit = false;                     // and before them present()'s picture parameters
-    std::uint32_t blit_words[8] = {};
+    std::uint32_t blit_words[12] = {};
     Arena arena;
     Words shapes;
     std::size_t shape_words = 0;
@@ -482,7 +493,7 @@ State *g_state = nullptr;  // made at the first hand-over and never freed (a det
 void drain();
 WGPUTexture g_present_texture = nullptr;  // present() sets it around submit(view): the texture the job presents and releases
 bool g_presented_async = false;           // the last submit() handed its picture over: the job presents it
-std::uint32_t g_blit[8] = {};             // present()'s picture parameters for the present pass, written by the next submit
+std::uint32_t g_blit[12] = {};            // present()'s picture parameters for the present pass, written by the next submit
 bool g_blit_pending = false;
 // 0 off, 1 everything on the submit thread, 2 the writes stay on the drawing thread. Off by default on Windows and macOS: on a laptop with Intel graphics it frees
 // the drawing thread but costs the emulation thread 1 to 2 ms a frame (two fast cores, now four busy threads), and Silent Hill 2, held by that
@@ -3363,9 +3374,9 @@ WGPUBuffer make_buffer(std::uint64_t size, WGPUBufferUsage usage) {
 }
 
 WGPUBindGroup make_group(WGPUBuffer params, WGPUBuffer data) {
-    WGPUBindGroupEntry e[8] = {};
-    WGPUBuffer buffers[8] = {g_vram, g_tables, params, data, g_clut, g_scratch, g_cache, g_decoded};
-    for (int i = 0; i < 8; ++i) {
+    WGPUBindGroupEntry e[9] = {};
+    WGPUBuffer buffers[9] = {g_vram, g_tables, params, data, g_clut, g_scratch, g_cache, g_decoded, g_marks};
+    for (int i = 0; i < 9; ++i) {
         e[i] = WGPU_BIND_GROUP_ENTRY_INIT;
         e[i].binding = static_cast<std::uint32_t>(i);
         e[i].buffer = buffers[i];
@@ -3373,7 +3384,7 @@ WGPUBindGroup make_group(WGPUBuffer params, WGPUBuffer data) {
     }
     WGPUBindGroupDescriptor d = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     d.layout = g_layout;
-    d.entryCount = 8;
+    d.entryCount = 9;
     d.entries = e;
     return wgpuDeviceCreateBindGroup(g_device, &d);
 }
@@ -4264,6 +4275,7 @@ void bench_classes(const std::vector<BenchBuffers> &bufs, unsigned reps) {
 // The card path's replay of the captured frame; `vram` is the memory after the painter's replay of the same frame.
 void bench_card(const std::vector<std::uint32_t> &vram, std::vector<BenchBuffers> &bufs, unsigned reps, void (*shot)(const char *)) {
     hw::Context ctx{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, g_bench.vram_copy, bytes_of_vram(), kGsShader};
+    ctx.marks = g_marks;
     ctx.pipelines.assign(g_pipelines, g_pipelines + kPipelines);
     ctx.read_vram = [](std::vector<std::uint32_t> &out) {
         out.resize(static_cast<std::size_t>(kMemorySize / 4) * g_scale * g_scale);
@@ -4498,7 +4510,12 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if ((c.tex0 >> 34) & 1u) flags |= 8192u;
     if ((c.tex1 >> 5) & 1u) flags |= 16384u;
     if ((st.texa >> 15) & 1u) flags |= 32768u;
+    if (ps2::video_effects()) flags |= 65536u;  // mark 2D and 3D pixels in g_marks
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
+    if (((c.test >> 16) & 1u) && !((c.zbuf >> 32) & 1u)) {  // depth test and depth writes: a 3D drawing (for video_effects)
+        g_depth_zbp.store((static_cast<std::uint32_t>(c.zbuf) & 0x1FFu) * 32u, std::memory_order_relaxed);
+        g_depth_zpsm.store(zpsm, std::memory_order_relaxed);
+    }
     w[0] = flags;
     w[1] = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u;
     w[2] = static_cast<std::uint32_t>(c.frame >> 16) & 0x3Fu;
@@ -5062,6 +5079,7 @@ bool init(Mode m) {
     g_split_why = split_intel_default ? "Intel default; PS2_GPU_STRIPS=0 turns it off" : "PS2_GPU_STRIPS=2";
     g_field_words = (1u << 19) * g_scale * g_scale;
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
+    g_marks = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale / 32, WGPUBufferUsage_Storage);
     std::vector<std::uint32_t> tables;
     swizzle_tables(tables);
     g_swizzle = tables;
@@ -5069,7 +5087,7 @@ bool init(Mode m) {
     g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 3ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
     constexpr std::uint64_t base_decoded_words = kCachedWords + kDecodedWords;
@@ -5105,11 +5123,11 @@ bool init(Mode m) {
         g_query_read = make_buffer(16, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
     }
 
-    WGPUBindGroupLayoutEntry le[8] = {};
-    const WGPUBufferBindingType types[8] = {WGPUBufferBindingType_Storage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Uniform,
+    WGPUBindGroupLayoutEntry le[9] = {};
+    const WGPUBufferBindingType types[9] = {WGPUBufferBindingType_Storage, WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Uniform,
                                             WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage,
-                                            WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage};
-    for (int i = 0; i < 8; ++i) {
+                                            WGPUBufferBindingType_ReadOnlyStorage, WGPUBufferBindingType_Storage, WGPUBufferBindingType_Storage};
+    for (int i = 0; i < 9; ++i) {
         le[i] = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
         le[i].binding = static_cast<std::uint32_t>(i);
         le[i].visibility = WGPUShaderStage_Compute;
@@ -5118,7 +5136,7 @@ bool init(Mode m) {
         le[i].buffer.minBindingSize = i == 2 ? kParamStride : 0;
     }
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 8;
+    ld.entryCount = 9;
     ld.entries = le;
     g_layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
     WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
@@ -5130,6 +5148,7 @@ bool init(Mode m) {
     ensure_capacity();
     if (hw::enabled() && !g_bench.configured && os::env("PS2_GPU_HW_LIVE") != "0") {  // PS2_GPU_HW=1 without the bench draws the running game's plain shapes on the card
         hw::Context hc{g_device, g_queue, g_vram, g_tables, g_clut, g_scratch, g_cache, g_layout, {}, kUpload, kLoadClut, kRaster, kDecode, kSnapshot, g_scale, nullptr, bytes_of_vram(), kGsShader};
+        hc.marks = g_marks;
         g_live = hw::live_init(hc);
     }
     g_mode = m;
@@ -6172,14 +6191,14 @@ bool attach_surface(const SurfaceTarget &target) {
         std::fprintf(stderr, "[gpu] blit check against %s (%zu bytes)%s\n", path.c_str(), ref_text.size(), g_blit_ref ? "" : ": not made");
     }
     wgpuPipelineLayoutRelease(pipeline_layout);
-    g_blit_params = make_buffer(32, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
+    g_blit_params = make_buffer(48, WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst);
     WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
     be[0].binding = 0;
     be[0].buffer = g_scratch;
     be[0].size = WGPU_WHOLE_SIZE;
     be[1].binding = 1;
     be[1].buffer = g_blit_params;
-    be[1].size = 32;
+    be[1].size = 48;
     WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
     bd.layout = g_blit_layout;
     bd.entryCount = 2;
@@ -6382,10 +6401,12 @@ void set_scale(std::uint32_t new_scale) {
     g_strips = tiles::strips() != 0;
 
     if (g_vram) wgpuBufferRelease(g_vram);
+    if (g_marks) wgpuBufferRelease(g_marks);
     if (g_scratch) wgpuBufferRelease(g_scratch);
     if (g_readback) wgpuBufferRelease(g_readback);
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_marks = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale / 32, WGPUBufferUsage_Storage);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 3ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 
     rebuild_group();
@@ -6397,7 +6418,7 @@ void set_scale(std::uint32_t new_scale) {
         be[0].size = WGPU_WHOLE_SIZE;
         be[1].binding = 1;
         be[1].buffer = g_blit_params;
-        be[1].size = 32;
+        be[1].size = 48;
         WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         bd.layout = g_blit_layout;
         bd.entryCount = 2;
@@ -6418,7 +6439,7 @@ void set_scale(std::uint32_t new_scale) {
         he[0].size = WGPU_WHOLE_SIZE;
         he[1].binding = 1;
         he[1].buffer = g_blit_params;
-        he[1].size = 32;
+        he[1].size = 48;
         WGPUBindGroupDescriptor hd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
         hd.layout = g_blit_layout;
         hd.entryCount = 2;
@@ -6543,9 +6564,24 @@ bool present(const DisplaySource &src) {
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !ps2::anti_blur();
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
+    // the depth under this picture, when an effect wants it
+    const std::uint32_t effects = ps2::video_effects(), zbp = g_depth_zbp.load(std::memory_order_relaxed);
+    std::uint32_t depth = kNoDepth, zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
+    if (effects && zbp != kNoDepth) {
+        DisplaySource d = src;
+        d.fbp = zbp;
+        d.psm = zpsm;
+        d.overlay.active = false;
+        // the display kernel turns the pixels marked 2D in the picture shown into the nearest depth (prm 19 to 22): the effects leave them alone
+        const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                              1u, src.fbp, src.fbw, src.psm});
+        push_display(d, depth_base(), at);
+        depth = depth_base();
+    }
     float vw = 0.0f, vh = 0.0f;
     drawn_size(vw, vh);
-    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t blit[12] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
+                                    depth, effects, zpsm, 0u};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;

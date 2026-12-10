@@ -12,6 +12,10 @@ struct Blit {
     out_width: u32,
     out_height: u32,
     options: u32,
+    depth: u32,    // where the game's depth buffer under this picture is in `pixels` (0xFFFFFFFF: none)
+    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field
+    zpsm: u32,     // the depth buffer's format (0x30 32-bit, 0x31 24-bit, 0x32 and 0x3A 16-bit)
+    pad: u32,
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -348,6 +352,119 @@ fn fsr_scene(uv: vec2<f32>) -> vec3<f32> {
     return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
 }
 
+// ---- Effects from the game's depth buffer (ps2::video_effects). The PS2 keeps a larger depth value for what is nearer, about as
+// 1 / distance; the effects work on its log2, so a step means the same at any distance. A view spans little of it (Hunter's Wood:
+// -11.4 at the top of the picture, -10.95 at the bottom; a battle -11.2 to -9.6), so the thresholds are small. The present writes the
+// nearest depth (log2 0) where the picture has 2D drawn over the scene (menus, text, panels): the effects leave those pixels alone.
+const kSky: f32 = -64.0;  // nothing drawn with depth (sky, backdrop): as far as can be
+
+fn log_depth(x: i32, y: i32) -> f32 {
+    let cx = u32(clamp(x, 0, i32(blit.width) - 1));
+    let cy = u32(clamp(y, 0, i32(blit.height) - 1));
+    let raw = pixels[blit.depth + cy * blit.width + cx];
+    var z = f32(raw & 0xFFFFu) / 65535.0;
+    if (blit.zpsm == 0x30u) { z = f32(raw) / 4294967295.0; }
+    if (blit.zpsm == 0x31u) { z = f32(raw & 0xFFFFFFu) / 16777215.0; }
+    if (z <= 0.0) { return kSky; }
+    return log2(z);
+}
+
+fn is_2d(d: f32) -> bool {
+    return d > -0.02;
+}
+
+fn source_pixel(uv: vec2<f32>) -> vec2<i32> {
+    return vec2<i32>(uv * vec2<f32>(f32(blit.width), f32(blit.height)));
+}
+
+// Ambient occlusion: a pixel is in a crease when the two neighbours on opposite sides of it are, on average, nearer than it is
+// (a plane, however sloped, has them average to its own depth). Pairs at three distances and four directions; a pair much nearer
+// is another object in front, not a crease, and counts less. Returns the darkening factor (1: open).
+fn ambient(uv: vec2<f32>) -> f32 {
+    let p = source_pixel(uv);
+    let dc = log_depth(p.x, p.y);
+    if (dc < -63.0 || is_2d(dc)) { return 1.0; }
+    let unit = max(1.0, f32(blit.height) / 360.0);
+    var occlusion = 0.0;
+    for (var ring = 1u; ring <= 3u; ring = ring + 1u) {
+        let r = unit * f32(ring * ring + 1u) * 1.5;  // 3, 7.5, 15 picture lines at 360
+        for (var k = 0u; k < 4u; k = k + 1u) {
+            let angle = (f32(k) + f32(ring) * 0.33) * 0.785398;
+            let o = vec2<i32>(vec2<f32>(cos(angle), sin(angle)) * r);
+            let da = log_depth(p.x + o.x, p.y + o.y);
+            let db = log_depth(p.x - o.x, p.y - o.y);
+            if (is_2d(da) || is_2d(db)) { continue; }
+            let crease = (da + db) * 0.5 - dc;  // > 0: the pair stands in front of this pixel
+            let near = max(da, db) - dc;
+            occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.06, 0.15, near));
+        }
+    }
+    return 1.0 - 0.55 * clamp(occlusion / 8.0, 0.0, 1.0);
+}
+
+// The 3D depth at a point of the picture (kSky for none or 2D), and the mean over a row of points around (x, y) given in 1/20ths.
+fn scene_depth(x20: i32, y20: i32) -> f32 {
+    let d = log_depth(i32(blit.width) * x20 / 20, i32(blit.height) * y20 / 20);
+    return select(d, kSky, is_2d(d));
+}
+
+fn mean_depth(xs: i32, xe: i32, ys: i32, ye: i32, step: i32) -> f32 {
+    var sum = 0.0;
+    var n = 0.0;
+    for (var y = ys; y <= ye; y = y + 1) {
+        for (var x = xs; x <= xe; x = x + step) {
+            let d = scene_depth(x, y);
+            if (d > -63.0) { sum += d; n += 1.0; }
+        }
+    }
+    return select(kSky, sum / max(n, 1.0), n > 0.0);
+}
+
+// Depth of field: the camera looks at what is around the middle of the picture, where the player stands. How far a pixel's depth is
+// from that one is measured against the depth the whole view spans (top to bottom), so a close battle camera and a high field one
+// blur alike: the characters stay sharp, the far ground and what is right in front of the camera soften.
+struct Focus {
+    depth: f32,
+    span: f32,
+}
+
+fn focus() -> Focus {
+    var f: Focus;
+    // (worked out again by every pixel: 16 reads)
+    f.depth = mean_depth(9, 11, 10, 11, 1);
+    let top = mean_depth(4, 16, 1, 1, 3);
+    let bottom = mean_depth(4, 16, 18, 18, 3);
+    f.span = 0.5;
+    if (top > -63.0 && bottom > -63.0) { f.span = max(abs(bottom - top), 0.15); }
+    return f;
+}
+
+fn blur_radius(d: f32, f: Focus) -> f32 {
+    if (f.depth < -63.0 || is_2d(d)) { return 0.0; }
+    let amount = smoothstep(0.18, 0.55, abs(d - f.depth) / f.span);
+    return amount * max(2.0, f32(blit.height) / 120.0);
+}
+
+fn depth_of_field(uv: vec2<f32>, c: vec3<f32>) -> vec3<f32> {
+    let f = focus();
+    let p = source_pixel(uv);
+    let radius = blur_radius(log_depth(p.x, p.y), f);
+    if (radius < 0.5) { return c; }
+    let px = 1.0 / vec2<f32>(f32(blit.width), f32(blit.height));
+    var sum = c;
+    var weight = 1.0;
+    for (var i = 0u; i < 16u; i = i + 1u) {
+        let angle = f32(i) * 2.39996;  // the golden angle: the taps spread evenly over the disc
+        let off = vec2<f32>(cos(angle), sin(angle)) * radius * sqrt((f32(i) + 0.5) / 16.0);
+        let q = p + vec2<i32>(off);
+        // a sharp thing in front (or 2D) does not smear over a blurred one behind it: a tap counts as far as its own blur reaches
+        let w = clamp(blur_radius(log_depth(q.x, q.y), f) / max(length(off), 0.5), 0.0, 1.0);
+        sum += scene(uv + off * px) * w;
+        weight += w;
+    }
+    return sum / weight;
+}
+
 @fragment
 fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     var c: vec3<f32>;
@@ -365,6 +482,10 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     } else {
         c = scene(in.uv);
         if ((blit.options & 1u) != 0u) { c = edge_aa(in.uv, c); }
+    }
+    if (blit.depth != 0xFFFFFFFFu && blit.effects != 0u) {
+        if ((blit.effects & 2u) != 0u) { c = depth_of_field(in.uv, c); }
+        if ((blit.effects & 1u) != 0u) { c *= ambient(in.uv); }
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

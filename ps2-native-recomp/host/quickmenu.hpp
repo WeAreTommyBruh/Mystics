@@ -23,6 +23,7 @@ enum class Command {
     exp_multiplier,
     lang_party, // Lang in the party or in the reserve (the game's ORDER menu moves Lang too, GAME_PATCHES G9)
     smooth_motion,  // in-between pictures on a 120 Hz+ screen (frame_interp.inc)
+    ambient_occlusion, depth_of_field,  // effects from the game's depth buffer (ps2::video_effects)
     voices,     // English or the Japanese disc's voices (host/undub.cpp, GAME_PATCHES G10)
     rename,     // the settings menu's entry that opens the names page (the menu switches page by itself)
     display_settings, graphics_settings, gameplay_settings, update_settings, update_channel, check_update, open_update_source, back,
@@ -54,6 +55,7 @@ struct Values {
     std::vector<std::string> names;
     std::string lang_party;  // "In the party", "In the reserve", or empty when the game has no party yet
     std::string smooth_motion;  // "Off", or "On" with the screen's rate or what it needs
+    std::string ambient_occlusion, depth_of_field;  // "Off", "On", or "On (GPU required)"
     std::string voices;       // "English" or "Japanese", with a note for the next start or a missing disc
     bool voices_need_disc = false;  // Japanese chosen, and no Japanese disc image found
     std::string name_edit;

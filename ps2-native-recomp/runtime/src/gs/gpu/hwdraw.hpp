@@ -37,7 +37,7 @@ struct Context {
     WGPUDevice device;
     WGPUQueue queue;
     WGPUBuffer vram, tables, clut, scratch, cache;
-    WGPUBindGroupLayout layout;  // gpu.cpp's group 0 (8 bindings)
+    WGPUBindGroupLayout layout;  // gpu.cpp's group 0 (9 bindings)
     std::vector<WGPUComputePipeline> pipelines;
     std::uint32_t id_upload, id_load_clut, id_raster, id_decode, id_snapshot;
     std::uint32_t scale;
@@ -46,6 +46,7 @@ struct Context {
     const char *gs_shader;  // gs.wgsl text, the trial's compute helpers are appended to it
     void (*read_vram)(std::vector<std::uint32_t> &out) = nullptr;  // copies graphics memory to the processor (for the judge)
     const std::vector<std::uint32_t> *painter_vram = nullptr;  // graphics memory after the painter's replay of the same frame
+    WGPUBuffer marks = nullptr;  // gpu.cpp's g_marks (binding 8: 2D and 3D pixels, for the video effects)
     void (*read_before)(std::vector<std::uint32_t> &out) = nullptr;  // graphics memory as it was before the frame (the copy the replays start from)
 };
 

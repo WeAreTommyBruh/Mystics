@@ -122,7 +122,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::debug_settings, Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
-                                         Command::antialias, Command::smooth_motion, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
+                                         Command::antialias, Command::smooth_motion, Command::ambient_occlusion, Command::depth_of_field, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape,
                                          Command::exp_multiplier, Command::lang_party, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
@@ -265,6 +265,8 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
     case Command::lang_party: return {"Lang (experimental)", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
     case Command::smooth_motion: return {"Smooth motion (120 Hz+)", v.smooth_motion};
+    case Command::ambient_occlusion: return {"Ambient occlusion", v.ambient_occlusion};
+    case Command::depth_of_field: return {"Depth of field", v.depth_of_field};
     case Command::voices: return {"Voices", v.voices};
     case Command::rename: return {"Rename characters >", ""};
     case Command::texture_filter: return {"3D texture filtering", v.texture_filter};
@@ -479,6 +481,7 @@ Command Menu::side() const {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
     case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
+    case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices: return c;
     default: return Command::none;
     }
@@ -686,6 +689,8 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     bool note_warns = true;
     if (page_ == Page::gameplay && command(selected_) == Command::lang_party) note = "Experimental: Lang out of the party can break the game";  // GAME_PATCHES G9
     else if (page_ == Page::graphics && command(selected_) == Command::smooth_motion) note = "In-between frames for 120 Hz+ screens; fast motion can smear";
+    else if (page_ == Page::graphics && command(selected_) == Command::ambient_occlusion) note = "Soft shadows where 3D surfaces meet";
+    else if (page_ == Page::graphics && command(selected_) == Command::depth_of_field) note = "Blurs what is far from the middle of the view";
     else if (page_ == Page::gameplay && command(selected_) == Command::voices && values.voices_need_disc) note = "Put your Japanese disc (.iso) in the disc folder";
     else note_warns = false;
     // as wide as this page's own entries need (a small tool window), the highlighted value with its "< >" and a submenu's arrow included

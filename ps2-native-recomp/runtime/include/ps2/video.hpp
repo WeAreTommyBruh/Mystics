@@ -9,6 +9,11 @@ namespace ps2 {
 // bits 1 and 2 together: FSR 1 (AMD FidelityFX Super Resolution 1: EASU edge-adaptive enlargement, then RCAS sharpening).
 void set_video_options(std::uint32_t options);
 std::uint32_t video_options();
+// Display-only effects that read the game's depth buffer (the present copies it out only while one is on).
+// bit 0: ambient occlusion (darkens creases and corners where 3D surfaces meet).
+// bit 1: depth of field (blurs what is far in front of or behind the point the camera looks at).
+void set_video_effects(std::uint32_t effects);
+std::uint32_t video_effects();
 void set_video_scale(std::uint32_t scale);
 std::uint32_t video_scale();
 // Anti-blur: the GS leaves out the draws games make to soften their picture for a TV (gs.cpp, frame_blend): a full-screen sprite that
