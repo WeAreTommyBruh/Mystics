@@ -128,7 +128,7 @@ constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::al
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
-constexpr int kDebugVisible = 14;  // lines of the debug page shown at once; the page scrolls
+constexpr int kDebugVisible = 24;  // lines of the debug page shown at once; the page scrolls past that
 
 constexpr std::uint32_t rgba(int r, int g, int b, int a) {
     return static_cast<std::uint32_t>(r) | static_cast<std::uint32_t>(g) << 8 | static_cast<std::uint32_t>(b) << 16 | static_cast<std::uint32_t>(a) << 24;
@@ -496,10 +496,13 @@ bool Menu::select_at(int x, int y) {
         return true;
     }
     if (page_ == Page::debug) {
-        const int shown = std::min(debug_rows_ + 1, kDebugVisible);
-        if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + shown * entry_h_) return false;
-        selected_ = top_ + (y - entry_y_) / entry_h_;
-        return true;
+        if (entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
+        for (std::size_t r = 0; r < row_tops_.size(); ++r)  // the lines as the last drawing put them (headings make them uneven)
+            if (y >= row_tops_[r] && y < row_tops_[r] + entry_h_) {
+                selected_ = top_ + static_cast<int>(r);
+                return true;
+            }
+        return false;
     }
     if (editing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
     int now = -1;
@@ -822,7 +825,16 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
     const int chars = std::max(static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars);
     const int pad = 10, bar_h = 12, bar_pad = 6, gap = 4;
     const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
-    const int units_h = pad + 8 + 12 + shown * bar_h + gap + 11 + 12 + 12 + 8 + pad;
+    // the heading over a shown line: its group's name (the cheats' own), a lone divider over Back, none inside a group
+    const auto heading = [&](int i) -> const char * {
+        if (i == debug_rows_) return "";
+        const std::string &h = values.debug_rows[static_cast<std::size_t>(i)].section;
+        return h.empty() ? nullptr : h.c_str();
+    };
+    int sections_h = 0;
+    for (int r = 0; r < shown; ++r)
+        if (const char *h = heading(top_ + r)) sections_h += r == 0 ? (*h ? kSectionUnits - kDividerUnits : 0) : (*h ? kSectionUnits : kDividerUnits);
+    const int units_h = pad + 8 + 12 + shown * bar_h + sections_h + gap + 11 + 12 + 12 + 8 + pad;
     const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
@@ -846,8 +858,21 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
     entry_w_ = out.width - 2 * pad * s;
     entry_h_ = bar_h * s;
     const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
+    row_tops_.assign(static_cast<std::size_t>(shown), 0);
     for (int r = 0; r < shown; ++r) {
         const int i = top_ + r;
+        if (const char *h = heading(i)) {
+            if (r > 0) {
+                y += 3 * s;
+                c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+                y += 4 * s;
+            }
+            if (*h) {
+                c.shaded((pad + bar_pad) * s, y + s, s, h, t.title);
+                y += 10 * s;
+            }
+        }
+        row_tops_[static_cast<std::size_t>(r)] = out.y + y;
         const bool lit = i == selected_;
         if (lit) {
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);

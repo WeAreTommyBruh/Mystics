@@ -9,15 +9,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 // Legaia 2 finds every file through FS.DIR, an index of the archives FS.BIN, FS1.BIN and FS2.BIN, which lie one after the other on the disc
-// (GAME_PATCHES.md G10). The Japanese disc has the same index with Japanese voices in its folder "voic...". When the game reads FS.DIR this
-// gives it one in which each English voice file of that folder points past the end of the US disc instead, at the size of its Japanese
-// file, and the reads there come from the Japanese image. Nothing of the Japanese disc is copied: the player's own image is read.
+// (GAME_PATCHES.md G10). The Japanese disc has the same index, with Japanese voices in four folders: the voice clips (voicar01), the
+// battle shouts (se_sp01), each character's battle sound bank (snd_at) and the story scenes' voices (evena). When the game reads FS.DIR
+// this gives it one in which each English file of those folders points past the end of the US disc instead, at the size of its
+// Japanese file, and the reads there come from the Japanese image. Nothing of the Japanese disc is copied: the player's own image is read.
 //
 // FS.DIR: a 16-byte header, a table of 4-byte file types, then 16-byte rows: name (4 bytes), type, 0, size in sectors (16 bits), sector
 // from the start of FS.BIN (32 bits), name (4 more bytes). A folder's row (type 0) is followed by its rows; its size field counts them.
@@ -58,11 +61,12 @@ struct Index {
     bool same_name(std::size_t i, Index &other, std::size_t j) {
         return std::memcmp(row(i), other.row(j), 4) == 0 && std::memcmp(row(i) + 12, other.row(j) + 12, 4) == 0 && type(i) == other.type(j);
     }
-    // the voice folder: its first row and how many rows it has
-    std::optional<std::pair<std::size_t, std::size_t>> voices() {
+    // a folder by its name as stored (8 bytes: the row's first 4 and last 4): its first row and how many rows it has
+    std::optional<std::pair<std::size_t, std::size_t>> folder(const char *name) {
         for (std::size_t i = 0; i < rows(); ++i) {
             const std::uint8_t *r = row(i);
-            if (std::memcmp(r, "ciov", 4) == 0 && r[4] == 0 && u16(r + 6) && i + 1 + u16(r + 6) <= rows()) return std::make_pair(i + 1, std::size_t{u16(r + 6)});
+            if (std::memcmp(r, name, 4) == 0 && std::memcmp(r + 12, name + 4, 4) == 0 && r[4] == 0 && u16(r + 6) && i + 1 + u16(r + 6) <= rows())
+                return std::make_pair(i + 1, std::size_t{u16(r + 6)});
         }
         return std::nullopt;
     }
@@ -152,10 +156,10 @@ bool patch(std::uint32_t sector, std::uint32_t count, std::uint8_t *out) {
 
 // The game keeps FS.DIR unscrambled in its RAM (0x588880) from the start on, so a loaded state has the index of the run that saved it:
 // English voice rows from a run without Japanese voices, or rows past the disc's end from one with them. After each state is loaded
-// the voice rows are put back to this run's.
+// the rows are put back to this run's (all of them: the voice folders are spread over the index).
 struct Keeper {
     std::vector<std::uint8_t> head;  // the index up to its first row and that row: what finds it in RAM
-    std::size_t rows_at = 0;         // where the voice rows are in the index
+    std::size_t rows_at = 0;         // where the rows are in the index
     std::vector<std::uint8_t> rows;  // and what they are in this run
 };
 
@@ -190,13 +194,15 @@ bool start(const std::string &japanese_iso) {
     std::vector<std::uint8_t> tail(us_raw.begin() + us_dir->size, us_raw.end());  // the rest of FS.DIR's last sector
     us_raw.resize(us_dir->size);
     auto us = parse(us_raw);
-    const auto us_voices = us ? us->voices() : std::nullopt;
-    if (!us_voices) return false;
+    // the folders with voices, by their names as FS.DIR stores them (see the comment at the top)
+    static const char *const kFolders[] = {"ciov" "10ra", "\0\0es" "10ps", "\0dns" "\0\0ta", "neve" "\0\0\0a"};
+    static const char *const kFolderNames[] = {"voicar01", "se_sp01", "snd_at", "evena"};
+    if (!us || !us->folder(kFolders[0])) return false;
     g_keeper.head.assign(us->bytes.begin(), us->bytes.begin() + static_cast<std::ptrdiff_t>(us->root + 16));
-    g_keeper.rows_at = us->root + us_voices->first * 16;
+    g_keeper.rows_at = us->root;
     const auto keep_rows = [&] {
         g_keeper.rows.assign(us->bytes.begin() + static_cast<std::ptrdiff_t>(g_keeper.rows_at),
-                             us->bytes.begin() + static_cast<std::ptrdiff_t>(g_keeper.rows_at + us_voices->second * 16));
+                             us->bytes.begin() + static_cast<std::ptrdiff_t>(g_keeper.rows_at + us->rows() * 16));
         ps2::on_state_loaded(fix_ram);
     };
     keep_rows();
@@ -216,24 +222,35 @@ bool start(const std::string &japanese_iso) {
     if (!state->image.read(jp_dir->first, static_cast<std::uint32_t>(jp_raw.size() / kSector), jp_raw.data())) return fail("cannot read FS.DIR");
     jp_raw.resize(jp_dir->second);
     auto jp = parse(jp_raw);
-    const auto jp_voices = jp ? jp->voices() : std::nullopt;
-    if (!jp_voices) return fail("FS.DIR not understood");
+    if (!jp || !jp->folder(kFolders[0])) return fail("FS.DIR not understood");
 
-    // each English voice with a Japanese one of the same name: its Japanese sectors, past the US disc's end
+    // each English file of the voice folders with a Japanese one of the same name: its Japanese sectors, past the US disc's end
     state->first = static_cast<std::uint32_t>((ps2::disc::sector_count() + 15) / 16 * 16);
     std::uint32_t next = state->first;
-    std::size_t matched = 0;
-    for (std::size_t i = us_voices->first; i < us_voices->first + us_voices->second; ++i)
-        for (std::size_t j = jp_voices->first; j < jp_voices->first + jp_voices->second; ++j) {
-            if (!us->same_name(i, *jp, j)) continue;
-            const std::uint32_t count = u16(jp->row(j) + 6);
-            state->spans.push_back({next, count, jp_bin->first + u32(jp->row(j) + 8)});
-            put16(us->row(i) + 6, count);
-            put32(us->row(i) + 8, next - us_bin->sector);
-            next += count;
-            ++matched;
-            break;
+    std::size_t matched = 0, total = 0;
+    std::string counts;
+    for (std::size_t f = 0; f < std::size(kFolders); ++f) {
+        const auto us_folder = us->folder(kFolders[f]), jp_folder = jp->folder(kFolders[f]);
+        if (!us_folder || !jp_folder) {
+            std::fprintf(stderr, "[undub] no folder %s on %s\n", kFolderNames[f], us_folder ? "the Japanese disc" : "the US disc");
+            continue;
         }
+        std::size_t here = 0;
+        for (std::size_t i = us_folder->first; i < us_folder->first + us_folder->second; ++i)
+            for (std::size_t j = jp_folder->first; j < jp_folder->first + jp_folder->second; ++j) {
+                if (!us->same_name(i, *jp, j)) continue;
+                const std::uint32_t count = u16(jp->row(j) + 6);
+                state->spans.push_back({next, count, jp_bin->first + u32(jp->row(j) + 8)});
+                put16(us->row(i) + 6, count);
+                put32(us->row(i) + 8, next - us_bin->sector);
+                next += count;
+                ++here;
+                break;
+            }
+        matched += here;
+        total += us_folder->second;
+        counts += std::string(counts.empty() ? "" : ", ") + kFolderNames[f] + " " + std::to_string(here) + "/" + std::to_string(us_folder->second);
+    }
     if (!matched) return fail("no voice files in common");
 
     keep_rows();  // the Japanese rows
@@ -241,7 +258,7 @@ bool start(const std::string &japanese_iso) {
     state->dir = std::move(us->bytes);
     state->dir.insert(state->dir.end(), tail.begin(), tail.end());
     state->dir_sector = us_dir->sector;
-    std::fprintf(stderr, "[undub] Japanese voices: %zu of %zu voice files from %s\n", matched, us_voices->second, japanese_iso.c_str());
+    std::fprintf(stderr, "[undub] Japanese voices: %zu of %zu files (%s) from %s\n", matched, total, counts.c_str(), japanese_iso.c_str());
     g_state = std::move(state);
     ps2::disc::set_patch(patch);
     return true;

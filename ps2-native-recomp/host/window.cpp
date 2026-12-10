@@ -280,7 +280,7 @@ bool attach_gpu() {
 }
 
 // A controller's stick, stretched from the pad's round gate to the console's square one (host/stick_map.hpp). An axis the keyboard
-// or the mouse already pushed (not 0x80) is left alone; the keyboard's own diagonal is shorter on purpose (push_stick).
+// or the mouse already pushed (not 0x80) is left alone; the keyboard's diagonal is in the corner too (push_stick).
 void stick(SDL_GameController *pad, SDL_GameControllerAxis ax, SDL_GameControllerAxis ay, std::uint8_t &x, std::uint8_t &y) {
     std::uint8_t px, py;
     stick_map::to_bytes(SDL_GameControllerGetAxis(pad, ax), SDL_GameControllerGetAxis(pad, ay), px, py);
@@ -700,12 +700,12 @@ void show_key_card(const char *why) {
 #endif
 }
 
-// A stick pushed by keys: all the way in a direction; two keys make a diagonal that is as far from the middle as a straight push
-// (not 1.4 times as far, which the game would take as a push past the stick's circle).
+// A stick pushed by keys: all the way in a direction. Two keys make a diagonal in the corner of the square, as a console pad (and a
+// controller here, host/stick_map.hpp) reads it: a shorter diagonal (about 0.7 on each axis) is a half push to a game that tests each
+// axis on its own, and Legaia 2 walked instead of running on W + A.
 void push_stick(int dx, int dy, std::uint8_t &x, std::uint8_t &y) {
-    const bool diagonal = dx != 0 && dy != 0;
-    if (dx) x = diagonal ? static_cast<std::uint8_t>(0x80 + dx * 90) : (dx < 0 ? 0x00 : 0xFF);
-    if (dy) y = diagonal ? static_cast<std::uint8_t>(0x80 + dy * 90) : (dy < 0 ? 0x00 : 0xFF);
+    if (dx) x = dx < 0 ? 0x00 : 0xFF;
+    if (dy) y = dy < 0 ? 0x00 : 0xFF;
 }
 
 // the mouse as a stick: how fast it moves, sampled every 16 ms (the window thread runs more often than the game's frames)
@@ -1184,7 +1184,7 @@ void player_values(quickmenu::Values &v) {
     v.name_edit = g_name_edit;
     if (g_menu.on_debug_page()) {
         if (cheats::available(pcsettings::standalone().serial)) {
-            for (const cheats::Row &r : cheats::rows()) v.debug_rows.push_back({r.name, r.value});
+            for (const cheats::Row &r : cheats::rows()) v.debug_rows.push_back({r.name, r.value, r.section});
             v.debug_help = cheats::help(g_menu.debug_row());
             v.debug_note = g_debug_note;
         } else v.debug_note = "Nothing here for this game";

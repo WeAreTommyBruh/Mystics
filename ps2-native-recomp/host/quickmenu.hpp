@@ -60,6 +60,7 @@ struct Values {
     // the debug and cheats page: its lines (a name and its value), what the last line chosen did, and the help of the highlighted one
     struct DebugRow {
         std::string name, value;
+        std::string section;  // a heading over the line, or empty
     };
     std::vector<DebugRow> debug_rows;
     std::string debug_note, debug_help;

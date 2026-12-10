@@ -15,6 +15,7 @@ bool available(const std::string &serial);
 
 struct Row {
     std::string name, value;
+    std::string section;  // a heading over this line (the first line of a group), else empty
 };
 
 // The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.

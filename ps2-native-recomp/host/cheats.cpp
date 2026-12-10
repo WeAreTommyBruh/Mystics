@@ -467,7 +467,7 @@ bool available(const std::string &serial) { return serial == "SLUS_204.14"; }
 std::vector<Row> rows() {
     std::vector<Row> r(kRows);
     const bool loaded = game_loaded();
-    r[kTeleport] = {"Teleport to", std::string(kAreas[g_area].name)};
+    r[kTeleport] = {"Teleport to", std::string(kAreas[g_area].name), "Travel"};
     {
         const std::vector<std::string> maps = loaded ? area_maps() : std::vector<std::string>{};
         static std::string area_seen;
@@ -478,8 +478,8 @@ std::vector<Row> rows() {
             r[kMap] = {"Map in this area (" + current_area_file() + ")", maps[static_cast<std::size_t>(g_map)] + "  " + std::to_string(g_map + 1) + "/" + std::to_string(maps.size())};
         }
     }
-    r[kBoss] = {"Boss fight", boss_label(kBosses[g_boss])};
-    r[kCharacter] = {"Character", character_name(g_character)};
+    r[kBoss] = {"Boss fight", boss_label(kBosses[g_boss]), "Battle"};
+    r[kCharacter] = {"Character", character_name(g_character), "Characters"};
     const std::uint32_t base = character_base();
     const auto number = [&](std::uint32_t offset) { return loaded ? std::to_string(read16(base + offset)) : std::string("-"); };
     r[kHp] = {"HP", loaded ? number(0x22) + " / " + number(0x20) : "-"};
@@ -487,7 +487,7 @@ std::vector<Row> rows() {
     for (int i = 0; i < kStatCount; ++i) r[kFirstStat + i] = {kStatRows[i].name, number(kStatRows[i].offset)};
     r[kMaxOut] = {"Max out " + character_name(g_character), ""};
     r[kRestore] = {"Restore the party's HP and MP", ""};
-    r[kMoney] = {"Money", loaded ? std::to_string(read32(kGame)) + " G" : "-"};
+    r[kMoney] = {"Money", loaded ? std::to_string(read32(kGame)) + " G" : "-", "Money and items"};
     r[kGroup] = {"Item group", kGroups[g_group].name};
     const std::vector<Item> &list = loaded ? items() : g_items;
     if (list.empty()) r[kItem] = {"Give item", "-"};
