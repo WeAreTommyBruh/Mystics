@@ -94,8 +94,8 @@ struct Options {
 extern Options g_options;
 
 // Write the gameplay toggle halfwords at vertical blank, starting at a word-aligned EE RAM address: no random encounters, always
-// escape, EXP multiplier on (anything above 1) and the multiplier itself.
-void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier = 1);
+// escape, EXP multiplier on (anything other than 1x) and the multiplier in tenths.
+void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier_tenths = 10);
 // Copies EE RAM for the host (the settings menu reads the party's names while it holds the game). False outside main memory.
 bool read_ee(std::uint32_t address, void *out, std::size_t size);
 // Writes bytes into EE RAM at the next vertical blank: the host thread asks, the game's thread writes.

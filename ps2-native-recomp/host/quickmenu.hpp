@@ -50,7 +50,7 @@ struct Values {
     std::string key_note;
     // the settings menu (player layout)
     bool random_encounters = true, always_escape = false;
-    int exp_multiplier = 1;
+    std::string exp_multiplier;
     // the names page: each character's name as the game has it, and the name being typed on the highlighted line
     std::vector<std::string> names;
     std::string lang_party;  // "In the party", "In the reserve", or empty when the game has no party yet

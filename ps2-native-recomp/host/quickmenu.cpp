@@ -262,7 +262,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::look: return {"Screen filtering", v.look};
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
-    case Command::exp_multiplier: return {"EXP multiplier", std::to_string(v.exp_multiplier) + "x"};
+    case Command::exp_multiplier: return {"EXP multiplier", v.exp_multiplier};
     case Command::lang_party: return {"Lang (experimental)", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
     case Command::smooth_motion: return {"Smooth motion (120 Hz+)", v.smooth_motion};
     case Command::ambient_occlusion: return {"Ambient occlusion", v.ambient_occlusion};

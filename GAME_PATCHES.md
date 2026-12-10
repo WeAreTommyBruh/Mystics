@@ -189,9 +189,9 @@ Verified on Linux. With the underlying roll forced to fail in a test run, the ba
 
 Party records start at `0x3FDCA8`, `0x1D8` bytes each (Lang, Maya, Kazan, Sharon, Ayne). +0x94 is the total EXP, +0x98 the Ra-Seru's EXP, +0x1AA / +0x1AB the levels and +0x1AC the name. After a won battle the results code at `0x26650C` divides the battle's EXP pool by the party's size (rounded up) into the battle unit's +0xB04, and each member's share goes to the member's result slot +0x14 (s5). `0x266C80`–`0x266C94` caps that share at 9,999,999, then `0x266CA4` adds it to the record's +0x94. `0x266D08` caps the record's total EXP again.
 
-With a multiplier above 1x, the reward routine at `0x26650C`–`0x266544` scales the battle EXP pool at `gp - 0x1718` before dividing it among the party. The results screen reads that same pool. The toggle reads its enable flag at `0x10018` and multiplier at `0x1001A`, both written by the runtime at vertical blank. The original character EXP cap and separate Ra-Seru EXP pool still apply.
+At rates other than 1x, the reward routine multiplies the battle EXP pool at `gp - 0x1718` by the rate in tenths and divides it by 10, rounding down to a whole point. It then uses the game's original split among the party, rounded up. The results screen reads the scaled pool. The runtime writes the enable flag at `0x10018` and the rate in tenths at `0x1001A` at vertical blank. The original character EXP cap and separate Ra-Seru EXP pool still apply.
 
-Verified on Linux with the same Avalon boss save state at 1x and 3x. The results banner and Lang’s EXP gain both showed 10,000 at 1x and 30,000 at 3x. Ra-Seru EXP and the money reward matched between runs.
+Verified on Linux with the same Avalon boss save state. Lang gained 0, 1,000, 9,000, 10,000 and 30,000 EXP at 0x, 0.1x, 0.9x, 1x and 3x. Ra-Seru EXP and the money reward matched across all five runs. A test pool of 31 at 0.3x rounded down to 9 before the party split, and the money cap still applied.
 
 ## G6. Rename characters (Settings page)
 

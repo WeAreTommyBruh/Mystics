@@ -69,7 +69,7 @@ struct Settings {
     bool ssaa = false;       // supersampling: raise the inner resolution by one step, up to 4x
     bool no_random_encounters = false;
     bool always_escape = false;
-    int exp_multiplier = 1;  // 1 to 10: each character's EXP from a battle
+    int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
     bool ambient_occlusion = false;    // Graphics > Ambient occlusion (ps2::video_effects bit 0)
@@ -125,6 +125,7 @@ const char *renderer_word(int renderer);   // the word in settings.ini
 const char *renderer_label(int renderer);  // the name in the menu
 std::vector<int> offered_renderers();      // Direct3D 12 on Windows only
 std::string resolution_name(int index);
+std::string exp_multiplier_text(int tenths);
 // The inner resolution (a whole multiple of the PS2's, 1 to 4: KNOWN_ISSUES B1) for a resolution: the smallest that draws at least 9/10
 // of its lines, counted in the lines the game really draws (render_lines). Legaia 2 draws 224: 480 lines -> 2, 720 -> 3, 1080 and up -> 4.
 int scale_for(int index);

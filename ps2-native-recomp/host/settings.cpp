@@ -236,7 +236,19 @@ void load_settings() {
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
-        else if (name == "exp_multiplier") g_settings.exp_multiplier = std::clamp(number, 1, 10);
+        else if (name == "exp_multiplier") {
+            const auto dot = value.find('.');
+            const auto whole = std::string_view(value).substr(0, dot);
+            unsigned multiplier = 0;
+            const auto parsed = std::from_chars(whole.data(), whole.data() + whole.size(), multiplier);
+            if (parsed.ec == std::errc{} && parsed.ptr == whole.data() + whole.size()) {
+                g_settings.exp_multiplier_tenths = static_cast<int>(std::min(multiplier, 10u)) * 10;
+                if (!multiplier && dot != std::string::npos && dot + 1 < value.size()) {
+                    const char fraction = value[dot + 1];
+                    if (fraction >= '0' && fraction <= '9') g_settings.exp_multiplier_tenths = fraction - '0';
+                }
+            }
+        }
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
         else if (name == "smooth_motion") g_settings.smooth_motion = value == "on";
         else if (name == "ambient_occlusion") g_settings.ambient_occlusion = value == "on";
@@ -261,6 +273,12 @@ bool fail(const std::string &message) {
 }
 
 }  // namespace
+
+std::string exp_multiplier_text(int tenths) {
+    std::string text = std::to_string(tenths / 10);
+    if (tenths % 10) text += "." + std::to_string(tenths % 10);
+    return text;
+}
 
 Standalone &standalone() { return g_standalone; }
 Settings &current() { return g_settings; }
@@ -345,7 +363,7 @@ bool save() {
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
-         << "exp_multiplier = " << s.exp_multiplier << "\n"
+         << "exp_multiplier = " << exp_multiplier_text(s.exp_multiplier_tenths) << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "smooth_motion = " << (s.smooth_motion ? "on" : "off") << "\n"
          << "ambient_occlusion = " << (s.ambient_occlusion ? "on" : "off") << "\n"
@@ -500,7 +518,7 @@ bool prepare(int &argc, char **&argv) {
     g_settings.xbox_icons_now = s.xbox_icons;
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
-    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, static_cast<unsigned>(s.exp_multiplier));
+    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
     if (g_standalone.order_help_address && g_standalone.order_help_flag) {  // the ORDER menu's help line warns about the Lang setting (G9)
         static const std::string kOrderHelp = "Change party order (Lang: experimental)";
         std::vector<std::uint8_t> text(kOrderHelp.begin(), kOrderHelp.end());

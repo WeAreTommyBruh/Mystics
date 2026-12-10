@@ -47,7 +47,7 @@ Use **Open source page** to get the selected source and rebuild with your disc. 
 
 ## Gameplay settings
 
-Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (1x to 10x, for characters' EXP after battle; Ra-Seru EXP is unchanged). Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
+Open **Settings > Gameplay** to switch **Random encounters** off or **Always escape** on, or to set an **EXP multiplier** (0x to 10x, in 0.1x steps up to 1x). At 0x characters earn no battle EXP. Ra-Seru EXP uses its own reward. Changes apply during play and are saved between launches. Scripted encounters still occur, and Always escape applies to battles that allow escape.
 
 **Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu, story and minigame text names VIEW, MENU, LB, RB, LT, RT and A instead of SELECT, START, L1, R1, L2, R2 and X. It takes effect the next time the game starts.
 

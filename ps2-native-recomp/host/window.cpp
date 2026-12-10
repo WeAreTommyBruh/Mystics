@@ -1175,7 +1175,7 @@ void player_values(quickmenu::Values &v) {
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
-    v.exp_multiplier = s.exp_multiplier;
+    v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
     v.names = party_names();
     {
         std::uint8_t order[5];
@@ -1392,9 +1392,13 @@ void player_command(quickmenu::Command c, int step) {
     case Command::exp_multiplier:
         if (c == Command::random_encounters) s.no_random_encounters = !s.no_random_encounters;
         else if (c == Command::always_escape) s.always_escape = !s.always_escape;
-        else s.exp_multiplier = std::clamp(s.exp_multiplier + (step < 0 ? -1 : 1), 1, 10);
+        else {
+            const int rate = s.exp_multiplier_tenths;
+            const int increment = (step < 0 ? rate > 10 : rate >= 10) ? 10 : 1;
+            s.exp_multiplier_tenths = std::clamp(rate + (step < 0 ? -increment : increment), 0, 100);
+        }
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape,
-                                  static_cast<unsigned>(s.exp_multiplier));
+                                  s.exp_multiplier_tenths);
         break;
     case Command::lang_party: toggle_lang(); break;
     case Command::voices: s.japanese_voices = !s.japanese_voices; break;
