@@ -388,7 +388,8 @@ fn source_pixel(uv: vec2<f32>) -> vec2<i32> {
 
 // Ambient occlusion: a pixel is in a crease when the two neighbours on opposite sides of it are, on average, nearer than it is
 // (a plane, however sloped, has them average to its own depth). Pairs at three distances and four directions; a pair much nearer
-// is another object in front, not a crease, and counts less. Returns the darkening factor (1: open).
+// is another object in front, not a crease (a character standing before the ground): past 0.05 (log2 of depth) it does not count,
+// which keeps the shade at its feet but not in a ring around it. Returns the darkening factor (1: open).
 fn ambient(uv: vec2<f32>) -> f32 {
     let p = source_pixel(uv);
     let dc = log_depth(p.x, p.y);
@@ -407,7 +408,7 @@ fn ambient(uv: vec2<f32>) -> f32 {
             if (is_2d(da) || is_2d(db)) { continue; }
             let crease = (da + db) * 0.5 - dc - stairs;  // > 0: the pair stands in front of this pixel
             let near = max(da, db) - dc;
-            occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.06, 0.15, near));
+            occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.02, 0.05, near));
         }
     }
     return 1.0 - 0.55 * clamp(occlusion / 8.0, 0.0, 1.0);
