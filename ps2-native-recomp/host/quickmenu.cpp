@@ -140,11 +140,13 @@ constexpr std::uint32_t kPanel = rgba(12, 14, 20, 215), kFrame = rgba(96, 104, 1
 // the colours of a layout: the developer's quick menu, and the player's settings in the look of the game's own windows (a dark brown
 // see-through box with a light edge, white text with a shadow)
 struct Theme {
-    std::uint32_t panel, frame, title, text, bar, bar_text, dim, bar_dim;
+    std::uint32_t panel, frame, title, text, bar, bar_text, dim, bar_dim, tab;  // tab: the title's tab above the panel (0: none)
 };
-constexpr Theme kDevTheme{kPanel, kFrame, kTitle, kText, kBar, kBarText, kDim, kBarDim};
-constexpr Theme kPlayerTheme{rgba(34, 30, 26, 205), rgba(214, 204, 182, 255), rgba(236, 220, 172, 255), rgba(244, 242, 236, 255),
-                             rgba(92, 82, 66, 150),  rgba(255, 255, 255, 255), rgba(168, 160, 146, 255), rgba(200, 192, 176, 255)};
+constexpr Theme kDevTheme{kPanel, kFrame, kTitle, kText, kBar, kBarText, kDim, kBarDim, 0};
+// the player's settings: a dark tool menu, the title on a blue tab, yellow section headings between thin dividers, white entries
+constexpr Theme kPlayerTheme{rgba(26, 26, 28, 242), rgba(70, 70, 74, 255),  rgba(232, 184, 44, 255), rgba(238, 238, 238, 255),
+                             rgba(58, 64, 78, 255), rgba(255, 255, 255, 255), rgba(150, 150, 154, 255), rgba(205, 205, 210, 255),
+                             rgba(40, 112, 212, 255)};
 constexpr std::uint32_t kShadow = rgba(0, 0, 0, 200);
 
 int g_pad_style = 0;  // 0 PlayStation (the game's own pad), 1 Xbox, 2 Nintendo: set from Values::pad_style before each drawing
@@ -211,6 +213,20 @@ struct Canvas {
     void pointer(int x, int y, int s, std::uint32_t color) {
         for (int r = 0; r < 7; ++r) fill(x + std::max(1, s / 2), y + r * s + std::max(1, s / 2), (r <= 3 ? r + 1 : 7 - r) * s, s, kShadow);
         for (int r = 0; r < 7; ++r) fill(x, y + r * s, (r <= 3 ? r + 1 : 7 - r) * s, s, color);
+    }
+    // a right-pointing arrow (a submenu), 7 font pixels high
+    void arrow(int x, int y, int s, std::uint32_t color) {
+        for (int r = 0; r < 7; ++r) fill(x, y + r * s, (r <= 3 ? r + 1 : 7 - r) * s, s, color);
+    }
+    // the page's title on a tab of colour `tab` along the panel's top edge, or plain when the theme has none
+    void title(int x, int y, int s, int pad, const std::string &line, const Theme &t) {
+        if (!t.tab) {
+            shaded(x, y, s, line, t.title);
+            return;
+        }
+        (void)pad;
+        fill(x - 6 * s, y - 4 * s, (static_cast<int>(line.size()) * 6 + 11) * s, 15 * s, t.tab);
+        shaded(x, y, s, line, rgba(255, 255, 255, 255));
     }
     void frame(int width, int s, std::uint32_t color) {
         const int f = std::max(1, s / 2);
@@ -334,6 +350,29 @@ bool Menu::back() {
     editing_ = false;
     defaults_armed_ = false;
     return true;
+}
+
+// One font pixel in window pixels: the size of a small tool window (2 on a 1080-line screen, 4 on a 2160-line one), smaller only
+// where the page would not fit
+int menu_scale(int window_width, int window_height, int units_w, int units_h) {
+    const int want = std::clamp(window_height / 540, 1, 4);
+    return std::clamp(std::min({want, window_height * 19 / 20 / units_h, window_width * 19 / 20 / units_w}), 1, 8);
+}
+
+void Menu::place(Picture &out, int window_width, int window_height, int title_height) {
+    if (!placed_) {
+        pos_x_ = (window_width - out.width) / 2;
+        pos_y_ = (window_height - out.height) / 2;
+        placed_ = true;
+    }
+    pos_x_ = std::clamp(pos_x_, 0, std::max(0, window_width - out.width));
+    pos_y_ = std::clamp(pos_y_, 0, std::max(0, window_height - out.height));
+    out.x = pos_x_;
+    out.y = pos_y_;
+    title_x_ = out.x;
+    title_y_ = out.y;
+    title_w_ = out.width;
+    title_h_ = title_height;
 }
 
 void Menu::open() {
@@ -462,14 +501,20 @@ bool Menu::select_at(int x, int y) {
         selected_ = top_ + (y - entry_y_) / entry_h_;
         return true;
     }
-    if (editing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_ || y < entry_y_ || y >= entry_y_ + count() * entry_h_) return false;
-    const int now = (y - entry_y_) / entry_h_;
+    if (editing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
+    int now = -1;
+    if (player_ && static_cast<int>(row_tops_.size()) == count()) {
+        for (int i = 0; i < count(); ++i)
+            if (y >= row_tops_[static_cast<std::size_t>(i)] && y < row_tops_[static_cast<std::size_t>(i)] + entry_h_) now = i;
+    } else if (y >= entry_y_ && y < entry_y_ + count() * entry_h_) now = (y - entry_y_) / entry_h_;
+    if (now < 0) return false;
     if (now != selected_) quit_armed_ = false;
     selected_ = now;
     return true;
 }
 
 void Menu::draw_keys(int window_width, int window_height, const Values &values, Picture &out) {
+    row_tops_.clear();
     const Theme &t = player_ ? kPlayerTheme : kDevTheme;
     const std::string kTitleText = player_ ? "Keyboard and mouse controls" : "Change keys - the game waits",
                       kHint = "Enter / click: change a key     Esc / {back}: back",
@@ -482,11 +527,10 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
     const int pad = 8, bar_h = 12, bar_pad = 5, label_chars = 18, keys_chars = 30;
     const int units_w = 2 * pad + 2 * bar_pad + kKeysPageChars * 6;
     const int units_h = pad + 8 + 12 + shown * bar_h + 3 + 2 * bar_h + 11 + 12 + 12 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 4 / 5 / units_h, window_width * 23 / 25 / units_w), 1, 6);
+    const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, (window_height - out.height) / 2);
+    place(out, window_width, window_height, (pad + 14) * s);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
     g_pad_style = values.pad_style;
     Canvas c{out};
@@ -566,11 +610,10 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     const int pad = 8, bar_h = 14, bar_pad = 5;
     const int units_w = 2 * pad + 2 * bar_pad + static_cast<int>(chars) * 6;
     const int units_h = pad + 8 + 12 + kEntries * bar_h + 11 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 4 / 5 / units_h, window_width * 23 / 25 / units_w), 1, 6);
+    const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, (window_height - out.height) / 2);
+    place(out, window_width, window_height, (pad + 14) * s);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, kPanel);
     g_pad_style = values.pad_style;
     Canvas c{out};
@@ -602,6 +645,27 @@ void Menu::draw(int window_width, int window_height, const Values &values, Pictu
     c.text((pad + bar_pad) * s, y, s, kHint, kDim);
 }
 
+// The player pages' sections: the heading shown above an entry (nullptr: none; "" a divider without a heading)
+const char *section_before(bool main_page, Command c) {
+    switch (c) {
+    case Command::resume: return "Game";
+    case Command::display_settings: return "Settings";
+    case Command::debug_settings: return "Debug";
+    case Command::quit: return "";
+    case Command::resolution: return "Screen";
+    case Command::button_hints: return "Controls";
+    case Command::renderer: return "Rendering";
+    case Command::look: return "Picture";
+    case Command::texture_filter: return "Textures";
+    case Command::random_encounters: return "Battles";
+    case Command::lang_party: return "Party and voices";
+    case Command::update_channel: return "Updates";
+    case Command::back: return main_page ? nullptr : "";
+    default: return nullptr;
+    }
+}
+constexpr int kSectionUnits = 17, kDividerUnits = 7;  // the space a heading (divider and its name) or a lone divider takes
+
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
     const char *title = "Settings - Dev build";
@@ -612,25 +676,38 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     case Page::updates: title = "Updates"; break;
     default: break;
     }
-    static const std::string kHint = "Enter / {ok}: OK   Esc / {back}: back   < >: change";
-    constexpr int kNameChars = 28, kValueChars = 24;
+    static const std::string kHint = "{ok}: OK   {back}: back   < >: change";
     const std::string controller = values.controller.empty() ? "No controller connected" : "Controller: " + values.controller;
-    const int chars = std::max({static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars, static_cast<int>(std::min<std::size_t>(controller.size(), 46))});
+    // the line under the entries: the controller, or what the highlighted entry needs said
+    std::string note = controller;
+    bool note_warns = true;
+    if (page_ == Page::gameplay && command(selected_) == Command::lang_party) note = "Experimental: Lang out of the party can break the game";  // GAME_PATCHES G9
+    else if (page_ == Page::graphics && command(selected_) == Command::smooth_motion) note = "In-between frames for 120 Hz+ screens; fast motion can smear";
+    else if (page_ == Page::gameplay && command(selected_) == Command::voices && values.voices_need_disc) note = "Put your Japanese disc (.iso) in the disc folder";
+    else note_warns = false;
+    // as wide as this page's own entries need (a small tool window), the highlighted value with its "< >" and a submenu's arrow included
+    int chars = std::max(static_cast<int>(kHint.size()), static_cast<int>(std::min<std::size_t>(note.size(), 62)));
+    for (int i = 0; i < count(); ++i) {
+        const auto [name, value] = player_entry(command(i), values, quit_armed_);
+        chars = std::max(chars, 3 + static_cast<int>(name.size()) + (value.empty() ? 1 : 3 + static_cast<int>(value.size()) + 4));
+    }
     // in font pixels first, then as big as fits in about 3/4 of the window: the game's own windows are large and few
-    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
+    const int pad = 10, bar_h = 12, bar_pad = 6, gap = 4;
     const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
-    const int units_h = pad + 8 + 12 + count() * bar_h + gap + 11 + 12 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 3 / 4 / units_h, window_width * 9 / 10 / units_w), 1, 8);
+    int sections_h = 0;
+    for (int i = 0; i < count(); ++i)
+        if (const char *h = section_before(page_ == Page::main, command(i))) sections_h += i == 0 ? (*h ? kSectionUnits - kDividerUnits : 0) : (*h ? kSectionUnits : kDividerUnits);
+    const int units_h = pad + 8 + 12 + count() * bar_h + sections_h + gap + 11 + 12 + 8 + pad;
+    const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, (window_height - out.height) / 2);
+    place(out, window_width, window_height, (pad + 14) * s);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
     g_pad_style = values.pad_style;
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     int y = pad * s;
-    c.shaded((pad + bar_pad) * s, y, s, title, t.title);
+    c.title((pad + bar_pad) * s, y, s, pad, title, t);
     y += 8 * s + 6 * s;
     c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
     y += 6 * s;
@@ -638,42 +715,49 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     entry_y_ = out.y + y;
     entry_w_ = out.width - 2 * pad * s;
     entry_h_ = bar_h * s;
+    row_tops_.assign(static_cast<std::size_t>(count()), 0);
     const int name_x = (pad + bar_pad + 3 * 6) * s, value_right = out.width - (pad + bar_pad) * s;
     for (int i = 0; i < count(); ++i) {
         const Command cmd = command(i);
+        if (const char *heading = section_before(page_ == Page::main, cmd)) {
+            if (i > 0) {  // a thin divider between sections (the title's line already stands above the first)
+                y += 3 * s;
+                c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
+                y += 4 * s;
+            }
+            if (*heading) {
+                c.shaded((pad + bar_pad) * s, y + s, s, heading, t.title);
+                y += 10 * s;
+            }
+        }
+        row_tops_[static_cast<std::size_t>(i)] = out.y + y;
         const bool lit = i == selected_;
         if (lit) {
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
-            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
+            c.pointer((pad + bar_pad) * s, y + 2 * s, s, t.bar_text);
         }
-        const auto [name, value] = player_entry(cmd, values, quit_armed_);
-        c.shaded(name_x, y + 3 * s, s, name, lit ? t.bar_text : t.text);
+        auto [name, value] = player_entry(cmd, values, quit_armed_);
+        if (name.size() > 2 && name.compare(name.size() - 2, 2, " >") == 0) {  // a submenu: its arrow at the right end, as a tool menu has
+            name.resize(name.size() - 2);
+            c.arrow(value_right - 4 * s, y + 2 * s, s, lit ? t.bar_text : t.text);
+        }
+        c.shaded(name_x, y + 2 * s, s, name, lit ? t.bar_text : t.text);
         if (!value.empty()) {
             const std::string shown = lit ? "< " + value + " >" : value;
-            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 3 * s, s, shown, lit ? t.bar_text : t.bar_dim);
+            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 2 * s, s, shown, lit ? t.bar_text : t.bar_dim);
         }
         y += bar_h * s;
     }
     y += gap * s;
     c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
     y += 6 * s;
-    // the Lang entry (GAME_PATCHES G9) is chosen: a warning takes the controller's line, the game's story expects Lang in the party
-    static const std::string kLangWarning = "Experimental: Lang out of the party can break the game";
-    if (page_ == Page::gameplay && command(selected_) == Command::lang_party)
-        c.shaded((pad + bar_pad) * s, y, s, kLangWarning.substr(0, static_cast<std::size_t>(chars)), t.title);
-    // Smooth motion is chosen: what it does and costs
-    else if (page_ == Page::graphics && command(selected_) == Command::smooth_motion)
-        c.shaded((pad + bar_pad) * s, y, s, std::string("In-between frames for 120 Hz+ screens; fast motion can smear").substr(0, static_cast<std::size_t>(chars)), t.title);
-    // Japanese voices chosen without the Japanese disc: where to put it
-    else if (page_ == Page::gameplay && command(selected_) == Command::voices && values.voices_need_disc)
-        c.shaded((pad + bar_pad) * s, y, s, std::string("Put your Japanese disc (.iso) in the disc folder").substr(0, static_cast<std::size_t>(chars)), t.title);
-    else
-        c.shaded((pad + bar_pad) * s, y, s, controller.substr(0, static_cast<std::size_t>(chars)), t.dim);
+    c.shaded((pad + bar_pad) * s, y, s, note.substr(0, static_cast<std::size_t>(chars)), note_warns ? t.title : t.dim);
     y += 12 * s;
     c.shaded((pad + bar_pad) * s, y, s, kHint, t.dim);
 }
 
 void Menu::draw_names(int window_width, int window_height, const Values &values, Picture &out) {
+    row_tops_.clear();
     const Theme &t = player_ ? kPlayerTheme : kDevTheme;
     static const std::string kTitleText = "Rename characters";
     const std::string hint = editing_ ? "Type a name   Enter / {ok}: OK   Esc / {back}: cancel" : "Enter / {ok}: rename   Esc / {back}: back",
@@ -681,20 +765,19 @@ void Menu::draw_names(int window_width, int window_height, const Values &values,
     name_rows_ = static_cast<int>(values.names.size());
     selected_ = std::clamp(selected_, 0, name_rows_);
     const int chars = std::max({static_cast<int>(hint.size()), static_cast<int>(pad_hint.size()), 40});
-    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
+    const int pad = 10, bar_h = 12, bar_pad = 6, gap = 4;
     const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
     const int units_h = pad + 8 + 12 + (name_rows_ + 1) * bar_h + gap + 11 + 12 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 3 / 4 / units_h, window_width * 9 / 10 / units_w), 1, 8);
+    const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, (window_height - out.height) / 2);
+    place(out, window_width, window_height, (pad + 14) * s);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
     g_pad_style = values.pad_style;
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     int y = pad * s;
-    c.shaded((pad + bar_pad) * s, y, s, kTitleText, t.title);
+    c.title((pad + bar_pad) * s, y, s, pad, kTitleText, t);
     y += 8 * s + 6 * s;
     c.fill(pad * s, y, out.width - 2 * pad * s, std::max(1, s / 2), t.frame);
     y += 6 * s;
@@ -707,15 +790,15 @@ void Menu::draw_names(int window_width, int window_height, const Values &values,
         const bool lit = i == selected_;
         if (lit) {
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
-            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
+            c.pointer((pad + bar_pad) * s, y + 2 * s, s, t.bar_text);
         }
         const std::uint32_t color = lit ? t.bar_text : t.text;
         if (i == name_rows_) {
-            c.shaded(name_x, y + 3 * s, s, "Back", color);
+            c.shaded(name_x, y + 2 * s, s, "Back", color);
         } else {
-            c.shaded(name_x, y + 3 * s, s, "Character " + std::to_string(i + 1), color);
+            c.shaded(name_x, y + 2 * s, s, "Character " + std::to_string(i + 1), color);
             const std::string shown = lit && editing_ ? values.name_edit + "_" : values.names[static_cast<std::size_t>(i)];
-            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 3 * s, s, shown, lit ? t.bar_text : t.bar_dim);
+            c.shaded(value_right - static_cast<int>(shown.size()) * 6 * s + s, y + 2 * s, s, shown, lit ? t.bar_text : t.bar_dim);
         }
         y += bar_h * s;
     }
@@ -728,6 +811,7 @@ void Menu::draw_names(int window_width, int window_height, const Values &values,
 }
 
 void Menu::draw_debug(int window_width, int window_height, const Values &values, Picture &out) {
+    row_tops_.clear();
     const Theme &t = player_ ? kPlayerTheme : kDevTheme;
     static const std::string kHint = "Enter / {ok}: do   < >: change   Esc / {back}: back";
     debug_rows_ = static_cast<int>(values.debug_rows.size());
@@ -736,21 +820,20 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
     const int n = debug_rows_ + 1, shown = std::min(n, kDebugVisible);
     constexpr int kNameChars = 30, kValueChars = 28;
     const int chars = std::max(static_cast<int>(kHint.size()), 3 + kNameChars + kValueChars);
-    const int pad = 10, bar_h = 14, bar_pad = 6, gap = 4;
+    const int pad = 10, bar_h = 12, bar_pad = 6, gap = 4;
     const int units_w = 2 * pad + 2 * bar_pad + chars * 6;
     const int units_h = pad + 8 + 12 + shown * bar_h + gap + 11 + 12 + 12 + 8 + pad;
-    const int s = std::clamp(std::min(window_height * 17 / 20 / units_h, window_width * 9 / 10 / units_w), 1, 8);
+    const int s = menu_scale(window_width, window_height, units_w, units_h);
     out.width = units_w * s;
     out.height = units_h * s;
-    out.x = std::max(0, (window_width - out.width) / 2);
-    out.y = std::max(0, (window_height - out.height) / 2);
+    place(out, window_width, window_height, (pad + 14) * s);
     out.rgba.assign(static_cast<std::size_t>(out.width) * out.height, t.panel);
     g_pad_style = values.pad_style;
     Canvas c{out};
     c.frame(out.width, s, t.frame);
     const auto fit_text = [](const std::string &line, std::size_t max) { return line.size() <= max ? line : line.substr(0, max - 3) + "..."; };
     int y = pad * s;
-    c.shaded((pad + bar_pad) * s, y, s, "Debug and cheats", t.title);
+    c.title((pad + bar_pad) * s, y, s, pad, "Debug and cheats", t);
     if (n > shown) {
         const std::string where = std::to_string(top_ + 1) + "-" + std::to_string(top_ + shown) + " of " + std::to_string(n);
         c.shaded(out.width - (pad + bar_pad) * s - static_cast<int>(where.size()) * 6 * s + s, y, s, where, t.dim);
@@ -768,18 +851,18 @@ void Menu::draw_debug(int window_width, int window_height, const Values &values,
         const bool lit = i == selected_;
         if (lit) {
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
-            c.pointer((pad + bar_pad) * s, y + 3 * s, s, t.bar_text);
+            c.pointer((pad + bar_pad) * s, y + 2 * s, s, t.bar_text);
         }
         const std::uint32_t color = lit ? t.bar_text : t.text;
         if (i == debug_rows_) {
-            c.shaded(name_x, y + 3 * s, s, "Back", color);
+            c.shaded(name_x, y + 2 * s, s, "Back", color);
         } else {
             const Values::DebugRow &row = values.debug_rows[static_cast<std::size_t>(i)];
-            c.shaded(name_x, y + 3 * s, s, fit_text(row.name, kNameChars), color);
+            c.shaded(name_x, y + 2 * s, s, fit_text(row.name, kNameChars), color);
             if (!row.value.empty()) {
                 const std::string value = fit_text(row.value, kValueChars - 4);
                 const std::string text = lit ? "< " + value + " >" : value;
-                c.shaded(value_right - static_cast<int>(text.size()) * 6 * s + s, y + 3 * s, s, text, lit ? t.bar_text : t.bar_dim);
+                c.shaded(value_right - static_cast<int>(text.size()) * 6 * s + s, y + 2 * s, s, text, lit ? t.bar_text : t.bar_dim);
             }
         }
         y += bar_h * s;

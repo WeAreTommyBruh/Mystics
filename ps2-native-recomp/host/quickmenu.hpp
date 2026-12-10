@@ -87,6 +87,9 @@ public:
     Command side() const;                      // left and right: the entries that go through values (look, resolution), else none
     bool quit_armed() const { return quit_armed_; }
     bool select_at(int x, int y);
+    // the menu is a small window over the running game: the pointer on its title drags it (positions in window pixels)
+    bool on_title(int x, int y) const { return x >= title_x_ && x < title_x_ + title_w_ && y >= title_y_ && y < title_y_ + title_h_; }
+    void drag_by(int dx, int dy) { pos_x_ += dx; pos_y_ += dy; }
     // --- the keys page (Change keys): the same panel, one line per button ---
     bool on_keys_page() const { return page_ == Page::keys; }
     void set_key_rows(int count) { key_rows_ = count; }  // how many lines the page has (the window knows)
@@ -137,6 +140,12 @@ private:
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
+    // where the menu stands (its top left corner, kept from page to page and from one opening to the next; centred the first time)
+    bool placed_ = false;
+    int pos_x_ = 0, pos_y_ = 0;
+    int title_x_ = 0, title_y_ = 0, title_w_ = 0, title_h_ = 0;
+    void place(Picture &out, int window_width, int window_height, int title_height);
+    std::vector<int> row_tops_;  // the player pages: each entry's top in window pixels (section headings make the rows uneven); empty elsewhere
 };
 
 // One line of the menu's own 5 x 8 font into a picture, each font pixel `scale` x `scale` window pixels (the touch controls' labels)

@@ -147,12 +147,17 @@ std::atomic<int> g_beep_request{0};
 bool g_beep_on = true;
 
 // The quick menu (F1, the extra menu key of keys.ini (none by default), hold Select then press Start or the Guide button on a controller;
-// host/quickmenu.cpp). While it is open the
-// emulation thread waits at the end of its frame (on_vblank), so the game stands still and makes no sound, and the window thread keeps
-// drawing the last picture with the panel over it. The game's controller ports get nothing while it is open, and after it a port gets
+// host/quickmenu.cpp). It is a small window over the game, which goes on running under it (it can be dragged by its title). Only while
+// an entry does its work does the emulation thread wait, at the end of its frame (hold_for_menu), so a setting or a cheat never changes
+// what the game is using in the middle of a frame. The game's controller ports get nothing while it is open, and after it a port gets
 // nothing until its buttons are all let go (the Enter or Cross that chose "Resume" must not reach the game).
 quickmenu::Menu g_menu;
 std::atomic<bool> g_menu_hold{false};
+std::atomic<bool> g_menu_parked{false};          // the emulation thread is waiting in hold_for_menu
+std::atomic<Uint32> g_game_shown_ticks{0};        // when the game last sent a picture (it carries the panel: no extra present needed)
+bool g_threads = false;                           // the game runs on its own thread (run_window)
+bool g_menu_dragging = false;                     // the left button went down on the menu's title and is still down
+int g_drag_x = 0, g_drag_y = 0;                   // where the pointer was, in window pixels
 std::string g_key_note;  // the keys page's message line: what the last change did
 // the names page: the name being typed, and names written since the menu opened (the game writes them at its next vertical blank,
 // which comes only once the menu lets it go on)
@@ -476,14 +481,6 @@ void plug_virtual(int n, bool on) {
 
 // runs before SDL reads its events, which apply the values set here (and bring the plug and unplug events)
 void play_pad_script() {
-    static Uint32 last_ticks = SDL_GetTicks(), menu_ms = 0;
-    const Uint32 ticks = SDL_GetTicks();
-    if (g_menu.is_open()) {
-        menu_ms += ticks - last_ticks;
-        g_script_extra += menu_ms / 17;  // about one frame of the script per 1/60 s while the game waits
-        menu_ms %= 17;
-    }
-    last_ticks = ticks;
     const std::uint64_t now = ps2::frames_run() + g_script_extra;
     for (auto h = g_holds.begin(); h != g_holds.end();) {
         if (now < h->until) {
@@ -1500,6 +1497,8 @@ void draw_menu_sdl() {
 // the last picture once more, with the panel as it is now: the game sends no new ones while it waits
 void menu_show_again() {
     g_menu_redraw = false;
+    // the game is running and sending pictures: its next one carries the panel (a picture of our own now would race the game's)
+    if (!g_menu_hold.load(std::memory_order_acquire) && SDL_GetTicks() - g_game_shown_ticks.load(std::memory_order_relaxed) < 150) return;
 #ifdef PS2_GPU
     if (g_gpu_present) {
         ps2::gs::gpu::present_again();
@@ -1552,7 +1551,7 @@ void open_menu(const char *why) {
     touch::release_all();  // a button held on the screen must not stay held behind the menu
     g_menu.open();
     g_menu.set_key_rows(keymap::kChangeableCount);
-    g_menu_hold.store(true, std::memory_order_release);
+    g_menu_dragging = false;
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
     SDL_ShowCursor(SDL_ENABLE);
@@ -1560,7 +1559,7 @@ void open_menu(const char *why) {
         g_notice_text.clear();
         refresh_title();
     }
-    std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game waits\n", why, static_cast<unsigned long long>(ps2::frames_run()));
+    std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game goes on under it\n", why, static_cast<unsigned long long>(ps2::frames_run()));
     menu_paint();
 }
 
@@ -1571,8 +1570,8 @@ void close_menu(const char *why) {
     menu_paint();  // takes the panel away (shown at once, before the game's next picture)
     SDL_ShowCursor(SDL_DISABLE);
     apply_mouse_mode();
-    std::fprintf(stderr, "[menu] the quick menu closes (%s) after %.1f s; the game goes on\n", why, (SDL_GetTicks() - g_menu_opened_ticks) / 1000.0);
-    g_menu_hold.store(false, std::memory_order_release);
+    g_menu_dragging = false;
+    std::fprintf(stderr, "[menu] the quick menu closes (%s) after %.1f s\n", why, (SDL_GetTicks() - g_menu_opened_ticks) / 1000.0);
 }
 
 void close_menu_if_open(const char *why) { close_menu(why); }
@@ -1708,8 +1707,28 @@ bool name_event(const SDL_Event &e) {
     return true;
 }
 
-// what an entry does; step is -1 or 1 for left and right (Enter and a click go forward)
+void menu_command_now(quickmenu::Command c, int step);
+
+// what an entry does; step is -1 or 1 for left and right (Enter and a click go forward). The game runs under the menu, so it is
+// stopped at the end of its frame for the change (a setting, a cheat that writes its memory) and goes on right after it. With one
+// thread the window's events are taken between the game's frames already.
 void menu_command(quickmenu::Command c, int step) {
+    static bool inside = false;
+    if (!g_threads || inside || c == quickmenu::Command::none) {
+        menu_command_now(c, step);
+        return;
+    }
+    inside = true;
+    g_menu_hold.store(true, std::memory_order_release);
+    const Uint32 start = SDL_GetTicks();
+    while (!g_menu_parked.load(std::memory_order_acquire) && SDL_GetTicks() - start < 300) SDL_Delay(1);
+    if (!g_menu_parked.load(std::memory_order_acquire)) std::fprintf(stderr, "[menu] the game did not stop within 300 ms; the change is made while it runs\n");
+    menu_command_now(c, step);
+    g_menu_hold.store(false, std::memory_order_release);
+    inside = false;
+}
+
+void menu_command_now(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
@@ -1833,12 +1852,19 @@ bool is_menu_key(SDL_Scancode k) {
 }
 
 // the pointer in window pixels (events can be in the SDL renderer's logical units; the mouse state is not)
-bool menu_pointer_select() {
+void pointer_pixels(int &px, int &py) {
     int x = 0, y = 0, ww = 1, wh = 1, pw = 0, ph = 0;
     SDL_GetMouseState(&x, &y);
     SDL_GetWindowSize(g_window, &ww, &wh);
     window_pixels(pw, ph);
-    return g_menu.select_at(x * pw / std::max(ww, 1), y * ph / std::max(wh, 1));
+    px = x * pw / std::max(ww, 1);
+    py = y * ph / std::max(wh, 1);
+}
+
+bool menu_pointer_select() {
+    int x = 0, y = 0;
+    pointer_pixels(x, y);
+    return g_menu.select_at(x, y);
 }
 
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
@@ -1933,13 +1959,31 @@ bool menu_event(const SDL_Event &e) {
         }
         return true;
     case SDL_MOUSEMOTION:
+        if (g_menu_dragging) {  // the title is held: the menu follows the pointer
+            int x = 0, y = 0;
+            pointer_pixels(x, y);
+            g_menu.drag_by(x - g_drag_x, y - g_drag_y);
+            g_drag_x = x;
+            g_drag_y = y;
+            menu_paint();
+            return true;
+        }
         if ((e.motion.xrel || e.motion.yrel) && menu_pointer_select()) menu_paint();  // only a pointer that moved (not one that the window moved under)
         return true;
     case SDL_MOUSEBUTTONDOWN:
-        if (e.button.button == SDL_BUTTON_LEFT && menu_pointer_select()) menu_command(g_menu.choose(), 1);
-        else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            int x = 0, y = 0;
+            pointer_pixels(x, y);
+            if (g_menu.on_title(x, y)) {
+                g_menu_dragging = true;
+                g_drag_x = x;
+                g_drag_y = y;
+            } else if (menu_pointer_select()) menu_command(g_menu.choose(), 1);
+        } else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
         return true;
-    case SDL_MOUSEBUTTONUP: return true;
+    case SDL_MOUSEBUTTONUP:
+        if (e.button.button == SDL_BUTTON_LEFT) g_menu_dragging = false;
+        return true;
     case SDL_MOUSEWHEEL:
         if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
         return true;
@@ -2110,6 +2154,13 @@ void poll() {
     if (touch::take_menu_tap()) open_menu("the Menu button of the touch controls was tapped");
     touch_paint();
     show_notice();
+    if (g_menu.is_open() && g_menu.on_debug_page()) {  // its values (HP, money) change as the game runs
+        static Uint32 painted = 0;
+        if (SDL_GetTicks() - painted >= 250) {
+            painted = SDL_GetTicks();
+            menu_paint(false);
+        }
+    }
     if (g_menu_redraw) menu_show_again();
     if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)
         std::fprintf(stderr, "[hitch] reading the controllers and the notice took %.1f ms%s", ps2::hitch::ms_since(after_events), "\n");
@@ -2146,6 +2197,7 @@ bool shown_this_frame() {
 
 void present() {
     if (!shown_this_frame()) return;
+    g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
     if (g_gpu_present) {
         ps2::present_frame();
         return;
@@ -2417,22 +2469,15 @@ void on_vblank() {
     present();
     pace();
     if (frame_log().file) frame_log().frame(0.0, 0.0, queued_ms());
-    if (g_menu.is_open()) {  // the quick menu: this thread is the window's too, so it answers the window while the game waits
-        const double since = audio_seconds();
-        while (g_menu.is_open()) {
-            poll();
-            SDL_Delay(10);
-        }
-        if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
-        g_last = 0;
-    }
 }
 
 // The quick menu with threads: the emulation thread waits here, at the end of its frame, until the menu closes.
 void hold_for_menu() {
     if (!g_menu_hold.load(std::memory_order_acquire)) return;
     const double since = audio_seconds();
-    while (g_menu_hold.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    g_menu_parked.store(true, std::memory_order_release);
+    while (g_menu_hold.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    g_menu_parked.store(false, std::memory_order_release);
     if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
     g_last = 0;
 }
@@ -2885,6 +2930,7 @@ int run_window(const std::function<int()> &emulate) {
     if (!g_gpu_present && !create_renderer()) return 1;
     if (pcsettings::standalone().on && g_speedup.load(std::memory_order_relaxed) > 1) apply_vsync();  // PS2_SPEEDUP=1
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
+    g_threads = threads;
     if (!threads) {
         ps2::g_options.on_vblank = on_vblank;
         // The game runs on this thread, so while it waits for a live translation (15 to 35 s) it must still take the window's messages, or
@@ -2899,7 +2945,10 @@ int run_window(const std::function<int()> &emulate) {
     }
     ps2::g_options.on_vblank = [] {
         const auto t0 = WaitLog::Clock::now();
-        if (shown_this_frame()) ps2::post_present();
+        if (shown_this_frame()) {
+            ps2::post_present();
+            g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
+        }
         const auto t1 = WaitLog::Clock::now();
         pace();
         hold_for_menu();
