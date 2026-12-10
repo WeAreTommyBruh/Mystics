@@ -369,6 +369,15 @@ fn log_depth(x: i32, y: i32) -> f32 {
     return log2(z);
 }
 
+// One step of the stored depth at log depth d, in log2: far away the value is small and one step is a large ratio (Legaia 2's battle
+// backdrops sit at a few hundred of the 24-bit range), so the stairs of a smooth far surface look like creases.
+fn depth_unit(d: f32) -> f32 {
+    var full = 65535.0;
+    if (blit.zpsm == 0x30u) { full = 4294967295.0; }
+    if (blit.zpsm == 0x31u) { full = 16777215.0; }
+    return 1.4427 / max(exp2(d) * full, 1.0);
+}
+
 fn is_2d(d: f32) -> bool {
     return d > -0.02;
 }
@@ -385,6 +394,8 @@ fn ambient(uv: vec2<f32>) -> f32 {
     let dc = log_depth(p.x, p.y);
     if (dc < -63.0 || is_2d(dc)) { return 1.0; }
     let unit = max(1.0, f32(blit.height) / 360.0);
+    // a crease must be deeper than the stairs of the stored depth (two steps): else every step of a far, smooth surface is a dark line
+    let stairs = 2.0 * depth_unit(dc);
     var occlusion = 0.0;
     for (var ring = 1u; ring <= 3u; ring = ring + 1u) {
         let r = unit * f32(ring * ring + 1u) * 1.5;  // 3, 7.5, 15 picture lines at 360
@@ -394,7 +405,7 @@ fn ambient(uv: vec2<f32>) -> f32 {
             let da = log_depth(p.x + o.x, p.y + o.y);
             let db = log_depth(p.x - o.x, p.y - o.y);
             if (is_2d(da) || is_2d(db)) { continue; }
-            let crease = (da + db) * 0.5 - dc;  // > 0: the pair stands in front of this pixel
+            let crease = (da + db) * 0.5 - dc - stairs;  // > 0: the pair stands in front of this pixel
             let near = max(da, db) - dc;
             occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.06, 0.15, near));
         }
