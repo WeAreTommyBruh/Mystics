@@ -1,7 +1,6 @@
 # Mystics
 Mystics is a fan-project static recomp of Legaia 2: Duel Saga made with [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp). This translates the compiled code of legaia 2 to C++. This is separate from the soon-to-be-deprecated [Legaia2-Decomp](https://github.com/WeAreTommyBruh/Legaia2-Decomp) (More details on that soon). This is for now an early community playtest so expect bugs.
 
-- Screenshots of game running on debian 13.
 ![image](legaia2_collage_2.png)
 
 # How to Setup?
