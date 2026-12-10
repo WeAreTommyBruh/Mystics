@@ -22,6 +22,13 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Standalone / settings limitations
 - FSR lowers the internal scale to leave room for upscaling and pauses SSAA while enabled. If the window is resized below the source dimensions, the renderer can fall back to downsampling. FXAA can run in either case.
+- Resolution in Borderless (or Fullscreen on a bigger screen) draws the picture at that size and stretches it to the window, so 720p
+  on a 1080p screen looks softer, as a game's render resolution does. The game itself is still rendered at the scale shown in the
+  menu (with SSAA, 720p and 1080p are both 4x, the most there is), so a lower resolution saves only the last steps of the picture.
+- After a resolution change the menu keeps showing the last picture at the old resolution until the game draws again (2026-12-10:
+  before, it was rebuilt from a 1x copy and looked blocky while the menu held the game).
+- FXAA is subtle in Legaia 2: the textures are soft and few edges are hard, so at 2x to 4x it changes most pixels by only a level or
+  two (measured 2026-12-10). It does run in every mode.
 - Controller buttons cannot be remapped in the menu (the framework maps SDL's standard layout to the PS2 pad); keyboard and mouse can.
 - Volume is one master level: music and sound effects are mixed together by the emulated SPU2.
 - "Text and menus" sharpness applies from the next start (the GPU reads it when it starts).

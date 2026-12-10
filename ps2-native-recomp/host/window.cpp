@@ -1246,6 +1246,10 @@ void update_display_aspect() {
 void apply_display_settings() {
     const pcsettings::Settings &s = pcsettings::current();
     const pcsettings::Resolution &r = pcsettings::kResolutions[s.resolution];
+#if defined(PS2_GPU) && !defined(__ANDROID__)
+    // the picture is drawn at the resolution, and stretched when the window is bigger (borderless or fullscreen on a bigger screen)
+    ps2::gs::gpu::set_output_size(static_cast<std::uint32_t>(r.width), static_cast<std::uint32_t>(r.height));
+#endif
     if (s.display == pcsettings::kBorderless) {
         SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
     } else if (s.display == pcsettings::kFullscreen) {

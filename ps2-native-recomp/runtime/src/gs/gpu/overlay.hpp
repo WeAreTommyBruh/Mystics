@@ -18,5 +18,9 @@ void set_vsync(bool on);
 // Frame interpolation for a screen faster than the game (120 Hz and up): `extra` pictures made in between two of the game's, from the motion
 // between them (frame_interp.inc); 0 off. Only with vsync on, where each present waits for the screen; the GPU renderer only.
 void set_interpolation(std::uint32_t extra);
+// The size the game's picture is drawn at (Settings > Resolution): when the window is bigger (borderless or fullscreen on a bigger
+// screen), the picture is drawn at this size and then stretched to the window, so a lower resolution looks softer and costs less, as a
+// game's own render resolution does. 0 x 0 (or a size as big as the window) draws at the window's size.
+void set_output_size(std::uint32_t width, std::uint32_t height);
 
 }  // namespace ps2::gs::gpu

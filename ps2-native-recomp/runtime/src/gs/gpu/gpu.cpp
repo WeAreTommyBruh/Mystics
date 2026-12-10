@@ -92,6 +92,20 @@ WGPURenderPipeline g_blit = nullptr;
 WGPURenderPipeline g_blit_ref = nullptr;
 WGPUBindGroupLayout g_blit_layout = nullptr;
 WGPUBindGroup g_blit_group = nullptr;
+// The picture shown when the resolution changed, kept at the old resolution until the game draws its next one (set_scale): the
+// settings menu holds the game, and the new resolution's graphics memory only has the 1x copy of the old one, so what the menu showed
+// behind it went blocky.
+struct HeldPicture {
+    WGPUBuffer buffer = nullptr;
+    WGPUBindGroup group = nullptr;
+    bool on = false;
+};
+HeldPicture g_held;
+void drop_held() {
+    if (g_held.group) wgpuBindGroupRelease(g_held.group);
+    if (g_held.buffer) wgpuBufferRelease(g_held.buffer);
+    g_held = {};
+}
 WGPUBuffer g_blit_params = nullptr;
 DisplaySource g_last_src = {};
 // The overlay (overlay.hpp): the quick menu's panel, drawn over the game's picture in the present pass with alpha blending. Its pixels
@@ -3416,6 +3430,139 @@ void draw_overlay(WGPURenderPassEncoder rp) {
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
 }
 
+// --- Settings > Resolution below the window's size (set_output_size) ---
+std::atomic<std::uint32_t> g_output_width{0}, g_output_height{0};
+
+// The picture's rectangle in the window (vw x vh, the largest of its shape that fits) and the size it is drawn at (dw x dh): the same,
+// or smaller when the Resolution setting asks for less than the window has.
+void picture_sizes(float &vw, float &vh, float &dw, float &dh) {
+    const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
+    const float aspect = g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
+    vw = std::min(w, h * aspect);
+    vh = vw / aspect;
+    dw = vw;
+    dh = vh;
+    const float rw = static_cast<float>(g_output_width.load(std::memory_order_relaxed)), rh = static_cast<float>(g_output_height.load(std::memory_order_relaxed));
+    if (rw < 64.0f || rh < 64.0f) return;
+    const float fit = std::min(std::min(rw, w), std::min(rh, h) * aspect);
+    if (fit >= vw - 1.0f) return;
+    dw = std::round(fit);
+    dh = std::round(fit / aspect);
+}
+// the blit's out_width, out_height: the size it draws at
+void drawn_size(float &dw, float &dh) {
+    float vw = 0.0f, vh = 0.0f;
+    picture_sizes(vw, vh, dw, dh);
+}
+
+// The drawn picture when it is smaller than the window: a texture of its size, and the pass that stretches it to the window (a smooth
+// blend, as a screen does with a lower resolution).
+struct LowResolution {
+    WGPUTexture texture = nullptr;
+    WGPUTextureView view = nullptr;
+    WGPUSampler sampler = nullptr;
+    WGPUBindGroupLayout layout = nullptr;
+    WGPUBindGroup group = nullptr;
+    WGPURenderPipeline pipeline = nullptr;
+    std::uint32_t width = 0, height = 0;
+    bool failed = false;
+};
+LowResolution g_low;
+
+constexpr const char *kStretchShader = R"(
+@group(0) @binding(0) var picture: texture_2d<f32>;
+@group(0) @binding(1) var blend_sampler: sampler;
+struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> Out {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: Out;
+    o.position = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+@fragment
+fn fs(in: Out) -> @location(0) vec4<f32> { return textureSample(picture, blend_sampler, in.uv); }
+)";
+
+bool fit_low_resolution(std::uint32_t width, std::uint32_t height) {
+    LowResolution &r = g_low;
+    if (r.failed) return false;
+    if (!r.pipeline) {
+        WGPUShaderSourceWGSL source = WGPU_SHADER_SOURCE_WGSL_INIT;
+        source.code = view(kStretchShader);
+        WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
+        md.nextInChain = &source.chain;
+        WGPUShaderModule module = wgpuDeviceCreateShaderModule(g_device, &md);
+        WGPUBindGroupLayoutEntry le[2] = {WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT, WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT};
+        le[0].binding = 0;
+        le[0].visibility = WGPUShaderStage_Fragment;
+        le[0].texture.sampleType = WGPUTextureSampleType_Float;
+        le[0].texture.viewDimension = WGPUTextureViewDimension_2D;
+        le[1].binding = 1;
+        le[1].visibility = WGPUShaderStage_Fragment;
+        le[1].sampler.type = WGPUSamplerBindingType_Filtering;
+        WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+        ld.entryCount = 2;
+        ld.entries = le;
+        r.layout = wgpuDeviceCreateBindGroupLayout(g_device, &ld);
+        WGPUPipelineLayoutDescriptor pld = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+        pld.bindGroupLayoutCount = 1;
+        pld.bindGroupLayouts = &r.layout;
+        WGPUPipelineLayout pipeline_layout = wgpuDeviceCreatePipelineLayout(g_device, &pld);
+        WGPUColorTargetState color = WGPU_COLOR_TARGET_STATE_INIT;
+        color.format = g_surface_format;
+        WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+        fragment.module = module;
+        fragment.entryPoint = view("fs");
+        fragment.targetCount = 1;
+        fragment.targets = &color;
+        WGPURenderPipelineDescriptor rd = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+        rd.layout = pipeline_layout;
+        rd.vertex.module = module;
+        rd.vertex.entryPoint = view("vs");
+        rd.fragment = &fragment;
+        r.pipeline = module ? wgpuDeviceCreateRenderPipeline(g_device, &rd) : nullptr;
+        if (module) wgpuShaderModuleRelease(module);
+        wgpuPipelineLayoutRelease(pipeline_layout);
+        WGPUSamplerDescriptor sd = WGPU_SAMPLER_DESCRIPTOR_INIT;
+        sd.magFilter = WGPUFilterMode_Linear;
+        sd.minFilter = WGPUFilterMode_Linear;
+        sd.addressModeU = WGPUAddressMode_ClampToEdge;
+        sd.addressModeV = WGPUAddressMode_ClampToEdge;
+        r.sampler = wgpuDeviceCreateSampler(g_device, &sd);
+        if (!r.pipeline || !r.sampler) {
+            r.failed = true;
+            std::fprintf(stderr, "[gpu] the lower-resolution picture's pipeline could not be made: the picture is drawn at the window's size\n");
+            return false;
+        }
+    }
+    if (r.texture && r.width == width && r.height == height) return true;
+    if (r.group) wgpuBindGroupRelease(r.group);
+    if (r.view) wgpuTextureViewRelease(r.view);
+    if (r.texture) wgpuTextureRelease(r.texture);
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.size = {width, height, 1};
+    td.format = g_surface_format;
+    td.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
+    r.texture = wgpuDeviceCreateTexture(g_device, &td);
+    r.view = wgpuTextureCreateView(r.texture, nullptr);
+    WGPUBindGroupEntry be[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+    be[0].binding = 0;
+    be[0].textureView = r.view;
+    be[1].binding = 1;
+    be[1].sampler = r.sampler;
+    WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bd.layout = r.layout;
+    bd.entryCount = 2;
+    bd.entries = be;
+    r.group = wgpuDeviceCreateBindGroup(g_device, &bd);
+    r.width = width;
+    r.height = height;
+    std::fprintf(stderr, "[gpu] the picture is drawn at %ux%u and stretched to the window (%ux%u)\n", width, height, g_surface_width, g_surface_height);
+    return r.group != nullptr;
+}
+
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
@@ -3428,13 +3575,32 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     rd.colorAttachmentCount = 1;
     rd.colorAttachments = &color;
     rd.timestampWrites = timestamps;
-    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
     const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
-    const float aspect = g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
-    const float vw = std::min(w, h * aspect), vh = vw / aspect;
+    float vw = 0.0f, vh = 0.0f, dw = 0.0f, dh = 0.0f;
+    picture_sizes(vw, vh, dw, dh);
+    const bool low = !pipeline && dw < vw && fit_low_resolution(static_cast<std::uint32_t>(dw), static_cast<std::uint32_t>(dh));
+    if (low) {  // the blit at the drawn size into its texture, then (below) that texture stretched to the window
+        WGPURenderPassColorAttachment small = color;
+        small.view = g_low.view;
+        WGPURenderPassDescriptor sd = rd;
+        sd.colorAttachments = &small;
+        WGPURenderPassEncoder sp = wgpuCommandEncoderBeginRenderPass(enc, &sd);
+        wgpuRenderPassEncoderSetPipeline(sp, g_blit);
+        wgpuRenderPassEncoderSetBindGroup(sp, 0, g_held.on ? g_held.group : g_blit_group, 0, nullptr);
+        wgpuRenderPassEncoderDraw(sp, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(sp);
+        wgpuRenderPassEncoderRelease(sp);
+        rd.timestampWrites = nullptr;
+    }
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
     wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
-    wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
-    wgpuRenderPassEncoderSetBindGroup(rp, 0, g_blit_group, 0, nullptr);
+    if (low) {
+        wgpuRenderPassEncoderSetPipeline(rp, g_low.pipeline);
+        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_low.group, 0, nullptr);
+    } else {
+        wgpuRenderPassEncoderSetPipeline(rp, pipeline ? pipeline : g_blit);
+        wgpuRenderPassEncoderSetBindGroup(rp, 0, g_held.on ? g_held.group : g_blit_group, 0, nullptr);
+    }
     wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
     if (!pipeline && !g_interp_drawing_frame) draw_overlay(rp);  // a frame texture of the frame interpolation gets the panel later
     wgpuRenderPassEncoderEnd(rp);
@@ -6184,6 +6350,23 @@ void set_scale(std::uint32_t new_scale) {
         return;
     }
     if (g_pending.busy) finish_download(g_pending.serial);
+    // the picture on the screen now (the last present's field), copied out before the scratch buffer goes: shown until the game draws
+    // again. A second change before that keeps the one already held
+    std::uint32_t held_w = 0, held_h = 0;
+    if (!g_held.on && g_have_previous && g_last_src.width > 0 && g_last_src.height > 0 && g_blit_layout && g_blit_params) {
+        held_w = g_last_src.width * g_scale;
+        held_h = g_last_src.height * g_scale;
+        const std::uint64_t words = static_cast<std::uint64_t>(held_w) * held_h, at = field_base(g_field - 1);
+        if (words <= g_field_words) {
+            g_held.buffer = make_buffer(words * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+            WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+            wgpuCommandEncoderCopyBufferToBuffer(enc, g_scratch, at * 4, g_held.buffer, 0, words * 4);
+            WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+            wgpuQueueSubmit(g_queue, 1, &cmd);
+            wgpuCommandBufferRelease(cmd);
+            wgpuCommandEncoderRelease(enc);
+        }
+    }
     std::vector<std::uint32_t> base_vram(kMemorySize / 4);
     download(reinterpret_cast<std::uint8_t *>(base_vram.data()), 0, kMemorySize);
     wait_idle();
@@ -6226,13 +6409,36 @@ void set_scale(std::uint32_t new_scale) {
 
     g_have_previous = false;
     write_state(base_vram, 1, {});
-    if (g_last_src.width > 0 && g_last_src.height > 0 && g_blit_params) {
+    float hvw = 0.0f, hvh = 0.0f;
+    drawn_size(hvw, hvh);
+    if (g_held.buffer && !g_held.on) {
+        WGPUBindGroupEntry he[2] = {WGPU_BIND_GROUP_ENTRY_INIT, WGPU_BIND_GROUP_ENTRY_INIT};
+        he[0].binding = 0;
+        he[0].buffer = g_held.buffer;
+        he[0].size = WGPU_WHOLE_SIZE;
+        he[1].binding = 1;
+        he[1].buffer = g_blit_params;
+        he[1].size = 32;
+        WGPUBindGroupDescriptor hd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+        hd.layout = g_blit_layout;
+        hd.entryCount = 2;
+        hd.entries = he;
+        g_held.group = wgpuDeviceCreateBindGroup(g_device, &hd);
+        g_held.on = g_held.group != nullptr;
+        if (g_held.on) {
+            const std::uint32_t blit[8] = {held_w, held_h, 0u, 0u, 0u, static_cast<std::uint32_t>(hvw), static_cast<std::uint32_t>(hvh), ps2::video_options()};
+            wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
+        } else drop_held();
+    }
+    if (g_held.on) {
+        g_have_previous = true;  // present_again shows the held picture
+        wait_idle();
+    } else if (g_last_src.width > 0 && g_last_src.height > 0 && g_blit_params) {
         const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
         const std::uint32_t param = display_params(g_last_src, current);
         push_display(g_last_src, current, param);
-        const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-        const float aspect = g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
-        const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+        float vw = 0.0f, vh = 0.0f;
+        drawn_size(vw, vh);
         const std::uint32_t blit[8] = {g_last_src.width * g_scale, g_last_src.height * g_scale, current, previous, 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
         wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
         ++g_field;
@@ -6325,6 +6531,11 @@ bool present(const DisplaySource &src) {
         ++g_same.shown;
     }
     log.skipped(false);
+    if (g_held.on) {  // the game draws again: its own picture from now on
+        post::drain();
+        drop_held();
+        g_have_previous = false;
+    }
     const std::uint32_t current = field_base(g_field), previous = field_base(g_field + 1);
     static const bool weave_off = std::getenv("PS2_NO_DEINTERLACE") != nullptr;
     // Anti-blur leaves out the averaging of the two fields too: it softens the picture and leaves ghosts behind moving things, as the
@@ -6332,9 +6543,8 @@ bool present(const DisplaySource &src) {
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !ps2::anti_blur();
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
-    const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+    float vw = 0.0f, vh = 0.0f;
+    drawn_size(vw, vh);
     const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
@@ -6420,6 +6630,11 @@ bool present(const DisplaySource &src) {
     }
     log.picture();
     return true;
+}
+
+void set_output_size(std::uint32_t width, std::uint32_t height) {
+    g_output_width.store(width, std::memory_order_relaxed);
+    g_output_height.store(height, std::memory_order_relaxed);
 }
 
 void set_interpolation(std::uint32_t extra) {
@@ -6544,9 +6759,8 @@ bool present_again() {
     if (!g_have_previous) return false;
     // the same picture as the last present (its fields are still in the scratch buffer: the game draws nothing while it waits), with the
     // window's size and the picture look of now
-    const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
-    const float aspect = g_options.widescreen ? ps2::display_aspect() : 4.0f / 3.0f;
-    const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
+    float vw = 0.0f, vh = 0.0f;
+    drawn_size(vw, vh);
     const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
