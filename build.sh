@@ -52,10 +52,25 @@ fi
 # --prepare keeps the source it built in build-version.txt (in RecompLauncher's data folder), written only once the game is in
 # place: the same source already built is not built again, and a build that was cut short never looks finished
 built_marker="${RECOMPLAUNCHER_DATA:-$ROOT/analysis}/build-version.txt"
+# --prepare also writes the disc it was given into userdata/settings.ini (disc = ...), where the game looks before disc/: then
+# the game finds it even when a launcher starts it without the path (Quiver did, and the game stopped with "needs a disc image")
+remember_disc() {
+  [ $prepare = 1 ] && [ -n "$ISO" ] || return 0
+  local disc ini="$ROOT/userdata/settings.ini"
+  disc="$(cd "$(dirname "$ISO")" && pwd)/$(basename "$ISO")"
+  [ $windows_host = 0 ] || disc="$(cygpath -w "$disc")"
+  mkdir -p "$ROOT/userdata"
+  if [ -f "$ini" ] && grep -q '^disc *=' "$ini"; then
+    awk -v d="$disc" '/^disc *=/ { print "disc = " d; next } { print }' "$ini" > "$ini.tmp" && mv "$ini.tmp" "$ini"
+  else
+    printf 'disc = %s\n' "$disc" >> "$ini"
+  fi
+}
 if [ $prepare = 1 ]; then
   game_exe="$ROOT/Legaia2"
   [ $windows_host = 0 ] || game_exe="$ROOT/Legaia2.exe"
   if [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] && [ -f "$game_exe" ] && [ "$(cat "$built_marker" 2> /dev/null)" = "$source_commit" ]; then
+    remember_disc
     progress 1 "Already built"
     exit 0
   fi
@@ -181,6 +196,7 @@ if [ $windows_host = 1 ]; then install_game windows "$R/build/native-legaia2"; e
 if [ $prepare = 1 ]; then
   mkdir -p "$(dirname "$built_marker")"
   echo "$source_commit" > "$built_marker"
+  remember_disc
   progress 1 "Built"
 fi
 echo "Done. Start the game with $([ $windows_host = 1 ] && echo Legaia2.exe || echo ./Legaia2) in $ROOT (your disc image stays in disc/)."
