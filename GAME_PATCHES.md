@@ -139,6 +139,45 @@ middle frame of three, the made frame scored 24.3 and 25.4 dB where a plain blen
 the field, with little motion, all three scored about the same (37.6 dB). It costs 2.2 ms of GPU time per game frame at 2560x1440 and
 0.3 ms at 640x448. The presenting in a window on a 120 Hz screen has not been seen yet.
 
+## W7. Ambient occlusion and depth of field (runtime display options, no change to the game's code)
+
+Settings > Graphics > Ambient occlusion and Depth of field (settings.ini `ambient_occlusion`, `depth_of_field`; `ps2::set_video_effects`
+bit 0 and bit 1). GPU renderer only. Both are done in the blit (`runtime/src/gs/gpu/blit.wgsl`: `ambient`, `focus`, `blur_radius`) from a
+copy of the 3D depth. Some scenes render into `0x3140` before copying colour to the shown frames `0x0` / `0x8C0`, so the effects use the
+Z buffer tracked by `make_setup`, commonly `0x1180` (PSMZ24), not the shown frame's. A marks buffer (binding 8 of `gs.wgsl`, one bit per
+sample) flags overlays and layers whose depth cannot be trusted; the display kernel treats marked pixels as nearest depth, so menus, text
+and battle panels stay sharp and unshaded. Depth is used as log2 (field about -11.4..-10.95, battle -11.2..-9.6).
+
+Fixes found in testing: stripes on the far battle sky came from depth stairs (`depth_unit` now scales the comparison to the stored
+precision); a dark offset ring around characters came from treating any nearer neighbour as a crease (a pair nearer than 0.05 is an object
+in front and no longer darkens).
+
+Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
+both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not
+reproduced.
+
+## W8. Real-time lighting (runtime display option, no change to the game's code)
+
+Settings > Graphics > Real-time lighting (settings.ini `real_time_lighting`, off by default, applies live; `ps2::set_video_effects` bit 2).
+GPU renderer only. `directional_lighting` in `blit.wgsl` estimates camera-relative normals from the depth gradients of the same depth copy
+W7 uses and shades visible 3D surfaces with a light that follows the camera. Marked pixels (W7) are left alone. `gpu.cpp` includes the
+active effects in the picture reuse key and gives the depth marks two presents to refresh when an effect is turned on.
+
+Status: TESTED 2026-12-11 in a Linux Vulkan window, village and Avalon. With lighting off the picture matched the previous shader in 40
+profiled frames; the live toggle persisted; marked HUD pixels matched the reference across 11 battle frames. Native Windows not tested.
+
+## W9. Layered water and depth effects (renderer marks, no change to the game's code)
+
+The Yuno river draws two repeating source-over water layers with alpha test failure set to RGB_ONLY (colour written, depth not). Their
+blended pixels sit over different stored depths, so W8's normals flickered in jagged patches there. In `gs.wgsl`, repeating
+perspective-textured layers drawn that way are marked across the draw; colour-only draws keep the mark and a regular depth write clears
+it. The blit skips marked pixels for depth effects through `depth_masked`.
+
+Status: TESTED 2026-12-11 on Linux Vulkan at 4x internal resolution (1280x720, SSAA, anisotropic 4x) with lighting and AO on: a
+2,000-pixel river crop matched effects off across 20 consecutive frames (9996-10015), and the nearby snow was still shaded. Repro: from
+`lang_room.state` at frame 9602 use `PS2_POKE` to set the area path to `data/field/aa_pam/yuno.pam`, map 0, field state `0xE`; save at
+9750; reload and hold `--press 9760:ldown:200`; save at 9980. Other waters and transparent surfaces not yet checked.
+
 ## G1. Save anywhere (code toggle, always on)
 
 The field menu (Circle) greys out SAVE away from save points: 0x1AB3EC reads the area flags word at 0x422D28 and, when bit 0 is clear,

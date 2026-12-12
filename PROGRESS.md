@@ -41,10 +41,10 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | 7 | Reach main menu / New Game | DONE | headless run 1: New Game starts the in-engine opening (frames 1200–3600) |
 | 8 | Load a playable area | DONE | headless runs 2–3: Lang in his room at frame 9600, stick input moves him (camera follows through the house); save state `states/lang_room.state` |
 | 9 | Missing runtime functionality | TODO | none found yet |
-| 10 | Stable exploration and combat | TODO | |
-| 11 | Remove PS2-Native-Recomp frontend/menu | PARTIAL | standalone mode: no arguments, disc auto-found, game boots directly; dev menu/keys/title stats only with `--dev` (tested headless with SDL dummy video). Not yet seen in a real window |
-| 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) implemented, persisted in `userdata/settings.ini`; load/save tested; menu look verified by offline render; live changes not yet tested in a window |
-| 13 | 16:9 + resolution scaling | PARTIAL | runtime-switchable Hor+ 16:9 works in the field (GAME_PATCHES.md W1); scaling not tested; see KNOWN_ISSUES B1 for 4K |
+| 10 | Stable exploration and combat | PARTIAL | random battles, the Avalon boss and Debug boss fights won headless and in a window (2026-11-29 to 2026-12-10); no crash or untranslated code found |
+| 11 | Remove PS2-Native-Recomp frontend/menu | DONE | standalone mode: no arguments, disc auto-found, game boots directly; dev menu/keys/title stats only with `--dev`. Run in Linux windows since 2026-12-04 |
+| 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) with Display, Graphics, Gameplay, Debug and Updates pages, persisted in `userdata/settings.ini`; navigation, mouse and live changes tested in a Linux window; Windows untested |
+| 13 | 16:9 + resolution scaling | PARTIAL | Hor+ 16:9, 21:9 and Fill window in field and battle (GAME_PATCHES.md W1, W4, W5); internal scale 1x-4x and Borderless resolution tested in a window (2026-12-10); see KNOWN_ISSUES B1 for 4K |
 | 14 | Full playthrough | TODO | |
 | 15 | Optimisation | TODO | |
 | 16 | Standalone build | PARTIAL | `build.sh` puts the game in the repo root (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES) next to `disc/`; Windows: `build.sh --windows` (cross-compiled, tested under Wine) or `build-windows.bat` (native, not yet tested) |
@@ -58,10 +58,10 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | FMV (MOVIE.PSS) | PARTIAL | intro/attract movie plays when idling at the title (headless, ~frame 3000–5400, IPU decoded 142M qwords, CG frames correct); story FMVs and audio sync not checked |
 | Audio | PARTIAL | sound driver loaded and served 3,586 RPC calls; not listened to yet |
 | Exploration | PARTIAL | house → map transition → village; cutscenes, dialogue portraits, name entry, free control in the village square (headless, scripted) |
-| Battle | NOT TESTED | |
-| Save/Load (memory card) | PARTIAL | loading tested: a PCSX2 card (3 Legaia 2 saves) imported, title offers Continue, save list shows party/level/gold, "Load Successful" → world map (Demiurge Tower). Saving not tested yet |
-| Widescreen | PARTIAL | field view tested in 16:9 and 4:3 from one binary; other scenes not yet |
-| Controllers | NOT TESTED | hot-plug handled by the framework (SDL device events); no controller test yet |
+| Battle | PARTIAL | Hunter's Wood random battles, Avalon, Debug boss fights and a Lang-benched party won (headless and in a window); widescreen Command, Arts and Select Enemy checked |
+| Save/Load (memory card) | DONE | loading: a PCSX2 card imported, "Load Successful" → world map (Demiurge Tower). Saving: "Save Successful" in Hunter's Wood (save anywhere, G1) and that save loads back (2026-11-29) |
+| Widescreen | PARTIAL | field, dialogue, menus, save list and battle screens at 4:3, 16:9, 1.91:1 and 21:9; world map top strip and other screens not fully checked |
+| Controllers | PARTIAL | the owner's pad is used in play; virtual pad scripts (`PS2_PAD_SCRIPT`) drive the menus; Xbox icons (G8); buttons cannot be remapped in the menu |
 | Full story | NOT TESTED | |
 
 ## Test log
@@ -106,18 +106,24 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Setting | Values | Applied | Persisted |
 |---|---|---|---|
 | Resolution | 640×480, 1280×720, 1920×1080, 2560×1440, 3840×2160 (only those ≤ desktop) | live: internal scale 2/3/4/4/4× (from render_lines = 224, GAME_PATCHES W3) + window size or fullscreen mode | settings.ini |
-| Aspect ratio | Fill window (default) / 16:9 / 4:3 | live: display shape + game's widescreen values (GAME_PATCHES.md W5) | settings.ini |
+| Aspect ratio | Fill window (default) / 4:3 / 16:9 / 21:9 | live: display shape + game's widescreen values (GAME_PATCHES.md W5) | settings.ini |
 | Display | Windowed / Borderless / Full screen (F11: windowed↔borderless) | live | settings.ini |
 | VSync | On / Off | live (`set_vsync`: Fifo vs Mailbox/Immediate) | settings.ini |
 | Anti-blur | On (default) / Off | live (`ps2::set_anti_blur`; GAME_PATCHES.md W2) | settings.ini |
 | Widescreen UI | on with 16:9 / Fill window (standalone.ini `wide_ui = 1`), element by element | live (GAME_PATCHES.md W4) | standalone.ini |
-| Speed-up | 2x / 3x / 4x, toggled with F3 or R3 | live | settings.ini |
+| Speed-up | 4x target, toggled with F3 or R3 (2x / 3x removed 2026-12-09) | live | |
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
 | Filtering | Crisp, Soft, Sharp — the output filter | live | settings.ini |
 | FSR upscaling | On / Off: FSR 1 (EASU + RCAS in blit.wgsl) in place of Filtering | live | settings.ini (`fsr`) |
 | Anti-aliasing | Off / FXAA (the look's smooth edges) / SSAA (raises the internal scale one step, up to 4x) / SSAA + FXAA | live | settings.ini (`filter`, `ssaa`) |
-| Text and menus | Soft / Sharp / Sharpest (2D upscale filter) | next start | settings.ini |
+| Text and menus | Soft / Sharp / Sharpest / Bilinear (2D upscale filter; Bilinear needs the GPU renderer) | next start | settings.ini (`text`) |
 | Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
+| 3D texture filtering | Game default / Bilinear / Anisotropic 2x, 4x, 8x (GPU renderer) | next start | settings.ini |
+| Smooth motion | Off / On: in-between frames on 120 Hz+ screens (GAME_PATCHES.md W6) | live | settings.ini |
+| Ambient occlusion, Depth of field | Off / On each (GAME_PATCHES.md W7) | live | settings.ini |
+| Real-time lighting | Off (default) / On (GAME_PATCHES.md W8) | live | settings.ini |
+| HD textures | Off (default) / On, pack in `userdata/textures/` | next start | settings.ini |
+| Gameplay | Random encounters, Always escape, EXP multiplier, Rename characters, Lang, Voices (GAME_PATCHES.md G3–G10) | live (Voices: next start) | settings.ini |
 | Keyboard and mouse controls | rebinding page | live | keys.ini |
 | FPS | not offered: the game's own frame pacing is kept (see KNOWN_ISSUES) | | |
 

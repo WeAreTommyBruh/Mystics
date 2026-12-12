@@ -26,8 +26,8 @@ Double-click `build-windows.bat`. The first time it installs what the build need
 
 - Dont share or upload the built game, its made from the game's own code. Everyone needs their own copy.
 
-### Android (experimental, not yet tested on a phone)
-**Dev build only for now:** this is not in a release yet.
+### Android (experimental)
+**Dev build only for now:** this is not in a release yet. Tested on one phone (Snapdragon 888): it boots through the logos to the intro with touch controls, but runs well below 60 fps.
 
 Build on Linux after `./build.sh` has run once. You need the Android SDK with `platforms;android-34`, `build-tools;34.0.0` and `ndk;27.2.12479018`, plus JDK 17. No Gradle is used.
 ```bash
@@ -74,11 +74,15 @@ Teleporting and boss fights work while you walk about, and leave the story where
 
 Mystics loads enabled texture replacements and EE data patches from `userdata/mods/`. See the [modding guide](docs/MODDING.md) to install or make a mod.
 
-## HD texture packs
+## Graphics effects
 
 **Smooth motion (120 Hz+)** under **Settings > Graphics** shows extra in-between frames on a 120 Hz or faster screen (one at 120 to 165 Hz, up to three at 240 Hz), made from the motion between the game's own 60 frames. Legaia 2 itself always runs at 60. It needs VSync and a GPU renderer, pauses during speed-up, and fast effects can smear a little.
 
 **Ambient occlusion** and **Depth of field** *(dev build only for now)* under **Settings > Graphics** read the game's depth buffer. Ambient occlusion adds soft shadows where 3D surfaces meet (around rocks, plants and the characters' feet). Depth of field blurs what is far from the middle of the view, where the party stands, and keeps menus, text and battle panels sharp. Both need a GPU renderer and cost some speed (on a desktop at 1080p with both on, the uncapped frame rate fell by about a quarter, still far above 60).
+
+**Real-time lighting** *(dev build only for now)* under **Settings > Graphics** adds directional highlights and shading to visible 3D surfaces. The light follows the camera and uses the game's depth buffer. It starts off by default, switches live, and needs a GPU renderer.
+
+## HD texture packs
 
 Place the pack's `textures_index.tsv` and PNG files in `userdata/textures/` beside the game executable. Keep the relative file paths listed in the index. In the game's settings, turn **HD textures** on and restart. Texture packs require a GPU renderer and use the PS2-Native-Recomp texture index format, with PNG replacements at 2×, 4×, or 8× the original dimensions.
 
