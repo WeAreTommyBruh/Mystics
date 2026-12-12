@@ -129,13 +129,22 @@ bool g_scale_edges = true;  // PS2_SCALE_EDGES=0: upscaled 2D pieces drawn as tr
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
 // The depth of the picture shown (ps2::video_effects): the game's depth buffer copied out next to
-// the two fields, by the same display step, in the same layout. kNoDepth: none this picture.
-std::uint32_t depth_base() { return g_copy_words + 2u * g_field_words; }
+// the two fields, by the same display step, in the same layout, into one of two slots. kNoDepth: none this picture.
+std::uint32_t depth_base(std::uint32_t slot) { return g_copy_words + (2u + (slot & 1u)) * g_field_words; }
 constexpr std::uint32_t kNoDepth = 0xFFFFFFFFu;
+// A double-buffered game draws the next frame while the screen shows the last one, and both share one depth buffer: at a present
+// the depth is the newer frame's, a frame ahead of the picture (Legaia 2's battles: shading a frame off, doubled in motion).
+// So each present keeps the depth under the frame it was drawn for, and a picture is shaded with the depth kept for its own buffer.
+struct DepthSlot {
+    std::uint32_t fbp = kNoDepth;  // the frame buffer the depth in this slot was drawn with
+};
+DepthSlot g_depth_slots[2];
+std::uint32_t g_shown_before = kNoDepth;  // the frame buffer the last present showed
 // The depth buffer the 3D drawing writes (block address, as DisplaySource has them): the last drawing with the depth test and depth
 // writes on. Written while drawings are set up, read at the present. Legaia 2 draws its 3D into a frame off the screen (0x3140) and
 // copies it to the one shown, so the frame shown is not compared with the one drawn into.
 std::atomic<std::uint32_t> g_depth_zbp{kNoDepth}, g_depth_zpsm{0};
+std::atomic<std::uint32_t> g_depth_fbp{kNoDepth};  // the frame buffer those 3D drawings went to
 
 bool g_timestamps = false;
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
@@ -4515,6 +4524,7 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if (((c.test >> 16) & 1u) && !((c.zbuf >> 32) & 1u)) {  // depth test and depth writes: a 3D drawing (for video_effects)
         g_depth_zbp.store((static_cast<std::uint32_t>(c.zbuf) & 0x1FFu) * 32u, std::memory_order_relaxed);
         g_depth_zpsm.store(zpsm, std::memory_order_relaxed);
+        g_depth_fbp.store((static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u, std::memory_order_relaxed);
     }
     w[0] = flags;
     w[1] = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u;
@@ -5087,7 +5097,7 @@ bool init(Mode m) {
     g_tables = make_buffer(tables.size() * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     wgpuQueueWriteBuffer(g_queue, g_tables, 0, tables.data(), tables.size() * 4);
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 3ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 4ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
     init_tex_overrides();
     constexpr std::uint64_t base_decoded_words = kCachedWords + kDecodedWords;
@@ -6407,10 +6417,11 @@ void set_scale(std::uint32_t new_scale) {
     if (g_vram) wgpuBufferRelease(g_vram);
     if (g_marks) wgpuBufferRelease(g_marks);
     if (g_scratch) wgpuBufferRelease(g_scratch);
+    g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};  // the kept depth goes with the old buffer
     if (g_readback) wgpuBufferRelease(g_readback);
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_marks = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale / 32, WGPUBufferUsage_Storage);
-    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 3ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
+    g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 4ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 
     rebuild_group();
@@ -6580,16 +6591,30 @@ bool present(const DisplaySource &src) {
     // the depth under this picture, when an effect wants it
     const std::uint32_t zbp = g_depth_zbp.load(std::memory_order_relaxed);
     std::uint32_t depth = kNoDepth, zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
+    if (!effects) g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};
+    const std::uint32_t shown_before = g_shown_before;
+    g_shown_before = src.fbp;
     if (effects && zbp != kNoDepth) {
+        // The frame the depth was drawn with: its slot, else the slot not holding the picture shown.
+        const std::uint32_t drawn = g_depth_fbp.load(std::memory_order_relaxed);
+        const std::uint32_t slot = g_depth_slots[1].fbp == drawn ? 1u : g_depth_slots[0].fbp == drawn ? 0u : g_depth_slots[0].fbp == src.fbp ? 1u : 0u;
         DisplaySource d = src;
         d.fbp = zbp;
         d.psm = zpsm;
         d.overlay.active = false;
-        // The display kernel moves marked pixels to the nearest depth (prm 19 to 22) so the effects skip them.
-        const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
-                                              1u, src.fbp, src.fbw, src.psm});
-        push_display(d, depth_base(), at);
-        depth = depth_base();
+        // The display kernel moves marked pixels to the nearest depth (prm 19 to 22) so the effects skip them: the marks of the frame
+        // the depth belongs to when the screen shows that frame (the HUD is drawn there), else those of the picture shown (3D drawn
+        // off the screen, Legaia 2's 0x3140, has no HUD in it).
+        const bool shown_buffer = drawn == src.fbp || drawn == shown_before;
+        const std::uint32_t marks = shown_buffer ? drawn : src.fbp;
+        const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(slot), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                              1u, marks, src.fbw, src.psm});
+        push_display(d, depth_base(slot), at);
+        g_depth_slots[slot].fbp = shown_buffer ? drawn : kNoDepth;
+        // The picture's own depth when a slot holds it (kept at an earlier present); else this one, as before (one buffer, or 3D drawn
+        // off the screen and copied).
+        const std::uint32_t own = g_depth_slots[0].fbp == src.fbp ? 0u : g_depth_slots[1].fbp == src.fbp ? 1u : slot;
+        depth = depth_base(own);
     }
     float vw = 0.0f, vh = 0.0f;
     drawn_size(vw, vh);

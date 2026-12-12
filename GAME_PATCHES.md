@@ -150,7 +150,10 @@ and battle panels stay sharp and unshaded. Depth is used as log2 (field about -1
 
 Fixes found in testing: stripes on the far battle sky came from depth stairs (`depth_unit` now scales the comparison to the stored
 precision); a dark offset ring around characters came from treating any nearer neighbour as a crease (a pair nearer than 0.05 is an object
-in front and no longer darkens).
+in front and no longer darkens). Doubled shading in battles (2026-12-12): battles draw 3D straight into the two shown frames, which
+share one Z buffer, so at a present the depth was the next frame's, one frame ahead of the picture. Each present now keeps the depth in one
+of two slots under the frame it was drawn with, and a picture is shaded with its own frame's depth (`g_depth_slots` in `gpu.cpp`); scenes
+drawn into `0x3140` and copied keep the depth taken at the present.
 
 Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not
