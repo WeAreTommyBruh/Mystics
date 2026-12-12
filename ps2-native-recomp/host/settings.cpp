@@ -253,6 +253,7 @@ void load_settings() {
         else if (name == "smooth_motion") g_settings.smooth_motion = value == "on";
         else if (name == "ambient_occlusion") g_settings.ambient_occlusion = value == "on";
         else if (name == "depth_of_field") g_settings.depth_of_field = value == "on";
+        else if (name == "real_time_lighting") g_settings.real_time_lighting = value == "on";
         else if (name == "voices") g_settings.japanese_voices = value == "japanese";
         else if (name == "japanese_disc") g_settings.japanese_disc = value;
         else if (name == "texture_filter") g_settings.texture_filter = std::clamp(number, 0, kTextureFilterCount - 1);
@@ -368,6 +369,7 @@ bool save() {
          << "smooth_motion = " << (s.smooth_motion ? "on" : "off") << "\n"
          << "ambient_occlusion = " << (s.ambient_occlusion ? "on" : "off") << "\n"
          << "depth_of_field = " << (s.depth_of_field ? "on" : "off") << "\n"
+         << "real_time_lighting = " << (s.real_time_lighting ? "on" : "off") << "\n"
          << "voices = " << (s.japanese_voices ? "japanese" : "english") << "\n"
          << "japanese_disc = " << s.japanese_disc << "\n"
          << "texture_filter = " << s.texture_filter << "\n"

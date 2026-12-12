@@ -556,7 +556,7 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (psm < PSMZ32) {
         c = c | 0xFF000000u;
     } else if (prm(19u) != 0u) {
-        // a depth buffer (video effects) keeps all its bits; where the picture shown (prm 20 to 22) has a 2D pixel, the nearest depth
+        // A depth buffer keeps all its bits. Marked pixels in the picture shown (prm 20 to 22) use the nearest depth to skip effects.
         let cl = locate(prm(22u), prm(20u), prm(21u), prm(3u) + gid.x / SCALE, prm(4u) + sy / SCALE);
         let i = cl.word * SCALE * SCALE + (sy % SCALE) * SCALE + gid.x % SCALE;
         if ((atomicLoad(&marks[i >> 5u]) & (1u << (i & 31u))) != 0u) {
@@ -1509,13 +1509,19 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             mask = mask | 0xFF000000u;
         }
         write_frame(s, fl, k, u32(r) | (u32(g) << 8u) | (u32(b) << 16u) | (out_a << 24u), mask);
-        if (has(s, F_MARK)) {  // video effects: 3D (a real depth test) or 2D (none, or ALWAYS)
+        if (has(s, F_MARK)) {
             // (read first: a pixel is mostly what it was the frame before, and 32 neighbours share a word that atomics would queue on)
             let i = fl.word * SCALE * SCALE + k;
             let bit = 1u << (i & 31u);
             let was = (atomicLoad(&marks[i >> 5u]) & bit) != 0u;
-            let is_2d = piece_2d || !has(s, F_ZTE) || mode(s, 8u, 2u) == 1u;
-            if (was != is_2d) {
+            // Yuno's water composites repeating, perspective-correct layers with source-over
+            // blending and RGB_ONLY alpha failure. Its depth switches between layers as the
+            // texture scrolls. Mark the entire surface, including holes in either layer.
+            let layered_surface = has(s, F_TME) && !has(s, F_FST) && has(s, F_ABE) && has(s, F_ATE) &&
+                mode(s, 4u, 2u) == 3u && mode(s, 12u, 8u) == 0x44u && mode(s, 24u, 4u) == 0u;
+            let exclude = layered_surface || piece_2d || !zte || mode(s, 8u, 2u) == 1u;
+            // A colour-only draw can cover the layer without supplying a new depth.
+            if ((exclude || write_z) && was != exclude) {
                 atomicXor(&marks[i >> 5u], bit);
             }
         }

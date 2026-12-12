@@ -74,6 +74,7 @@ struct Settings {
     bool hd_textures_now = false;  // the setting at startup (not written)
     bool ambient_occlusion = false;    // Graphics > Ambient occlusion (ps2::video_effects bit 0)
     bool depth_of_field = false;       // Graphics > Depth of field (bit 1)
+    bool real_time_lighting = false;  // Graphics > Real-time lighting (bit 2)
     bool smooth_motion = false;        // Graphics > Smooth motion: in-between pictures on a 120 Hz+ screen (frame_interp.inc)
     bool japanese_voices = false;      // Gameplay > Voices: the Japanese disc's voices (host/undub.cpp, GAME_PATCHES.md G10)
     bool japanese_voices_now = false;  // what this run started with (not written)

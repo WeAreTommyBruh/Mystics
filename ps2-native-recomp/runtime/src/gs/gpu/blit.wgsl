@@ -13,7 +13,7 @@ struct Blit {
     out_height: u32,
     options: u32,
     depth: u32,    // where the game's depth buffer under this picture is in `pixels` (0xFFFFFFFF: none)
-    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field
+    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting
     zpsm: u32,     // the depth buffer's format (0x30 32-bit, 0x31 24-bit, 0x32 and 0x3A 16-bit)
     pad: u32,
 }
@@ -355,7 +355,7 @@ fn fsr_scene(uv: vec2<f32>) -> vec3<f32> {
 // ---- Effects from the game's depth buffer (ps2::video_effects). The PS2 keeps a larger depth value for what is nearer, about as
 // 1 / distance; the effects work on its log2, so a step means the same at any distance. A view spans little of it (Hunter's Wood:
 // -11.4 at the top of the picture, -10.95 at the bottom; a battle -11.2 to -9.6), so the thresholds are small. The present writes the
-// nearest depth (log2 0) where the picture has 2D drawn over the scene (menus, text, panels): the effects leave those pixels alone.
+// nearest depth (log2 0) for 2D overlays and composited layers whose depth does not represent their visible surface.
 const kSky: f32 = -64.0;  // nothing drawn with depth (sky, backdrop): as far as can be
 
 fn log_depth(x: i32, y: i32) -> f32 {
@@ -378,12 +378,51 @@ fn depth_unit(d: f32) -> f32 {
     return 1.4427 / max(exp2(d) * full, 1.0);
 }
 
-fn is_2d(d: f32) -> bool {
+fn depth_masked(d: f32) -> bool {
     return d > -0.02;
 }
 
 fn source_pixel(uv: vec2<f32>) -> vec2<i32> {
     return vec2<i32>(uv * vec2<f32>(f32(blit.width), f32(blit.height)));
+}
+
+// Estimate the slope on this surface. At a silhouette, use the side whose depth is closer
+// to the centre. Sky and HUD samples do not contribute to the normal.
+fn lighting_slope(low: f32, center: f32, high: f32, depth_step: f32) -> f32 {
+    let a = select(center - low, 64.0, low == kSky || depth_masked(low));
+    let b = select(high - center, 64.0, high == kSky || depth_masked(high));
+    let one_sided = select(a, b, abs(b) < abs(a));
+    let tolerance = max(0.012, 3.0 * depth_step);
+    let agreement = 1.0 - smoothstep(tolerance, 3.0 * tolerance, abs(a - b));
+    let confidence = 1.0 - smoothstep(0.04, 0.10, abs(one_sided));
+    return mix(one_sided, 0.5 * (a + b), agreement) * confidence;
+}
+
+fn directional_lighting(uv: vec2<f32>) -> f32 {
+    let p = source_pixel(uv);
+    let center = log_depth(p.x, p.y);
+    if (center == kSky || depth_masked(center)) { return 1.0; }
+
+    // Keep the tap spacing in screen proportions across internal render scales.
+    let height = f32(blit.height);
+    let width = f32(blit.width);
+    let aspect = f32(blit.out_width) / max(f32(blit.out_height), 1.0);
+    let dy = max(1, i32(round(height / 220.0)));
+    let dx = max(1, i32(round(width / (220.0 * max(aspect, 1.0)))));
+    let depth_step = depth_unit(center);
+    let sx = lighting_slope(log_depth(p.x - dx, p.y), center, log_depth(p.x + dx, p.y), depth_step);
+    let sy = lighting_slope(log_depth(p.x, p.y + dy), center, log_depth(p.x, p.y - dy), depth_step);
+    // A plane has a linear reciprocal depth in projected coordinates. Convert the local
+    // log-depth slopes to relative reciprocal-depth slopes and recover its view-space normal.
+    let projection = vec2<f32>(aspect, 1.0) * 1.3;
+    let slope = vec2<f32>(sx, sy) * 0.693147 / (projection * vec2<f32>(f32(dx) / width, f32(dy) / height));
+    let ray = (uv - 0.5) * vec2<f32>(projection.x, -projection.y);
+    let normal = normalize(vec3<f32>(-slope, 1.0 - dot(ray, slope)));
+    let light = normalize(vec3<f32>(-0.54, 0.63, 0.55));
+    let diffuse = max(dot(normal, light), 0.0);
+    // Fade distant, coarsely quantized surfaces to avoid bands. A front-facing plane is neutral.
+    let stability = 1.0 - smoothstep(0.0015, 0.008, depth_step);
+    return 1.0 + 0.43 * stability * (diffuse - light.z);
 }
 
 // Ambient occlusion: a pixel is in a crease when the two neighbours on opposite sides of it are, on average, nearer than it is
@@ -393,7 +432,7 @@ fn source_pixel(uv: vec2<f32>) -> vec2<i32> {
 fn ambient(uv: vec2<f32>) -> f32 {
     let p = source_pixel(uv);
     let dc = log_depth(p.x, p.y);
-    if (dc < -63.0 || is_2d(dc)) { return 1.0; }
+    if (dc < -63.0 || depth_masked(dc)) { return 1.0; }
     let unit = max(1.0, f32(blit.height) / 360.0);
     // a crease must be deeper than the stairs of the stored depth (two steps): else every step of a far, smooth surface is a dark line
     let stairs = 2.0 * depth_unit(dc);
@@ -405,7 +444,7 @@ fn ambient(uv: vec2<f32>) -> f32 {
             let o = vec2<i32>(vec2<f32>(cos(angle), sin(angle)) * r);
             let da = log_depth(p.x + o.x, p.y + o.y);
             let db = log_depth(p.x - o.x, p.y - o.y);
-            if (is_2d(da) || is_2d(db)) { continue; }
+            if (depth_masked(da) || depth_masked(db)) { continue; }
             let crease = (da + db) * 0.5 - dc - stairs;  // > 0: the pair stands in front of this pixel
             let near = max(da, db) - dc;
             occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.02, 0.05, near));
@@ -417,7 +456,7 @@ fn ambient(uv: vec2<f32>) -> f32 {
 // The 3D depth at a point of the picture (kSky for none or 2D), and the mean over a row of points around (x, y) given in 1/20ths.
 fn scene_depth(x20: i32, y20: i32) -> f32 {
     let d = log_depth(i32(blit.width) * x20 / 20, i32(blit.height) * y20 / 20);
-    return select(d, kSky, is_2d(d));
+    return select(d, kSky, depth_masked(d));
 }
 
 fn mean_depth(xs: i32, xe: i32, ys: i32, ye: i32, step: i32) -> f32 {
@@ -452,7 +491,7 @@ fn focus() -> Focus {
 }
 
 fn blur_radius(d: f32, f: Focus) -> f32 {
-    if (f.depth < -63.0 || is_2d(d)) { return 0.0; }
+    if (f.depth < -63.0 || depth_masked(d)) { return 0.0; }
     let amount = smoothstep(0.18, 0.55, abs(d - f.depth) / f.span);
     return amount * max(2.0, f32(blit.height) / 120.0);
 }
@@ -498,6 +537,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     if (blit.depth != 0xFFFFFFFFu && blit.effects != 0u) {
         if ((blit.effects & 2u) != 0u) { c = depth_of_field(in.uv, c); }
         if ((blit.effects & 1u) != 0u) { c *= ambient(in.uv); }
+        if ((blit.effects & 4u) != 0u) { c *= directional_lighting(in.uv); }
     }
     return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

@@ -12,6 +12,7 @@ std::uint32_t video_options();
 // Display-only effects that read the game's depth buffer (the present copies it out only while one is on).
 // bit 0: ambient occlusion (darkens creases and corners where 3D surfaces meet).
 // bit 1: depth of field (blurs what is far in front of or behind the point the camera looks at).
+// bit 2: real-time lighting (directional shading from screen-space depth).
 void set_video_effects(std::uint32_t effects);
 std::uint32_t video_effects();
 void set_video_scale(std::uint32_t scale);

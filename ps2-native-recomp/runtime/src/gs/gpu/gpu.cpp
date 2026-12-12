@@ -128,7 +128,7 @@ std::uint32_t g_texture_filter = 0;
 bool g_scale_edges = true;  // PS2_SCALE_EDGES=0: upscaled 2D pieces drawn as triangles may read past their texels (EDGE_CLAMP in gs.wgsl)
 
 std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1u) * g_field_words; }
-// The depth of the picture shown (ambient occlusion and depth of field, ps2::video_effects): the game's depth buffer copied out next to
+// The depth of the picture shown (ps2::video_effects): the game's depth buffer copied out next to
 // the two fields, by the same display step, in the same layout. kNoDepth: none this picture.
 std::uint32_t depth_base() { return g_copy_words + 2u * g_field_words; }
 constexpr std::uint32_t kNoDepth = 0xFFFFFFFFu;
@@ -145,8 +145,8 @@ bool g_query_pending = false, g_query_ready = false;
 std::uint64_t g_measured_ns = 0, g_measured = 0, g_total_passes = 0;
 WGPUDevice g_device = nullptr;
 WGPUQueue g_queue = nullptr;
-// One bit per sample of GS memory (video effects): set where the last colour written there came from a drawing without a real depth
-// test (the 2D pictures over the scene: menus, text, the battle panels), cleared where a drawing with one wrote it (the 3D scene).
+// One bit per sample of GS memory (video effects): set for 2D art and composited layers whose depth cannot shade the final colour.
+// Cleared when an ordinary 3D draw replaces the sample's depth.
 WGPUBuffer g_marks = nullptr;
 WGPUBuffer g_vram = nullptr, g_tables = nullptr, g_params = nullptr, g_data = nullptr, g_clut = nullptr, g_scratch = nullptr, g_readback = nullptr, g_decoded = nullptr;
 std::uint32_t g_decoded_used = 0;
@@ -6484,7 +6484,7 @@ void apply_pending_scale() {
 // At most kMaxSkipped in a row, so a window that lost its picture (a resize, a cover) gets one soon anyway.
 struct SamePicture {
     bool valid = false;
-    std::uint32_t key[29] = {};
+    std::uint32_t key[30] = {};
     std::uint64_t work = 0;
     unsigned skipped_in_row = 0;
     std::uint64_t skipped = 0, shown = 0, checked = 0, mismatched = 0, looked = 0, hash = 0;
@@ -6500,11 +6500,11 @@ std::uint64_t picture_work() {  // everything given to the chip that is not the 
     return total;
 }
 
-void picture_key(const DisplaySource &src, std::uint32_t (&key)[29]) {
+void picture_key(const DisplaySource &src, std::uint32_t effects, std::uint32_t (&key)[30]) {
     const DisplayOverlay &o = src.overlay;
-    const std::uint32_t words[29] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
+    const std::uint32_t words[30] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
                                      static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height, g_surface_width, g_surface_height,
-                                     g_options.widescreen ? 1u : 0u, ps2::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
+                                     g_options.widescreen ? 1u : 0u, ps2::video_options(), effects, g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
     std::memcpy(key, words, sizeof words);
 }
 
@@ -6520,12 +6520,21 @@ bool present(const DisplaySource &src) {
     if (log.on) log.mark = PresentLog::Clock::now();
     flush_all();
     if (log.on) log.lap(log.flush);
+    std::uint32_t effects = ps2::video_effects();
+    // Marks are written only while an effect is requested. Both display buffers need a
+    // fresh draw before their marks can distinguish the HUD from the scene.
+    static unsigned depth_warmup = 0;
+    if (!effects) depth_warmup = 0;
+    else if (depth_warmup < 2) {
+        ++depth_warmup;
+        effects = 0;
+    }
     static const std::string skip_asked = os::env("PS2_PRESENT_SKIP");
     static const bool check_same = skip_asked == "check";  // PS2_PRESENT_SKIP=check: present every picture, but prove each "unchanged" call by reading the picture back
     static const bool skip_same = check_same || (skip_asked.empty() ? kSkipSamePictures : skip_asked != "0");
     if (skip_same && !g_live) {
-        std::uint32_t key[29];
-        picture_key(src, key);
+        std::uint32_t key[30];
+        picture_key(src, effects, key);
         const std::uint64_t work = picture_work();
         const bool same = g_same.valid && g_same.work == work && g_same.skipped_in_row < kMaxSkipped && std::memcmp(key, g_same.key, sizeof key) == 0;
         if (check_same) {
@@ -6569,14 +6578,14 @@ bool present(const DisplaySource &src) {
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
     // the depth under this picture, when an effect wants it
-    const std::uint32_t effects = ps2::video_effects(), zbp = g_depth_zbp.load(std::memory_order_relaxed);
+    const std::uint32_t zbp = g_depth_zbp.load(std::memory_order_relaxed);
     std::uint32_t depth = kNoDepth, zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
     if (effects && zbp != kNoDepth) {
         DisplaySource d = src;
         d.fbp = zbp;
         d.psm = zpsm;
         d.overlay.active = false;
-        // the display kernel turns the pixels marked 2D in the picture shown into the nearest depth (prm 19 to 22): the effects leave them alone
+        // The display kernel moves marked pixels to the nearest depth (prm 19 to 22) so the effects skip them.
         const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
                                               1u, src.fbp, src.fbw, src.psm});
         push_display(d, depth_base(), at);
