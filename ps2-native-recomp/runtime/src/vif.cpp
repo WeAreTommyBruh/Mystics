@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_set>
 #include <vector>
 
 #if defined(__SSE4_1__)
@@ -529,6 +530,14 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &
             changed = true;
         }
         if (changed) vu::code_changed(unit);
+        // PS2_MPG_LOG=1: each different VU1 code upload once (destination, length, first two words), to compare two machines
+        static const bool log_mpg = std::getenv("PS2_MPG_LOG") != nullptr;
+        if (log_mpg && unit == 1 && changed) {
+            static std::unordered_set<std::uint64_t> seen;
+            const std::uint64_t id = (static_cast<std::uint64_t>(imm & 0x7FFu) << 48) ^ (static_cast<std::uint64_t>(count) << 36) ^ data[0] ^ (static_cast<std::uint64_t>(data[1]) << 20);
+            if (seen.insert(id).second)
+                std::fprintf(stderr, "[mpg] vu1 %04X x%u: %08X %08X\n", (imm * 8u) & 16383u, count, data[0], data[1]);
+        }
         break;
     }
     case 0x50: case 0x51: {

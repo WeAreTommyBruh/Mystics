@@ -41,8 +41,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Ambient occlusion, depth of field and real-time lighting (GAME_PATCHES.md W7–W9) need the GPU renderer and were tested on Linux
   Vulkan only. They have not been checked together with Smooth motion, on native Windows, or on waters and transparent surfaces other
   than the Yuno river.
-- Android (dev build only): tested on one phone (Snapdragon 888), it reaches the intro but is far below 60 fps. The GPU is the main
-  limit, and VU1 programs run in the interpreter on ARM instead of the compiled versions used on PC.
+- Android (dev build only): tested on one phone (Snapdragon 888), it reaches the intro but is far below 60 fps (about 7 fps in the
+  title's attract demo, with the CPU near 100%). VU1 programs run compiled on ARM as on PC; an earlier report that they did not was
+  the attract demo's programs missing from every build (recorded since 2026-12-12).
 - The Windows build is tested under Wine only (cross-compiled on Linux with `build.sh --windows`), not on a real Windows PC yet.
   `build-windows.bat` (native build on Windows) has not been run on Windows yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the

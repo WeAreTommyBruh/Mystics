@@ -51,6 +51,7 @@ struct Settings {
     // a phone: the console's own resolution (index 0 is "Native" there, scale_for) and exactly 16:9, the least work for a weak GPU
     int resolution = 0;
     bool widescreen = true;
+    bool ultrawide = false;
     bool fill = false;
     int display = kFullscreen;
 #else

@@ -264,6 +264,13 @@ EOF
     [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || break
     translate
   done
+  # One run with no input on a blank card: a game left at its title plays its attract demo, whose vector programs the pressed run
+  # above never meets (Legaia 2: 6 VU1 programs, all interpreted before, 830,000 runs in 1,500 frames). Only its recordings are kept.
+  echo "[port] idle run for the attract demo's vector programs"
+  rm -f "$game/explore_idle.ps2"
+  PS2_GPU_LOW_POWER=1 PS2_VU0_RECORD="$game/vu0" PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --memcard "$game/explore_idle.ps2" \
+    "${wide[@]}" "${patches[@]}" --frames 1800 > "$game/explore_idle.log" 2>&1 || echo "[port] idle run exited with code $? (log: games/$name/explore_idle.log)"
+  rm -f "$game/explore_idle.ps2"
   echo "frames of the last run are in games/$name/shots, its log in games/$name/explore.log"
 else
   echo "skipped"
