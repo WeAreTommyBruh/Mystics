@@ -4,22 +4,19 @@
 // draw() in gpu.cpp) and its box on the screen. Two versions that give the same bits:
 //
 // - triangle_scalar: the arithmetic as draw() always did it, one corner and one edge after the other. It is the reference for the test
-//   (tests/draw_setup.cpp) and the path for corners outside 0 .. 2^31 - 1, which the GS never makes (its coordinates are 16 bits).
+//   (tests/draw_setup.cpp) and the fallback for coordinates outside the GS's 16-bit range.
 // - triangle: the same operations on vectors of four lanes, so the three corners, the three edges and the four sides of the box are each one
 //   vector operation, and the edge rule has no branches (the scalar version's three data-dependent jumps were mispredicted about half the time).
 //
 // Why the results are the same, bit for bit:
-// - every lane does the same IEEE operations as the scalar code on the same values, in the same order: the conversions, the subtraction of the
-//   offset, the division by 16, the differences, the products, the multiplication by the sign. The build turns off fused multiply-add
+// - the 16-bit coordinates and offsets have an exact signed difference, which converts to the same float as subtracting them in floating
+//   point. The division by 16, differences, products and multiplication by the sign use the same IEEE operations. The build turns off fused multiply-add
 //   (-ffp-contract=off, scripts/cxx.sh), and nothing here is written as a * b + c anyway: each product is a value of its own.
 // - (x2 - x0) * (y1 - y0) is computed as (y1 - y0) * (x2 - x0): one rounding of the same exact product either way.
-// - the smallest and largest corner: std::min / std::max of the scalar code can differ from the vector's only between +0 and -0, and both
-//   give the integer 0 after ceil / floor and the conversion.
-// - the box's maximum lanes go through the minimum's rounding too, with a factor of 1: v * 1 and v / 1 are exact and floor of a whole number
-//   is that number, so they are still ceil(v).
+// - the box rounds the original 12.4 coordinates in integer arithmetic. For scale N the first sample crosses into the next pixel
+//   when the fraction exceeds (N - 1) / N; the last pixel is immediately before the upper edge.
 // - the products and the area's subtraction are separate statements in the vector version and the scalar one turns contraction off
 //   (PS2_SETUP_NO_FMA below), so neither fuses a multiply and an add.
-// - integer to float: a corner below 2^31 converts to the same float through a signed or an unsigned conversion.
 
 #include "../gs.hpp"
 
@@ -58,7 +55,7 @@ inline void corner_attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, c
 
 // Words 1, 4 to 27 of a triangle's record (the caller zeroed it) and its box (first and last pixel, inside the scissor and 0 .. 2047).
 // False: the triangle has no area and draws nothing (the box and the record are then not used).
-// `scissor_x` / `scissor_y` are the setup's words 10 and 11 (first | last << 16), `samples` the scale (1, 2 or 3).
+// `scissor_x` / `scissor_y` are the setup's words 10 and 11 (first | last << 16), `samples` the scale (1 to 4).
 inline bool triangle_scalar(std::uint32_t *rec, int box[4], const Vertex *v, int ofx, int ofy, float samples, std::uint32_t scissor_x,
                             std::uint32_t scissor_y, bool fst, bool iip) {
     PS2_SETUP_NO_FMA
@@ -100,29 +97,6 @@ typedef float F4 __attribute__((vector_size(16)));
 typedef std::int32_t I4 __attribute__((vector_size(16)));
 typedef std::uint32_t U4 __attribute__((vector_size(16)));
 
-inline F4 ceil4(F4 a) {
-#if defined(__has_builtin) && __has_builtin(__builtin_elementwise_ceil)
-    return __builtin_elementwise_ceil(a);
-#else
-    return F4{std::ceil(a[0]), std::ceil(a[1]), std::ceil(a[2]), std::ceil(a[3])};
-#endif
-}
-inline F4 floor4(F4 a) {
-#if defined(__has_builtin) && __has_builtin(__builtin_elementwise_floor)
-    return __builtin_elementwise_floor(a);
-#else
-    return F4{std::floor(a[0]), std::floor(a[1]), std::floor(a[2]), std::floor(a[3])};
-#endif
-}
-// std::min (b < a ? b : a) and std::max (a < b ? b : a), lane by lane
-inline F4 min4(F4 a, F4 b) {
-    const I4 m = b < a;
-    return (F4)((m & (I4)b) | (~m & (I4)a));
-}
-inline F4 max4(F4 a, F4 b) {
-    const I4 m = a < b;
-    return (F4)((m & (I4)b) | (~m & (I4)a));
-}
 inline I4 imin4(I4 a, I4 b) {
     const I4 m = b < a;
     return (m & b) | (~m & a);
@@ -167,7 +141,7 @@ inline void corner_attrs3(std::uint32_t *rec, const Vertex *v, bool fst, bool ii
 }
 
 // Always inlined into draw(): the call passed ten arguments, some on the stack, for every triangle.
-[[gnu::always_inline]] inline bool triangle(std::uint32_t *rec, int box[4], const Vertex *v, int ofx, int ofy, float samples, std::uint32_t scissor_x, std::uint32_t scissor_y,
+[[gnu::always_inline]] inline bool triangle(std::uint32_t *rec, int box[4], const Vertex *v, int ofx, int ofy, std::uint32_t samples, std::uint32_t scissor_x, std::uint32_t scissor_y,
                      bool fst, bool iip) {
     PS2_SETUP_NO_FMA
     using vec::F4;
@@ -177,25 +151,26 @@ inline void corner_attrs3(std::uint32_t *rec, const Vertex *v, bool fst, bool ii
     // that the compiler does not merge with its neighbour.
     const auto word = [](const std::uint32_t &w) { return __atomic_load_n(&w, __ATOMIC_RELAXED); };
     const std::uint32_t x0 = word(v[0].x), y0 = word(v[0].y), x1 = word(v[1].x), y1 = word(v[1].y), x2 = word(v[2].x), y2 = word(v[2].y);
-    if ((x0 | y0 | x1 | y1 | x2 | y2) >> 31) return triangle_scalar(rec, box, v, ofx, ofy, samples, scissor_x, scissor_y, fst, iip);
-    // a = {x0, y0, x1, y1}, b = {x2, y2, x2, y2}: the corners in pixels
-    const I4 ia = {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0), static_cast<std::int32_t>(x1), static_cast<std::int32_t>(y1)};
-    const I4 ib = {static_cast<std::int32_t>(x2), static_cast<std::int32_t>(y2), static_cast<std::int32_t>(x2), static_cast<std::int32_t>(y2)};
-    const float fx = static_cast<float>(ofx), fy = static_cast<float>(ofy);
-    const F4 off = {fx, fy, fx, fy};
+    if ((x0 | y0 | x1 | y1 | x2 | y2) >> 16) return triangle_scalar(rec, box, v, ofx, ofy, samples, scissor_x, scissor_y, fst, iip);
+    // a = {x0, y0, x1, y1}, b = {x2, y2, x2, y2}: the corners relative to the drawing offset
+    const I4 off = {ofx, ofy, ofx, ofy};
+    const I4 ia = I4{static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0), static_cast<std::int32_t>(x1), static_cast<std::int32_t>(y1)} - off;
+    const I4 ib = I4{static_cast<std::int32_t>(x2), static_cast<std::int32_t>(y2), static_cast<std::int32_t>(x2), static_cast<std::int32_t>(y2)} - off;
     const F4 sixteen = {16.0f, 16.0f, 16.0f, 16.0f};
-    const F4 a = (__builtin_convertvector(ia, F4) - off) / sixteen, b = (__builtin_convertvector(ib, F4) - off) / sixteen;
+    const F4 a = __builtin_convertvector(ia, F4) / sixteen, b = __builtin_convertvector(ib, F4) / sixteen;
     // d = {x1 - x0, y1 - y0, x2 - x0, y2 - y0}; area = d0 * d3 - d2 * d1
     const F4 d = __builtin_shufflevector(a, b, 2, 3, 4, 5) - __builtin_shufflevector(a, a, 0, 1, 0, 1);
     const F4 p = d * __builtin_shufflevector(d, d, 3, 2, 1, 0);
     const float area = p[0] - p[1];
     if (area == 0.0f) return false;
-    // the box: {min x, min y, max x, max y}, rounded as the scalar code does (first pixel: floor(ceil(v * samples) / samples), last: ceil(v) - 1)
-    const F4 lo2 = vec::min4(a, b), hi2 = vec::max4(a, b);  // {x0 ? x2, y0 ? y2, x1 ? x2, y1 ? y2}
-    const F4 lo = vec::min4(lo2, __builtin_shufflevector(lo2, lo2, 2, 3, 0, 1)), hi = vec::max4(hi2, __builtin_shufflevector(hi2, hi2, 2, 3, 0, 1));
-    const F4 ext = __builtin_shufflevector(lo, hi, 0, 1, 4, 5);
-    const F4 scale = {samples, samples, 1.0f, 1.0f};
-    const I4 whole = __builtin_convertvector(vec::floor4(vec::ceil4(ext * scale) / scale), I4) + I4{0, 0, -1, -1};
+    const I4 lo2 = vec::imin4(ia, ib), hi2 = vec::imax4(ia, ib);
+    const I4 lo = vec::imin4(lo2, __builtin_shufflevector(lo2, lo2, 2, 3, 0, 1));
+    const I4 hi = vec::imax4(hi2, __builtin_shufflevector(hi2, hi2, 2, 3, 0, 1));
+    const I4 ext = __builtin_shufflevector(lo, hi, 0, 1, 4, 5);
+    // floor(ceil(v * N) / N) is (fixed + floor(15 / N)) >> 4 for integer N from 1 to 4.
+    constexpr int first_bias[] = {0, 15, 7, 5, 3};
+    const int bias = first_bias[samples];
+    const I4 whole = (ext + I4{bias, bias, -1, -1}) >> 4;
     const int scax0 = static_cast<int>(scissor_x & 0xFFFFu), scax1 = static_cast<int>(scissor_x >> 16);
     const int scay0 = static_cast<int>(scissor_y & 0xFFFFu), scay1 = static_cast<int>(scissor_y >> 16);
     const I4 low = {std::max(scax0, 0), std::max(scay0, 0), INT32_MIN, INT32_MIN}, high = {INT32_MAX, INT32_MAX, std::min(scax1, 2047), std::min(scay1, 2047)};

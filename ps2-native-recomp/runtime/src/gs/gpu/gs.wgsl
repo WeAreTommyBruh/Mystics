@@ -1518,10 +1518,6 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
         }
         write_frame(s, fl, k, u32(r) | (u32(g) << 8u) | (u32(b) << 16u) | (out_a << 24u), mask);
         if (has(s, F_MARK)) {
-            // (read first: a pixel is mostly what it was the frame before, and 32 neighbours share a word that atomics would queue on)
-            let i = fl.word * SCALE * SCALE + k;
-            let bit = 1u << (i & 31u);
-            let was = (atomicLoad(&marks[i >> 5u]) & bit) != 0u;
             // Yuno's water composites repeating, perspective-correct layers with source-over
             // blending and RGB_ONLY alpha failure. Its depth switches between layers as the
             // texture scrolls. Mark the entire surface, including holes in either layer.
@@ -1530,8 +1526,14 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             let exclude = layered_surface || piece_2d || !zte || mode(s, 8u, 2u) == 1u;
             let screen_effect = piece_2d && rendered_source && has(s, F_ABE) && !write_z;
             // A colour-only draw can cover the layer without supplying a new depth.
-            if ((exclude || write_z) && was != exclude && !screen_effect && !(unchanged && !write_z)) {
-                atomicXor(&marks[i >> 5u], bit);
+            if ((exclude || write_z) && !screen_effect && !(unchanged && !write_z)) {
+                // Skip the atomic write when this sample already has the desired mark.
+                let i = fl.word * SCALE * SCALE + k;
+                let bit = 1u << (i & 31u);
+                let was = (atomicLoad(&marks[i >> 5u]) & bit) != 0u;
+                if (was != exclude) {
+                    atomicXor(&marks[i >> 5u], bit);
+                }
             }
         }
     }

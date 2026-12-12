@@ -46,7 +46,7 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) with Display, Graphics, Gameplay, Debug and Updates pages, persisted in `userdata/settings.ini`; navigation, mouse and live changes tested in a Linux window; Windows untested |
 | 13 | 16:9 + resolution scaling | PARTIAL | Hor+ 16:9, 21:9 and Fill window in field and battle (GAME_PATCHES.md W1, W4, W5); internal scale 1x-4x and Borderless resolution tested in a window (2026-12-10); see KNOWN_ISSUES B1 for 4K |
 | 14 | Full playthrough | TODO | |
-| 15 | Optimisation | TODO | |
+| 15 | Optimisation | PARTIAL | Reused GS drawing setup, specialised the common packed vertex stream, reduced depth-effects work and split dense raster batches on Navi 10. |
 | 16 | Standalone build | PARTIAL | `build.sh` puts the game in the repo root (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES) next to `disc/`; Windows: `build.sh --windows` (cross-compiled, tested under Wine) or `build-windows.bat` (native, not yet tested) |
 
 ## Feature verification (Step 8)
@@ -65,6 +65,13 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | Full story | NOT TESTED | |
 
 ## Test log
+
+- 2026-12-12 Linux Vulkan performance, RX 5600 XT: at 4× internal resolution with the owner's 1080p settings, Avalon rose from
+  77.5–78.6 to 102.2–103.4 uncapped emulated frames/s. The benchmark covered frames 12450–13489 from the same save state.
+  The village at 4× with default filtering and effects ran at 150.7 frames/s before and 151.2 after. The GPU now splits only dense
+  batches covering up to 1024 tiles on this adapter at 4×. 27 frame captures across Avalon, the village and the attract demo matched
+  pixel for pixel, as did 40 Avalon window frames with all three depth effects active. PCSX2 2.8.2 averaged 114.2 frames/s at 4×
+  in an isolated Avalon run with a separate save state and its own graphics settings.
 
 - 2026-11-28 run 1 (`port.sh` exploring round, 3,600 frames, Start@300 then Cross every 300):
   no crash, no untranslated code, 3,492 pictures in 3,600 refreshes, 30.5M GS primitives.

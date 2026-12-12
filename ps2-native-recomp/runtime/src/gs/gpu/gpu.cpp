@@ -152,6 +152,7 @@ std::atomic<std::uint32_t> g_depth_fbp{kNoDepth};  // the frame buffer those 3D 
 
 bool g_timestamps = false;
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
+bool g_navi10_vulkan = false;
 WGPUQuerySet g_queries = nullptr;
 WGPUBuffer g_query_resolve = nullptr, g_query_read = nullptr;
 bool g_query_pending = false, g_query_ready = false;
@@ -867,6 +868,7 @@ bool g_strips = false;
 // Command::strips is set for every batch. Off by default; tiles of 4 or 8 pixels, not with the card path.
 bool g_split = false;
 const char *g_split_why = "";
+bool g_split_dense_batches = false;
 double g_strip_ratio = 4.0;  // see PS2_GPU_STRIPS_RATIO in init
 
 WGPUStringView view(const char *s) { return WGPUStringView{s, WGPU_STRLEN}; }
@@ -2902,9 +2904,19 @@ void reset_batch() {
     b.maxx = b.maxy = -1;
 }
 
-// Workgroups of the raster program for a batch's lists: one per tile, or one per strip (PS2_GPU_STRIPS, STRIPS in gs.wgsl).
-std::uint32_t raster_groups(const tiles::Lists &lists) {
-    return lists.strips ? lists.tiles * static_cast<std::uint32_t>(tiles::strips()) : g_split ? lists.tiles * (g_tile / 2) : lists.tiles;
+bool split_tiles(const tiles::Lists &lists) {
+    // On Navi 10 at 4x, a dense batch covering few tiles benefits from more workgroups.
+    // Wide draws already fill the GPU and splitting their tiles repeats the same list reads.
+    return g_split || (g_split_dense_batches && g_scale == 4 && lists.tiles <= 1024 && lists.total >= lists.tiles * 4);
+}
+
+void set_raster_grid(Command &command, const tiles::Lists &lists) {
+    const bool split = split_tiles(lists);
+    const std::uint32_t groups = lists.strips ? lists.tiles * static_cast<std::uint32_t>(tiles::strips()) :
+                                 split ? lists.tiles * (g_tile / 2) : lists.tiles;
+    command.x = std::min(groups, 1024u);
+    command.y = (groups + 1023) / 1024;
+    command.strips = lists.strips || split;
 }
 
 // Puts the lists of a job the helper has finished into the arena and fills in the parameter record and the command that flush_batch left open for them.
@@ -2922,10 +2934,7 @@ void place_tiles(tiles::Job *job) {
     record[3] = lists.tiles;
     record[4] = tile_offset + lists.table;
     Command &c = g_commands[job->command];
-    const std::uint32_t groups = raster_groups(lists);
-    c.x = std::min(groups, 1024u);
-    c.y = (groups + 1023) / 1024;
-    c.strips = lists.strips || g_split;
+    set_raster_grid(c, lists);
     tiles::release(job);
 }
 
@@ -3002,8 +3011,9 @@ void flush_batch() {
         g_why = kWhyFlush;
     }
     if (g_bench.capturing && hw::enabled()) hw::capture_batch(static_cast<std::uint32_t>(g_bench.subs.size()), static_cast<std::uint32_t>(g_commands.size()), b.prims.data(), prims, b.setups.data(), static_cast<std::uint32_t>(b.setups.size() / kSetupWords));
-    const std::uint32_t groups = raster_groups(lists);
-    g_commands.push_back({kRaster, std::min(groups, 1024u), (groups + 1023) / 1024, param, mip_offset != 0xFFFFFFFFu, lists.strips || g_split});
+    Command raster{kRaster, 0, 0, param, mip_offset != 0xFFFFFFFFu};
+    set_raster_grid(raster, lists);
+    g_commands.push_back(raster);
     g_shape_params.push_back(param);
     if (job) {  // the helper has the records; the slots wait for its numbers
         job->param = param;
@@ -4504,7 +4514,7 @@ void fmt_words(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint3
     out[4] = mask;
 }
 
-std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) {
+std::uint32_t make_setup(const State &st, std::uint64_t attr, bool depth_effects, std::uint32_t *w) {
     const Context &c = st.ctx[(attr >> 9) & 1u];
     std::uint32_t flags = 0;
     if (attr & 0x8u) flags |= 1u;
@@ -4523,7 +4533,7 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if ((c.tex0 >> 34) & 1u) flags |= 8192u;
     if ((c.tex1 >> 5) & 1u) flags |= 16384u;
     if ((st.texa >> 15) & 1u) flags |= 32768u;
-    if (ps2::video_effects()) flags |= 65536u;  // mark 2D and 3D pixels in g_marks
+    if (depth_effects) flags |= 65536u;  // mark 2D and 3D pixels in g_marks
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
     // An alpha test that always fails keeps the depth only with AFAIL ZB_ONLY (2): Legaia 2's glow pass draws into 0x3140 with the
     // depth test on but ATST NEVER / FB_ONLY, and is not where the 3D went.
@@ -4581,10 +4591,12 @@ std::uint32_t make_mip(const State &st, std::uint64_t attr, std::uint32_t *m) {
     const bool min_linear = mmin == 1 || mmin >= 4, levels = mxl > 0 && mmin >= 2;
     if (mmag == (min_linear ? 1u : 0u) && !levels) return 0;
     m[0] = 0x80000000u | lcm | (mxl << 1) | (mmag << 4) | (mmin << 5) | (l << 8) | (kraw << 16);
+    const std::uint32_t top = mip_top_of(m);
+    if (!top) return 0;  // level 0 can switch between minification and magnification without reading other bases
     std::uint32_t bp[7], bw[7];
     mip_levels(c, bp, bw);
     for (int n = 1; n <= 6; ++n) m[n] = bp[n] | (bw[n] << 14);
-    return mip_top_of(m);
+    return top;
 }
 
 // The bytes the mip levels 1 to `top` of a setup span (the base texture is cache.tex, the region of setup words 12 to 14).
@@ -4926,10 +4938,14 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     }
     bool selected_dx12 = false;
     g_vendor_id = 0;
+    g_navi10_vulkan = false;
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
         g_vendor_id = info.vendorID;
+#if defined(__linux__) && !defined(__ANDROID__)
+        g_navi10_vulkan = info.backendType == WGPUBackendType_Vulkan && info.vendorID == 0x1002 && info.deviceID == 0x731Fu;
+#endif
         const char *api = info.backendType == WGPUBackendType_Vulkan ? "Vulkan" : info.backendType == WGPUBackendType_D3D12 ? "Direct3D 12" : info.backendType == WGPUBackendType_Metal ? "Metal" : info.backendType == WGPUBackendType_OpenGL || info.backendType == WGPUBackendType_OpenGLES ? "OpenGL" : "other";
         const bool software = info.adapterType == WGPUAdapterType_CPU;
         if (software && !software_ok)
@@ -5094,6 +5110,7 @@ bool init(Mode m) {
     const bool split_intel_default = strips_env.empty() && g_vendor_id == 0x8086;
     g_split = (strips_env == "2" || split_intel_default) && (g_tile == 4 || g_tile == 8) && !hw::enabled();
     g_split_why = split_intel_default ? "Intel default; PS2_GPU_STRIPS=0 turns it off" : "PS2_GPU_STRIPS=2";
+    g_split_dense_batches = strips_env.empty() && g_navi10_vulkan && g_tile == 8 && !hw::enabled() && os::env("PS2_GS_SHADER").empty();
     g_field_words = (1u << 19) * g_scale * g_scale;
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_marks = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale / 32, WGPUBufferUsage_Storage);
@@ -5233,6 +5250,8 @@ static bool compile_pipelines() {
         g_split = false;
     }
     if (g_split) std::fprintf(stderr, "[gpu] split tiles: a workgroup per two rows, lists per tile (%s)\n", g_split_why);
+    const bool split = g_split || (g_split_dense_batches && g_scale == 4);
+    if (split && !g_split) std::fprintf(stderr, "[gpu] split tiles for dense batches (Navi 10 Vulkan at 4x; PS2_GPU_STRIPS=0 turns it off)\n");
     g_upload_blocks = os::env("PS2_GPU_UPLOAD_BLOCKS") != "0" && (shader_text.empty() || shader_text.find("PS2_GPU_UPLOAD_BLOCKS") != std::string::npos);
     if (g_upload_blocks) std::fprintf(stderr, "[gpu] uploads in 8 x 8 squares (PS2_GPU_UPLOAD_BLOCKS=0 turns it off)\n");
     if (g_strips && !has_strips) {  // a shader from a file that cannot read lists per strip: back to lists per tile (no list is built yet)
@@ -5267,8 +5286,8 @@ static bool compile_pipelines() {
         set(has_texture_filter, "TEXTURE_FILTER", static_cast<double>(g_texture_filter));
         set(has_edges, "EDGE_CLAMP", edges ? 1.0 : 0.0);
         set(has_mip, "HAS_MIP", mip ? 1.0 : 0.0);
-        set(has_strips, "STRIPS", strips && !g_split ? 1.0 : 0.0);  // (the plain programs get false and TILE rows)
-        set(has_split, "SPLIT", strips && g_split ? 1.0 : 0.0);       // the strip programs of split tiles (PS2_GPU_STRIPS=2)
+        set(has_strips, "STRIPS", strips && !split ? 1.0 : 0.0);    // (the plain programs get false and TILE rows)
+        set(has_split, "SPLIT", strips && split ? 1.0 : 0.0);        // the strip programs of split tiles
         set(has_strips, "ROWS", strips ? 2.0 : static_cast<double>(tile));
         cd.compute.constantCount = count;
         cd.compute.constants = constants;
@@ -5297,7 +5316,7 @@ static bool compile_pipelines() {
     const auto release_module = [users, module]() {
         if (users->fetch_sub(1) == 1) wgpuShaderModuleRelease(module);
     };
-    const bool strips = g_strips || g_split;
+    const bool strips = g_strips || split;
     const auto build_mip = [make_pipeline, release_module, strips]() {
         const auto start = std::chrono::steady_clock::now();
         g_raster_mip = make_pipeline(kRaster, true);
@@ -5331,7 +5350,9 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::uint32_t prim = static_cast<std::uint32_t>(st.prim) & 7u;
     const Context &c = st.ctx[(attr >> 9) & 1u];
     SetupCache &cache = g_setup_cache;
+    const bool depth_effects = ps2::video_effects() != 0;
     if (cache.generation != g_setup_generation || cache.attr != attr || cache.clut != g_clut_slot
+        || depth_effects != ((cache.flags & 65536u) != 0)
         || (cache.waits && hw::live_ready_changed(cache.ready_seen))
         ) {
         cache.generation = g_setup_generation;
@@ -5339,7 +5360,7 @@ void draw(const State &st, const Vertex *v, int count) {
         cache.clut = g_clut_slot;
         cache.serial = ++g_setup_serials;
         const std::uint32_t *w = cache.setup;
-        cache.flags = make_setup(st, attr, cache.setup);
+        cache.flags = make_setup(st, attr, depth_effects, cache.setup);
         cache.route = g_live ? hw::live_route(cache.setup) : 0;
         cache.look = g_live ? hw::live_look() : -1;
         cache.waits = g_live && cache.route == 0 && hw::live_waits();
@@ -5364,7 +5385,6 @@ void draw(const State &st, const Vertex *v, int count) {
     const int scay0 = static_cast<int>(setup[11] & 0xFFFFu), scay1 = static_cast<int>(setup[11] >> 16);
     const auto sx = [&](const Vertex &p) { return (static_cast<float>(p.x) - static_cast<float>(ofx)) / 16.0f; };
     const auto sy = [&](const Vertex &p) { return (static_cast<float>(p.y) - static_cast<float>(ofy)) / 16.0f; };
-    const float samples = static_cast<float>(g_scale);
 
     std::uint32_t rec[kPrimWords] = {};
     int minx, miny, maxx, maxy;
@@ -5373,7 +5393,7 @@ void draw(const State &st, const Vertex *v, int count) {
         if (count < 3) return;
         // the corners, the edge rule and the box as vectors (setup.hpp; tests/draw_setup.cpp checks it against the scalar arithmetic)
         int box[4];
-        if (!prim_setup::triangle(rec, box, v, ofx, ofy, samples, setup[10], setup[11], fst, iip)) return;
+        if (!prim_setup::triangle(rec, box, v, ofx, ofy, g_scale, setup[10], setup[11], fst, iip)) return;
         minx = box[0];
         miny = box[1];
         maxx = box[2];
@@ -5576,7 +5596,9 @@ void draw(const State &st, const Vertex *v, int count) {
                 rec[1] |= kUpscaledSource;
         }
     }
-    if (ps2::video_effects() && (flags & 2u)) {
+    // The depth marks use this flag for blended 2D layers. A triangle with depth varying across it cannot be one.
+    if (depth_effects && (flags & 2u) && (attr & 0x40u) &&
+        ((rec[1] & kKindMask) != 0 || (v[0].z == v[1].z && v[0].z == v[2].z))) {
         int rect[4];
         if (texel_rect(setup, v, count, prim, fst, rect) && rendered(pages(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3])))
             rec[1] |= kRenderedSource;

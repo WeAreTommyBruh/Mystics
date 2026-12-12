@@ -43,6 +43,7 @@ bool any();  // PS2_TRACE_DRAWS is set: kick() looks at this flag instead of cal
 
 State g_state;
 std::uint32_t g_setup_generation = 0;
+static std::uint32_t g_ui_generation = 0;  // A repeated register write can still begin a new widescreen UI run.
 
 void serve_state(const void *payload);
 
@@ -711,6 +712,7 @@ void render_reset() {
     std::memset(&g_state, 0, sizeof g_state);
     std::memset(g_memory, 0, sizeof g_memory);
     ++g_setup_generation;
+    ++g_ui_generation;
     g_transfer = Transfer{};
     g_primitives = 0;
     raster::reset();
@@ -724,6 +726,7 @@ void soft_reset() {
     std::memset(&g_state, 0, sizeof g_state);
     std::memcpy(g_state.clut, clut, sizeof clut);
     ++g_setup_generation;
+    ++g_ui_generation;
 }
 
 void reset() {
@@ -1081,8 +1084,8 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     }
     // the run this primitive belongs to: a new one when registers other than a vertex's were written since the last 2D primitive
     using namespace wideui;
-    if (g_setup_generation != g_run_generation || g_run < 0) {
-        g_run_generation = g_setup_generation;
+    if (g_ui_generation != g_run_generation || g_run < 0) {
+        g_run_generation = g_ui_generation;
         // where it starts, in 16-pixel steps (the GS counts 16 to a pixel), and the size of its first primitive, in 2-pixel steps: a bar
         // that bobs by a pixel (Skill GET) is the same run, the 4-pixel border strip on top of a 14-pixel bar piece is another
         const std::uint64_t size = (static_cast<std::uint64_t>(((x1 - x0) >> 5) & 0x3FFu) << 10) | static_cast<std::uint64_t>(((y1 - y0) >> 5) & 0x3FFu);
@@ -1299,8 +1302,7 @@ static void draw_queue(State &s, int needed) {
         Vertex squeezed[3];
         std::uint64_t scissor = 0;
         if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed, scissor)) [[unlikely]] {
-            // drawn with the moved scissor; the drawing caches its setup by g_setup_generation, so the change is announced before and
-            // after (and the 16:9 UI's own run tracking is told these are not the game's register writes)
+            // Invalidate the renderer's setup around the temporary scissor. It belongs to the same widescreen UI run.
             Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
             const std::uint64_t game_scissor = c.scissor;
             c.scissor = scissor;
@@ -1311,7 +1313,6 @@ static void draw_queue(State &s, int needed) {
 #endif
             c.scissor = game_scissor;
             ++g_setup_generation;
-            wideui::g_run_generation = g_setup_generation;
         } else {
             if (cpu_raster()) raster::draw(s, s.queue, needed);
 #ifdef PS2_GPU
@@ -1396,7 +1397,14 @@ void write(std::uint32_t reg, std::uint64_t value) {
     State &s = g_state;
     ++g_writes[reg & 127u];
     constexpr std::uint64_t kVertexRegs = (1ull << 0x01) | (1ull << 0x02) | (1ull << 0x03) | (1ull << 0x04) | (1ull << 0x05) | (1ull << 0x0A) | (1ull << 0x0C) | (1ull << 0x0D);
-    if (reg >= 64 || !((kVertexRegs >> reg) & 1u)) ++g_setup_generation;
+    if (reg >= 64 || !((kVertexRegs >> reg) & 1u)) ++g_ui_generation;
+    // The setup cache checks primitive attributes and palette slot directly. The remaining setup registers invalidate it on change.
+    const auto set_draw_reg = [&](std::uint64_t &target) {
+        if (target != value) {
+            target = value;
+            ++g_setup_generation;
+        }
+    };
     if (gsseq()) [[unlikely]] {
         static std::uint64_t n = 0, start = std::strtoull(gsseq(), nullptr, 10);
         if (++n >= start && n < start + 100000) std::fprintf(stderr, "[gs] w %02X %016llX\n", reg, static_cast<unsigned long long>(value));
@@ -1417,20 +1425,21 @@ void write(std::uint32_t reg, std::uint64_t value) {
     case 0x05: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
                       static_cast<std::uint32_t>(value >> 32), static_cast<std::uint8_t>(s.fog >> 56), true); break;
     case 0x06: case 0x07:
-        s.ctx[reg - 6].tex0 = value;
+        set_draw_reg(s.ctx[reg - 6].tex0);
         load_clut(value);
         break;
-    case 0x08: case 0x09: s.ctx[reg - 8].clamp = value; break;
+    case 0x08: case 0x09: set_draw_reg(s.ctx[reg - 8].clamp); break;
     case 0x0A: s.fog = value; break;
     case 0x0C: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
                       static_cast<std::uint32_t>(value >> 32) & 0xFFFFFFu, static_cast<std::uint8_t>(value >> 56), false); break;
     case 0x0D: vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu,
                       static_cast<std::uint32_t>(value >> 32), static_cast<std::uint8_t>(s.fog >> 56), false); break;
-    case 0x14: case 0x15: s.ctx[reg - 0x14].tex1 = value; break;
+    case 0x14: case 0x15: set_draw_reg(s.ctx[reg - 0x14].tex1); break;
     case 0x16: case 0x17: {
         Context &c = s.ctx[reg - 0x16];
         const std::uint64_t mask = 0xFFFFFFE0'03F00000ull;
-        c.tex0 = (c.tex0 & ~mask) | (value & mask);
+        value = (c.tex0 & ~mask) | (value & mask);
+        set_draw_reg(c.tex0);
         load_clut(c.tex0);
         break;
     }
@@ -1439,31 +1448,31 @@ void write(std::uint32_t reg, std::uint64_t value) {
         // interlaced lines (Legaia 2: OFY 1936.0 / 1936.5), shakes on a PC screen, where both fields are shown in the same place, and
         // its 2D reads textures half a texel off. The half line is left out, so every field is drawn in the same place.
         if ((g_smode2 & 3u) == 3u && ps2::anti_blur()) value &= ~(8ull << 32);
-        s.ctx[reg - 0x18].xyoffset = value;
+        set_draw_reg(s.ctx[reg - 0x18].xyoffset);
         break;
     case 0x1A: s.prmodecont = value; break;
     case 0x1B: s.prmode = value; break;
     case 0x1C: s.texclut = value; break;
-    case 0x22: s.scanmsk = value; break;
-    case 0x34: case 0x35: s.ctx[reg - 0x34].miptbp1 = value; break;
-    case 0x36: case 0x37: s.ctx[reg - 0x36].miptbp2 = value; break;
-    case 0x3B: s.texa = value; break;
-    case 0x3D: s.fogcol = value; break;
+    case 0x22: set_draw_reg(s.scanmsk); break;
+    case 0x34: case 0x35: set_draw_reg(s.ctx[reg - 0x34].miptbp1); break;
+    case 0x36: case 0x37: set_draw_reg(s.ctx[reg - 0x36].miptbp2); break;
+    case 0x3B: set_draw_reg(s.texa); break;
+    case 0x3D: set_draw_reg(s.fogcol); break;
     case 0x3F:
 #ifdef PS2_GPU
         if (gpu_on()) gpu::texflush();
 #endif
         break;
-    case 0x40: case 0x41: s.ctx[reg - 0x40].scissor = value; break;
-    case 0x42: case 0x43: s.ctx[reg - 0x42].alpha = value; break;
+    case 0x40: case 0x41: set_draw_reg(s.ctx[reg - 0x40].scissor); break;
+    case 0x42: case 0x43: set_draw_reg(s.ctx[reg - 0x42].alpha); break;
     case 0x44: s.dimx = value; break;
     case 0x45: s.dthe = value; break;
-    case 0x46: s.colclamp = value; break;
-    case 0x47: case 0x48: s.ctx[reg - 0x47].test = value; break;
-    case 0x49: s.pabe = value; break;
-    case 0x4A: case 0x4B: s.ctx[reg - 0x4A].fba = value; break;
-    case 0x4C: case 0x4D: s.ctx[reg - 0x4C].frame = value; break;
-    case 0x4E: case 0x4F: s.ctx[reg - 0x4E].zbuf = value; break;
+    case 0x46: set_draw_reg(s.colclamp); break;
+    case 0x47: case 0x48: set_draw_reg(s.ctx[reg - 0x47].test); break;
+    case 0x49: set_draw_reg(s.pabe); break;
+    case 0x4A: case 0x4B: set_draw_reg(s.ctx[reg - 0x4A].fba); break;
+    case 0x4C: case 0x4D: set_draw_reg(s.ctx[reg - 0x4C].frame); break;
+    case 0x4E: case 0x4F: set_draw_reg(s.ctx[reg - 0x4E].zbuf); break;
     case 0x50: s.bitbltbuf = value; break;
     case 0x51: s.trxpos = value; break;
     case 0x52: s.trxreg = value; break;
@@ -1602,6 +1611,21 @@ void write_packed(std::uint32_t reg, const Reg128 &q) {
 // write_packed for each one, but one call for the run instead of one per qword. On the God of War ship (about 53,000 small triangles a
 // frame, nine qwords each) the calls, the trace check and the reloads around them took about 0.3 ms of the drawing thread a frame.
 void write_packed_run(const std::uint8_t *data, std::uint32_t count, std::uint64_t regs, std::uint32_t nreg, std::uint32_t reg) {
+    // Model packets commonly repeat ST, RGBA and XYZF2. Process each complete vertex without runtime register dispatch.
+    // A fragment that starts partway through a vertex still needs the ordinary register loop.
+    if (!gsseq() && nreg == 3 && reg == 0 && (regs & 0xFFFu) == 0x412u) {
+        while (count >= 3) {
+            Reg128 st, rgba, xyzf;
+            std::memcpy(&st, data, 16);
+            std::memcpy(&rgba, data + 16, 16);
+            std::memcpy(&xyzf, data + 32, 16);
+            packed_one(0x2, st);
+            packed_one(0x1, rgba);
+            packed_one(0x4, xyzf);
+            count -= 3;
+            data += 48;
+        }
+    }
     for (std::uint32_t k = 0; k < count; ++k) {
         Reg128 q;
         std::memcpy(&q, data + static_cast<std::size_t>(k) * 16, 16);
@@ -2705,6 +2729,7 @@ void render_state(ps2::state::Stream &s) {
     }
     s.pod(g_state);
     ++g_setup_generation;
+    ++g_ui_generation;
     s.pod(g_pmode);
     s.pod(g_smode1);
     s.pod(g_smode2);
