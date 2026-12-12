@@ -93,8 +93,30 @@ fi
 
 mkdir -p "$ROOT/analysis"
 progress 0.05 "Translating and compiling the game from your disc (10 to 30 minutes)"
+# --prepare: the port step's own stage lines become progress lines, so the launcher's bar moves during its 10 to 30 minutes
+# (it sat at 5 % until the end before). Rough shares of the time: compiling and the exploring runs are most of it.
+port_progress() {
+  local line k n
+  while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    [ $prepare = 1 ] || continue
+    case "$line" in
+      "== [1/6]"*) progress 0.06 "Reading the disc" ;;
+      "== [2/6]"*) progress 0.08 "Finding the game's program on the disc" ;;
+      "== [3/6]"*) progress 0.10 "Translating the game's machine code to C++" ;;
+      "== [4/6]"*) progress 0.14 "Compiling the game (the longest step)" ;;
+      "runtime: built"*) progress 0.30 "Compiling the game (the longest step)" ;;
+      "[port] testing round "*)
+        k=${line#"[port] testing round "}; k=${k%% *}; n=${line##* }
+        case "$k$n" in *[!0-9]*|"") ;; *) progress "$(awk -v k="$k" -v n="$n" 'BEGIN { printf "%.2f", 0.35 + 0.35 * (k - 1) / n }')" "Test-running the game to find all of its code (round $k)" ;; esac ;;
+      "[port] idle run"*) progress 0.72 "Test-running the title screen's demo" ;;
+      "== [5/6]"*) progress 0.76 "Translating the vector unit programs" ;;
+      "== [6/6]"*) progress 0.80 "Compiling the final game" ;;
+    esac
+  done
+}
 ( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
-  | tee "$ROOT/analysis/port-latest.log"
+  | port_progress | tee "$ROOT/analysis/port-latest.log"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 
 # Linux only: the same translation compiled for Windows with llvm-mingw. The toolchain and the Windows builds of SDL2 and
