@@ -1159,6 +1159,11 @@ void player_values(quickmenu::Values &v) {
     v.ultrawide = s.ultrawide;
     v.vsync = s.vsync;
     v.hints = s.hints;
+    {
+        int w = 0, h = 0;
+        window_pixels(w, h);
+        v.menu_size = s.menu_size > 0 ? std::to_string(s.menu_size) + "x" : "Auto (" + std::to_string(quickmenu::auto_menu_scale(h)) + "x)";
+    }
     v.button_icons = s.xbox_icons ? "Xbox" : "PlayStation";
     if (s.xbox_icons != s.xbox_icons_now) v.button_icons += " (next start)";
     v.volume = s.volume;
@@ -1348,6 +1353,10 @@ void player_command(quickmenu::Command c, int step) {
         break;
     case Command::button_icons:
         s.xbox_icons = !s.xbox_icons;  // the game uploads its icons once a scene: used from the next start
+        break;
+    case Command::menu_size:  // Auto, 1x ... 8x
+        s.menu_size = cycle(s.menu_size, quickmenu::kMaxMenuSize + 1);
+        quickmenu::set_menu_size(s.menu_size);
         break;
     case Command::button_hints:
         s.hints = !s.hints;
@@ -1569,6 +1578,7 @@ void open_menu(const char *why) {
     g_key_note.clear();
     g_new_names.clear();  // the game has written them by now
     g_menu.set_player(pcsettings::player_mode());
+    quickmenu::set_menu_size(pcsettings::current().menu_size);
     touch::release_all();  // a button held on the screen must not stay held behind the menu
     g_menu.open();
     g_menu.set_key_rows(keymap::kChangeableCount);
@@ -1754,7 +1764,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     using quickmenu::Command;
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
-                            c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
+                            c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
                             c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
                             c == Command::exp_multiplier)) {
@@ -1856,7 +1866,7 @@ void menu_command_now(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
-    case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
+    case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices:
         break;  // the settings menu's (player_command)
@@ -1940,6 +1950,18 @@ bool debug_number_event(const SDL_Event &e) {
     }
 }
 
+// Ctrl + the mouse wheel, Ctrl + plus / minus: the menu one size bigger or smaller (from the size it has now, so the first step out of
+// Auto is the next size up or down); Ctrl + 0 back to Auto. Kept in settings.ini as Display > Menu size.
+void resize_menu(int step) {
+    pcsettings::Settings &s = pcsettings::current();
+    int w = 0, h = 0;
+    window_pixels(w, h);
+    s.menu_size = step == 0 ? 0 : std::clamp(quickmenu::wanted_menu_scale(h) + step, 1, quickmenu::kMaxMenuSize);
+    quickmenu::set_menu_size(s.menu_size);
+    pcsettings::save();
+    menu_paint();
+}
+
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
 bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
@@ -1979,6 +2001,11 @@ bool menu_event(const SDL_Event &e) {
         if (!e.key.repeat && is_menu_key(k)) {
             close_menu("its key");
             return true;
+        }
+        if (SDL_GetModState() & KMOD_CTRL) {
+            if (k == SDL_SCANCODE_EQUALS || k == SDL_SCANCODE_KP_PLUS) { resize_menu(1); return true; }
+            if (k == SDL_SCANCODE_MINUS || k == SDL_SCANCODE_KP_MINUS) { resize_menu(-1); return true; }
+            if (k == SDL_SCANCODE_0 || k == SDL_SCANCODE_KP_0) { resize_menu(0); return true; }
         }
         switch (k) {
         case SDL_SCANCODE_UP: case SDL_SCANCODE_W: move(-1); break;
@@ -2059,7 +2086,8 @@ bool menu_event(const SDL_Event &e) {
         if (e.button.button == SDL_BUTTON_LEFT) g_menu_dragging = false;
         return true;
     case SDL_MOUSEWHEEL:
-        if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
+        if (e.wheel.y && (SDL_GetModState() & KMOD_CTRL)) resize_menu(e.wheel.y > 0 ? 1 : -1);
+        else if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
         return true;
     default: return false;
     }
@@ -2068,6 +2096,16 @@ bool menu_event(const SDL_Event &e) {
 void show_notice() {
     // Cross on the SETTINGS row under the game's title menu (the runtime draws it in the game's letters) opens the settings
     if (pcsettings::player_mode() && ps2::take_title_extra_open() && !g_menu.is_open()) open_menu("SETTINGS on the title screen");
+    // PS2_OPEN_MENU=seconds: the menu opens once that long after the start (screenshots of it in tests, where no key can be sent)
+    static const Uint32 open_at = [] {
+        const std::string v = ps2::os::env("PS2_OPEN_MENU");
+        return v.empty() ? 0u : static_cast<Uint32>(std::atof(v.c_str()) * 1000.0) + 1u;
+    }();
+    static bool opened = false;
+    if (open_at && !opened && SDL_GetTicks() >= open_at) {
+        opened = true;
+        if (!g_menu.is_open()) open_menu("PS2_OPEN_MENU");
+    }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
         g_notice_text = n.text;

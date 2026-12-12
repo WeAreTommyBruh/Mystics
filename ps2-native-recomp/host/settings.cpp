@@ -225,6 +225,7 @@ void load_settings() {
         else if (name == "vsync") g_settings.vsync = value != "off";
         else if (name == "button_hints") g_settings.hints = value == "on";
         else if (name == "button_icons") g_settings.xbox_icons = value == "xbox";
+        else if (name == "menu_size") g_settings.menu_size = value == "auto" ? 0 : std::clamp(std::atoi(value.c_str()), 0, 8);
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
                 if (value == keymap::look_word(i)) g_settings.look = i;
@@ -358,6 +359,7 @@ bool save() {
          << "vsync = " << (s.vsync ? "on" : "off") << "\n"
          << "button_hints = " << (s.hints ? "on" : "off") << "\n"
          << "button_icons = " << (s.xbox_icons ? "xbox" : "playstation") << "\n"
+         << "menu_size = " << (s.menu_size > 0 ? std::to_string(s.menu_size) : std::string("auto")) << "\n"
          << "filter = " << keymap::look_word(s.look) << "\n"
          << "update_channel = " << (s.dev_updates ? "dev" : "stable") << "\n"
          << "fsr = " << (s.fsr ? "on" : "off") << "\n"

@@ -30,7 +30,8 @@ enum class Command {
     name_edit,  // names page: the highlighted character's name is being typed (editing() is true from now on)
     debug_settings,  // the settings menu's entry that opens the debug and cheats page (host/cheats.hpp; the menu switches page by itself)
     debug_row,       // debug page: Enter on the highlighted line (debug_row() says which)
-    debug_side       // debug page: left or right on the highlighted line
+    debug_side,      // debug page: left or right on the highlighted line
+    menu_size        // Display > Menu size: Auto or one font pixel as 1 to 8 window pixels (set_menu_size)
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -72,6 +73,7 @@ struct Values {
     bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
+    std::string menu_size;  // "Auto (3x)" or "4x"
 };
 
 // The panel: straight (not premultiplied) RGBA, one std::uint32_t per pixel with red in the low byte, placed at x, y in window pixels.
@@ -150,6 +152,15 @@ private:
     void place(Picture &out, int window_width, int window_height, int title_height);
     std::vector<int> row_tops_;  // the player pages: each entry's top in window pixels (section headings make the rows uneven); empty elsewhere
 };
+
+// The menu's size: 0 picks one from the window's height (auto_menu_scale), 1 to 8 one font pixel as that many window pixels. A page
+// that would not fit in the window is drawn smaller whatever is asked.
+constexpr int kMaxMenuSize = 8;
+void set_menu_size(int size);
+int menu_size();
+int auto_menu_scale(int window_height);
+// the size a font pixel has now in a window this high (the setting, else the automatic one)
+int wanted_menu_scale(int window_height);
 
 // One line of the menu's own 5 x 8 font into a picture, each font pixel `scale` x `scale` window pixels (the touch controls' labels)
 void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba);

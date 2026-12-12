@@ -120,7 +120,7 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::update_settings,
 #endif
                                        Command::debug_settings, Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::menu_size, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::real_time_lighting, Command::ambient_occlusion,
                                          Command::depth_of_field, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
@@ -258,6 +258,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::vsync: return {"VSync", v.vsync ? "On" : "Off"};
     case Command::button_hints: return {"Button hints", v.hints ? "On" : "Off"};
     case Command::button_icons: return {"Button icons", v.button_icons};
+    case Command::menu_size: return {"Menu size", v.menu_size};
     case Command::renderer: return {"Renderer", v.renderer};
     case Command::anti_blur: return {"Anti-blur", v.anti_blur ? "On" : "Off"};
     case Command::look: return {"Screen filtering", v.look};
@@ -356,11 +357,21 @@ bool Menu::back() {
     return true;
 }
 
-// One font pixel in window pixels: the size of a small tool window (2 on a 1080-line screen, 4 on a 2160-line one), smaller only
-// where the page would not fit
+namespace {
+int g_menu_size = 0;  // set_menu_size
+}
+
+void set_menu_size(int size) { g_menu_size = std::clamp(size, 0, kMaxMenuSize); }
+int menu_size() { return g_menu_size; }
+// One font pixel as about 1/360 of the window's height: 2 at 720 lines, 3 at 1080 (also a window a little shorter than the screen: it
+// rounds, where the old height / 540 fell to 1 below 1080 lines and the menu was tiny), 4 at 1440, 6 at 2160.
+int auto_menu_scale(int window_height) { return std::clamp(static_cast<int>(std::lround(window_height / 360.0)), 1, kMaxMenuSize); }
+int wanted_menu_scale(int window_height) { return g_menu_size > 0 ? g_menu_size : auto_menu_scale(window_height); }
+
+// One font pixel in window pixels: the size asked (Menu size, or the automatic one), smaller only where the page would not fit
 int menu_scale(int window_width, int window_height, int units_w, int units_h) {
-    const int want = std::clamp(window_height / 540, 1, 4);
-    return std::clamp(std::min({want, window_height * 19 / 20 / units_h, window_width * 19 / 20 / units_w}), 1, 8);
+    const int want = wanted_menu_scale(window_height);
+    return std::clamp(std::min({want, window_height * 19 / 20 / units_h, window_width * 19 / 20 / units_w}), 1, kMaxMenuSize);
 }
 
 void Menu::place(Picture &out, int window_width, int window_height, int title_height) {
@@ -482,7 +493,7 @@ Command Menu::side() const {
     switch (c) {
     case Command::look: case Command::scale: case Command::sharp_2d: case Command::fullscreen: case Command::resolution: case Command::aspect:
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
-    case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
+    case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::ambient_occlusion: case Command::depth_of_field: case Command::real_time_lighting:
     case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices: return c;
     default: return Command::none;

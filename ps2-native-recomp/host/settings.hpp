@@ -84,6 +84,7 @@ struct Settings {
     int texture_filter_now = 0;
     int sharp_2d = 1;        // 0 soft, 1 sharp, 2 sharpest, 3 bilinear
     int volume = 10;         // 0 to 10
+    int menu_size = 0;       // Display > Menu size: 0 automatic (from the window's height), 1 to 8 (quickmenu::set_menu_size)
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
     int renderer_now = kRendererAuto;  // the one this run started with (not written)
