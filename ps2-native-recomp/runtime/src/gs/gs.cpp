@@ -2510,12 +2510,16 @@ std::uint32_t g_present_frame = 0;
 std::uint32_t present_frame() { return g_present_frame; }
 
 void post_present() {
+    static const std::uint32_t max_pending = [] {
+        const char *setting = std::getenv("PS2_PRESENT_BACKLOG");
+        return static_cast<std::uint32_t>(setting ? std::clamp(std::atoi(setting), 0, 6) : 2);
+    }();
     const DisplayRegs regs = display_regs();
     queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
     ++g_posted_presents;
     queue::stats_vblank(static_cast<std::uint32_t>(frame_count()), g_posted_presents - g_presented.load(), kernel::pace_pictures(),
                         kernel::pace_refreshes());   // PS2_WAIT_STATS only
-    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
+    for (std::uint32_t done = g_presented.load(); g_posted_presents - done > max_pending; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
 }
 
 // Speed-up, a frame the screen does not get: a present message marked depth only (arg1 1), so the drawing thread keeps the frame's
