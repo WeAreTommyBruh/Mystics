@@ -51,7 +51,7 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Button icons** under **Settings > Display** shows Xbox buttons in the game: the face-button icons become A, B, X and Y, the L1/R1 badges become LB/RB, the camp's SELECT badge becomes VIEW, and menu, story and minigame text names VIEW, MENU, LB, RB, LT, RT and A instead of SELECT, START, L1, R1, L2, R2 and X. It takes effect the next time the game starts.
 
-**Menu size** under **Settings > Display** sets how big the settings menu is drawn: Auto (the default) sizes it from the window's height, or pick 1x to 8x. While the menu is open, Ctrl + mouse wheel or Ctrl + plus / minus makes it bigger or smaller, and Ctrl + 0 goes back to Auto. A size too big for the window is drawn as big as fits.
+**Menu size** under **Settings > Display** sets how big the settings menu is drawn: Auto (the default) sizes it from the window's height. To resize it, drag the grip in the menu's bottom-right corner, use Ctrl + mouse wheel or Ctrl + plus / minus (quarter steps), or change the entry; Ctrl + 0 goes back to Auto. The menu never grows past what fits in the window. The size is saved.
 
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 

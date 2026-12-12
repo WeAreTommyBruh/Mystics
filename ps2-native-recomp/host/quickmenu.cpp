@@ -358,30 +358,83 @@ bool Menu::back() {
 }
 
 namespace {
-int g_menu_size = 0;  // set_menu_size
+double g_menu_size = 0.0;  // set_menu_size
+// the last menu_scale: the size drawn (whole), the size shown (it times g_shrink), and the largest size that fitted
+int g_drawn_scale = 1;
+double g_shrink = 1.0, g_shown_scale = 1.0, g_largest_scale = kMaxMenuSize;
 }
 
-void set_menu_size(int size) { g_menu_size = std::clamp(size, 0, kMaxMenuSize); }
-int menu_size() { return g_menu_size; }
-// One font pixel as about 1/360 of the window's height: 2 at 720 lines, 3 at 1080 (also a window a little shorter than the screen: it
-// rounds, where the old height / 540 fell to 1 below 1080 lines and the menu was tiny), 4 at 1440, 6 at 2160.
-int auto_menu_scale(int window_height) { return std::clamp(static_cast<int>(std::lround(window_height / 360.0)), 1, kMaxMenuSize); }
-int wanted_menu_scale(int window_height) { return g_menu_size > 0 ? g_menu_size : auto_menu_scale(window_height); }
+void set_menu_size(double size) { g_menu_size = size <= 0.0 ? 0.0 : std::clamp(size, 1.0, static_cast<double>(kMaxMenuSize)); }
+double menu_size() { return g_menu_size; }
+// One font pixel as 1/360 of the window's height: 2 at 720 lines, 3 at 1080, 4 at 1440, 6 at 2160 (the old height / 540 in whole steps
+// fell to 1 below 1080 lines, a windowed 1080p game's case, and the menu was tiny)
+double auto_menu_scale(int window_height) { return std::clamp(window_height / 360.0, 1.0, static_cast<double>(kMaxMenuSize)); }
+double wanted_menu_scale(int window_height) { return g_menu_size > 0.0 ? g_menu_size : auto_menu_scale(window_height); }
+double shown_menu_scale() { return g_shown_scale; }
+double largest_menu_scale() { return g_largest_scale; }
 
-// One font pixel in window pixels: the size asked (Menu size, or the automatic one), smaller only where the page would not fit
+// One font pixel in window pixels, whole: the size asked (Menu size, or the automatic one), smaller only where the page would not fit.
+// A size between two whole ones is drawn at the next whole size and scaled down afterwards (Menu::draw, by g_shrink).
 int menu_scale(int window_width, int window_height, int units_w, int units_h) {
-    const int want = wanted_menu_scale(window_height);
-    return std::clamp(std::min({want, window_height * 19 / 20 / units_h, window_width * 19 / 20 / units_w}), 1, kMaxMenuSize);
+    const double fit = std::min(window_height * 0.95 / std::max(units_h, 1), window_width * 0.95 / std::max(units_w, 1));
+    g_largest_scale = std::clamp(fit, 1.0, static_cast<double>(kMaxMenuSize));
+    const double shown = std::clamp(std::min(wanted_menu_scale(window_height), fit), 1.0, static_cast<double>(kMaxMenuSize));
+    g_drawn_scale = static_cast<int>(std::ceil(shown - 0.001));
+    g_shrink = shown / g_drawn_scale;
+    g_shown_scale = shown;
+    return g_drawn_scale;
 }
+
+namespace {
+// The picture made smaller by `k` (0.5 < k < 1): each new pixel the mean of the old ones it covers, weighed by how much of each
+// (straight alpha: the colours weighed by their alpha too, so the see-through edge does not darken)
+void shrink_picture(Picture &p, double k) {
+    const int w = std::max(1, static_cast<int>(std::lround(p.width * k))), h = std::max(1, static_cast<int>(std::lround(p.height * k)));
+    const double sx = static_cast<double>(p.width) / w, sy = static_cast<double>(p.height) / h;
+    std::vector<std::uint32_t> out(static_cast<std::size_t>(w) * h);
+    for (int y = 0; y < h; ++y) {
+        const double y0 = y * sy, y1 = y0 + sy;
+        for (int x = 0; x < w; ++x) {
+            const double x0 = x * sx, x1 = x0 + sx;
+            double r = 0, g = 0, b = 0, a = 0, area = 0;
+            for (int j = static_cast<int>(y0); j < std::min(p.height, static_cast<int>(std::ceil(y1))); ++j) {
+                const double wy = std::min(y1, j + 1.0) - std::max(y0, static_cast<double>(j));
+                for (int i = static_cast<int>(x0); i < std::min(p.width, static_cast<int>(std::ceil(x1))); ++i) {
+                    const double wgt = wy * (std::min(x1, i + 1.0) - std::max(x0, static_cast<double>(i)));
+                    const std::uint32_t c = p.rgba[static_cast<std::size_t>(j) * p.width + i];
+                    const double ca = (c >> 24) * wgt;
+                    r += (c & 0xFFu) * ca;
+                    g += ((c >> 8) & 0xFFu) * ca;
+                    b += ((c >> 16) & 0xFFu) * ca;
+                    a += ca;
+                    area += wgt;
+                }
+            }
+            std::uint32_t px = 0;
+            if (a > 0) {
+                const auto ch = [&](double v) { return static_cast<std::uint32_t>(std::clamp(std::lround(v / a), 0L, 255L)); };
+                const auto al = static_cast<std::uint32_t>(std::clamp(std::lround(a / std::max(area, 1e-9)), 0L, 255L));
+                px = ch(r) | ch(g) << 8 | ch(b) << 16 | al << 24;
+            }
+            out[static_cast<std::size_t>(y) * w + x] = px;
+        }
+    }
+    p.rgba.swap(out);
+    p.width = w;
+    p.height = h;
+}
+}  // namespace
 
 void Menu::place(Picture &out, int window_width, int window_height, int title_height) {
+    // the size the page will have on the screen (Menu::draw scales it down by g_shrink after this)
+    const int shown_w = static_cast<int>(std::lround(out.width * g_shrink)), shown_h = static_cast<int>(std::lround(out.height * g_shrink));
     if (!placed_) {
-        pos_x_ = (window_width - out.width) / 2;
-        pos_y_ = (window_height - out.height) / 2;
+        pos_x_ = (window_width - shown_w) / 2;
+        pos_y_ = (window_height - shown_h) / 2;
         placed_ = true;
     }
-    pos_x_ = std::clamp(pos_x_, 0, std::max(0, window_width - out.width));
-    pos_y_ = std::clamp(pos_y_, 0, std::max(0, window_height - out.height));
+    pos_x_ = std::clamp(pos_x_, 0, std::max(0, window_width - shown_w));
+    pos_y_ = std::clamp(pos_y_, 0, std::max(0, window_height - shown_h));
     out.x = pos_x_;
     out.y = pos_y_;
     title_x_ = out.x;
@@ -501,6 +554,7 @@ Command Menu::side() const {
 }
 
 bool Menu::select_at(int x, int y) {
+    unscale(x, y);
     if (page_ == Page::keys) {
         if (capturing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
         int now = -1;
@@ -602,6 +656,32 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
 }
 
 void Menu::draw(int window_width, int window_height, const Values &values, Picture &out) {
+    g_shrink = 1.0;
+    draw_page(window_width, window_height, values, out);
+    const double shrink = g_shrink;
+    // the resize grip: three short diagonal lines in the bottom right corner, in the drawn size
+    {
+        const Theme &t = player_ ? kPlayerTheme : kDevTheme;
+        Canvas c{out};
+        const int s = g_drawn_scale, edge = 2 * s;
+        // squares along three diagonals: the n-th holds 2n of them, from the right edge up to the bottom edge
+        for (int line = 1; line <= 3; ++line)
+            for (int i = 0; i < 2 * line; ++i)
+                c.fill(out.width - edge - s - i * s, out.height - edge - s - (2 * line - 1 - i) * s, s, s, t.dim);
+    }
+    if (shrink < 0.999) {
+        shrink_picture(out, shrink);
+        out.x = pos_x_;
+        out.y = pos_y_;
+    }
+    shrink_ = shrink;
+    // the grip's square on the screen: the corner, about 8 font pixels across (at least 16 window pixels)
+    grip_size_ = std::max(16, static_cast<int>(std::lround(8 * g_drawn_scale * shrink)));
+    grip_x_ = out.x + out.width - grip_size_;
+    grip_y_ = out.y + out.height - grip_size_;
+}
+
+void Menu::draw_page(int window_width, int window_height, const Values &values, Picture &out) {
     if (page_ == Page::keys) {
         draw_keys(window_width, window_height, values, out);
         return;

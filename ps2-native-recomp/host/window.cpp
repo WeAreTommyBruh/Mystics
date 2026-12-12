@@ -157,6 +157,8 @@ std::atomic<bool> g_menu_parked{false};          // the emulation thread is wait
 std::atomic<Uint32> g_game_shown_ticks{0};        // when the game last sent a picture (it carries the panel: no extra present needed)
 bool g_threads = false;                           // the game runs on its own thread (run_window)
 bool g_menu_dragging = false;                     // the left button went down on the menu's title and is still down
+bool g_menu_resizing = false;                     // the left button went down on the menu's resize grip and is still down
+bool g_sizer_cursor = false;                      // the pointer shows the resize arrows (over the grip, or resizing)
 int g_drag_x = 0, g_drag_y = 0;                   // where the pointer was, in window pixels
 std::string g_key_note;  // the keys page's message line: what the last change did
 // the names page: the name being typed, and names written since the menu opened (the game writes them at its next vertical blank,
@@ -1162,7 +1164,9 @@ void player_values(quickmenu::Values &v) {
     {
         int w = 0, h = 0;
         window_pixels(w, h);
-        v.menu_size = s.menu_size > 0 ? std::to_string(s.menu_size) + "x" : "Auto (" + std::to_string(quickmenu::auto_menu_scale(h)) + "x)";
+        (void)w;
+        const double shown = quickmenu::shown_menu_scale();
+        v.menu_size = s.menu_size > 0 ? pcsettings::menu_size_text(shown) + "x" : "Auto (" + pcsettings::menu_size_text(std::round(shown * 4) / 4) + "x)";
     }
     v.button_icons = s.xbox_icons ? "Xbox" : "PlayStation";
     if (s.xbox_icons != s.xbox_icons_now) v.button_icons += " (next start)";
@@ -1354,10 +1358,13 @@ void player_command(quickmenu::Command c, int step) {
     case Command::button_icons:
         s.xbox_icons = !s.xbox_icons;  // the game uploads its icons once a scene: used from the next start
         break;
-    case Command::menu_size:  // Auto, 1x ... 8x
-        s.menu_size = cycle(s.menu_size, quickmenu::kMaxMenuSize + 1);
+    case Command::menu_size: {  // quarter steps from the size shown, up to the largest that fits; past that, back to Auto
+        const double now = std::round(quickmenu::shown_menu_scale() * 4) / 4, largest = std::floor(quickmenu::largest_menu_scale() * 4) / 4;
+        if (step > 0) s.menu_size = now + 0.25 > largest + 0.001 ? 0.0 : now + 0.25;
+        else s.menu_size = s.menu_size <= 0.0 ? largest : std::max(1.0, now - 0.25);
         quickmenu::set_menu_size(s.menu_size);
         break;
+    }
     case Command::button_hints:
         s.hints = !s.hints;
         g_touch_picture.width = 0;  // painted again (touch_paint)
@@ -1583,6 +1590,8 @@ void open_menu(const char *why) {
     g_menu.open();
     g_menu.set_key_rows(keymap::kChangeableCount);
     g_menu_dragging = false;
+    g_menu_resizing = false;
+    if (g_sizer_cursor) SDL_SetCursor(SDL_GetDefaultCursor()), g_sizer_cursor = false;
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
     SDL_ShowCursor(SDL_ENABLE);
@@ -1603,6 +1612,8 @@ void close_menu(const char *why) {
     SDL_ShowCursor(SDL_DISABLE);
     apply_mouse_mode();
     g_menu_dragging = false;
+    g_menu_resizing = false;
+    if (g_sizer_cursor) SDL_SetCursor(SDL_GetDefaultCursor()), g_sizer_cursor = false;
     std::fprintf(stderr, "[menu] the quick menu closes (%s) after %.1f s\n", why, (SDL_GetTicks() - g_menu_opened_ticks) / 1000.0);
 }
 
@@ -1954,12 +1965,25 @@ bool debug_number_event(const SDL_Event &e) {
 // Auto is the next size up or down); Ctrl + 0 back to Auto. Kept in settings.ini as Display > Menu size.
 void resize_menu(int step) {
     pcsettings::Settings &s = pcsettings::current();
-    int w = 0, h = 0;
-    window_pixels(w, h);
-    s.menu_size = step == 0 ? 0 : std::clamp(quickmenu::wanted_menu_scale(h) + step, 1, quickmenu::kMaxMenuSize);
+    // a quarter step from the size shown (not the one asked, which can be past what fits and would change nothing), at most what fits
+    const double now = std::round(quickmenu::shown_menu_scale() * 4) / 4;
+    s.menu_size = step == 0 ? 0.0 : std::clamp(now + 0.25 * step, 1.0, std::max(1.0, std::floor(quickmenu::largest_menu_scale() * 4) / 4));
     quickmenu::set_menu_size(s.menu_size);
     pcsettings::save();
     menu_paint();
+}
+
+// The grip in the menu's bottom right corner, dragged: the menu's size follows the pointer's distance from its top left corner
+double g_resize_from = 1.0;  // the size shown when the drag began
+int g_resize_d0 = 1;         // the pointer's distance (x + y) from the menu's corner then
+
+void menu_cursor(int x, int y) {
+    static SDL_Cursor *sizer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_SIZENWSE);
+    const bool want = g_menu_resizing || (g_menu.is_open() && g_menu.on_grip(x, y));
+    if (want != g_sizer_cursor && sizer) {
+        SDL_SetCursor(want ? sizer : SDL_GetDefaultCursor());
+        g_sizer_cursor = want;
+    }
 }
 
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
@@ -2060,6 +2084,23 @@ bool menu_event(const SDL_Event &e) {
         }
         return true;
     case SDL_MOUSEMOTION:
+        if (g_menu_resizing) {
+            int x = 0, y = 0;
+            pointer_pixels(x, y);
+            const int d = std::max(1, (x - g_menu.left()) + (y - g_menu.top()));
+            const double size = std::clamp(std::round(g_resize_from * d / g_resize_d0 * 20) / 20, 1.0, static_cast<double>(quickmenu::kMaxMenuSize));
+            if (std::fabs(size - quickmenu::menu_size()) > 0.001) {
+                pcsettings::current().menu_size = size;
+                quickmenu::set_menu_size(size);
+                menu_paint();
+            }
+            return true;
+        }
+        {
+            int x = 0, y = 0;
+            pointer_pixels(x, y);
+            menu_cursor(x, y);
+        }
         if (g_menu_dragging) {  // the title is held: the menu follows the pointer
             int x = 0, y = 0;
             pointer_pixels(x, y);
@@ -2075,7 +2116,11 @@ bool menu_event(const SDL_Event &e) {
         if (e.button.button == SDL_BUTTON_LEFT) {
             int x = 0, y = 0;
             pointer_pixels(x, y);
-            if (g_menu.on_title(x, y)) {
+            if (g_menu.on_grip(x, y)) {
+                g_menu_resizing = true;
+                g_resize_from = quickmenu::shown_menu_scale();
+                g_resize_d0 = std::max(1, (x - g_menu.left()) + (y - g_menu.top()));
+            } else if (g_menu.on_title(x, y)) {
                 g_menu_dragging = true;
                 g_drag_x = x;
                 g_drag_y = y;
@@ -2083,7 +2128,17 @@ bool menu_event(const SDL_Event &e) {
         } else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
         return true;
     case SDL_MOUSEBUTTONUP:
-        if (e.button.button == SDL_BUTTON_LEFT) g_menu_dragging = false;
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            g_menu_dragging = false;
+            if (g_menu_resizing) {
+                g_menu_resizing = false;
+                // kept at what was shown (a drag past what fits stops there)
+                pcsettings::current().menu_size = std::round(quickmenu::shown_menu_scale() * 20) / 20;
+                quickmenu::set_menu_size(pcsettings::current().menu_size);
+                pcsettings::save();
+                menu_paint();
+            }
+        }
         return true;
     case SDL_MOUSEWHEEL:
         if (e.wheel.y && (SDL_GetModState() & KMOD_CTRL)) resize_menu(e.wheel.y > 0 ? 1 : -1);

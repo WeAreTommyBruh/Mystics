@@ -6,6 +6,7 @@
 // window lays over the game's picture: the WebGPU present pass (runtime/src/gs/gpu/overlay.hpp) or the SDL renderer. The game itself,
 // its saved pictures and its save states never see it.
 
+#include <cmath>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -31,7 +32,7 @@ enum class Command {
     debug_settings,  // the settings menu's entry that opens the debug and cheats page (host/cheats.hpp; the menu switches page by itself)
     debug_row,       // debug page: Enter on the highlighted line (debug_row() says which)
     debug_side,      // debug page: left or right on the highlighted line
-    menu_size        // Display > Menu size: Auto or one font pixel as 1 to 8 window pixels (set_menu_size)
+    menu_size        // Display > Menu size: Auto, or one font pixel as 1 to 8 window pixels in steps of 0.25 (set_menu_size)
 };
 
 // What the entries show; the window fills it in before each drawing.
@@ -73,7 +74,7 @@ struct Values {
     bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
-    std::string menu_size;  // "Auto (3x)" or "4x"
+    std::string menu_size;  // "Auto (2.6x)" or "3.25x"
 };
 
 // The panel: straight (not premultiplied) RGBA, one std::uint32_t per pixel with red in the low byte, placed at x, y in window pixels.
@@ -93,7 +94,14 @@ public:
     bool quit_armed() const { return quit_armed_; }
     bool select_at(int x, int y);
     // the menu is a small window over the running game: the pointer on its title drags it (positions in window pixels)
-    bool on_title(int x, int y) const { return x >= title_x_ && x < title_x_ + title_w_ && y >= title_y_ && y < title_y_ + title_h_; }
+    bool on_title(int x, int y) const {
+        unscale(x, y);
+        return x >= title_x_ && x < title_x_ + title_w_ && y >= title_y_ && y < title_y_ + title_h_;
+    }
+    // the grip in the bottom right corner: dragged, it resizes the menu (positions in window pixels)
+    bool on_grip(int x, int y) const { return x >= grip_x_ && x < grip_x_ + grip_size_ && y >= grip_y_ && y < grip_y_ + grip_size_; }
+    int left() const { return pos_x_; }
+    int top() const { return pos_y_; }
     void drag_by(int dx, int dy) { pos_x_ += dx; pos_y_ += dy; }
     // --- the keys page (Change keys): the same panel, one line per button ---
     bool on_keys_page() const { return page_ == Page::keys; }
@@ -142,6 +150,16 @@ private:
     void draw_player(int window_width, int window_height, const Values &values, Picture &out);
     void draw_names(int window_width, int window_height, const Values &values, Picture &out);
     void draw_debug(int window_width, int window_height, const Values &values, Picture &out);
+    void draw_page(int window_width, int window_height, const Values &values, Picture &out);
+    // A size between two whole ones: the page is drawn at the next whole size and scaled down by `shrink_` (1: not scaled). Pointer
+    // positions are taken back to the unscaled page's (unscale) for the hit tests, which know the page as it was drawn.
+    double shrink_ = 1.0;
+    int grip_x_ = 0, grip_y_ = 0, grip_size_ = 0;
+    void unscale(int &x, int &y) const {
+        if (shrink_ >= 0.999) return;
+        x = pos_x_ + static_cast<int>(std::floor((x - pos_x_) / shrink_));
+        y = pos_y_ + static_cast<int>(std::floor((y - pos_y_) / shrink_));
+    }
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;
@@ -156,11 +174,14 @@ private:
 // The menu's size: 0 picks one from the window's height (auto_menu_scale), 1 to 8 one font pixel as that many window pixels. A page
 // that would not fit in the window is drawn smaller whatever is asked.
 constexpr int kMaxMenuSize = 8;
-void set_menu_size(int size);
-int menu_size();
-int auto_menu_scale(int window_height);
+void set_menu_size(double size);
+double menu_size();
+double auto_menu_scale(int window_height);
 // the size a font pixel has now in a window this high (the setting, else the automatic one)
-int wanted_menu_scale(int window_height);
+double wanted_menu_scale(int window_height);
+// the size the last drawing of the menu had (after it was made to fit the window), and the largest that fits there
+double shown_menu_scale();
+double largest_menu_scale();
 
 // One line of the menu's own 5 x 8 font into a picture, each font pixel `scale` x `scale` window pixels (the touch controls' labels)
 void draw_text(Picture &picture, int x, int y, int scale, const std::string &line, std::uint32_t rgba);
