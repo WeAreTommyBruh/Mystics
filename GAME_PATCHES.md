@@ -158,7 +158,9 @@ and flicker): Legaia 2's glow pass copies the picture at half size to `0x3140` a
 which marked every pixel as an overlay. A blended 2D piece whose texture the GS drew (`kRenderedSource`) now leaves the marks alone, and
 the depth tracking skips drawings whose alpha test (ATST NEVER, AFAIL not ZB_ONLY) drops every depth write. Lighting on hair under the
 translucent arts list: that panel is untextured triangles in screen coordinates whose alpha test drops the depth write, so it kept the
-hair's depth; an upright, level-depth FST triangle now counts as 2D for the marks.
+hair's depth; an upright, level-depth FST triangle now counts as 2D for the marks. Boxes around world-map pointers and arrows: those
+sprites blend with alpha and never write depth, so their see-through texels (alpha 0, the scene unchanged) were marked too and the
+effects skipped the whole rectangle; a blended pixel that comes out unchanged now leaves the marks alone.
 
 Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not

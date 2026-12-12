@@ -1454,6 +1454,9 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
 
     if (write_fb) {
         let colclamp = has(s, F_COLCLAMP);
+        // A blended pixel that comes out as it was (the see-through texels of a UI sprite: alpha 0 blends back to the scene) leaves
+        // `marks` alone: else the whole rectangle of a world-map pointer or arrow counted as UI and the depth effects left a box there.
+        var unchanged = false;
         if (has(s, F_ABE) && (!has(s, F_PABE) || (a & 0x80) != 0)) {
             if (!have_dst) {
                 dst = read_frame(s, fl, k);
@@ -1495,6 +1498,8 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             } else {
                 o = o & vec3<i32>(0xFF);
             }
+            let moved = abs(o - cd);
+            unchanged = max(moved.x, max(moved.y, moved.z)) <= 1;
             r = o.x;
             g = o.y;
             b = o.z;
@@ -1525,7 +1530,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             let exclude = layered_surface || piece_2d || !zte || mode(s, 8u, 2u) == 1u;
             let screen_effect = piece_2d && rendered_source && has(s, F_ABE) && !write_z;
             // A colour-only draw can cover the layer without supplying a new depth.
-            if ((exclude || write_z) && was != exclude && !screen_effect) {
+            if ((exclude || write_z) && was != exclude && !screen_effect && !(unchanged && !write_z)) {
                 atomicXor(&marks[i >> 5u], bit);
             }
         }
