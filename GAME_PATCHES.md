@@ -153,7 +153,12 @@ precision); a dark offset ring around characters came from treating any nearer n
 in front and no longer darkens). Doubled shading in battles (2026-12-12): battles draw 3D straight into the two shown frames, which
 share one Z buffer, so at a present the depth was the next frame's, one frame ahead of the picture. Each present now keeps the depth in one
 of two slots under the frame it was drawn with, and a picture is shaded with its own frame's depth (`g_depth_slots` in `gpu.cpp`); scenes
-drawn into `0x3140` and copied keep the depth taken at the present.
+drawn into `0x3140` and copied keep the depth taken at the present. Effects gone for seconds at a time (2026-12-12; the owner saw them "appear 5 s late"
+and flicker): Legaia 2's glow pass copies the picture at half size to `0x3140` and blends it back over the whole screen as a sprite,
+which marked every pixel as an overlay. A blended 2D piece whose texture the GS drew (`kRenderedSource`) now leaves the marks alone, and
+the depth tracking skips drawings whose alpha test (ATST NEVER, AFAIL not ZB_ONLY) drops every depth write. Lighting on hair under the
+translucent arts list: that panel is untextured triangles in screen coordinates whose alpha test drops the depth write, so it kept the
+hair's depth; an upright, level-depth FST triangle now counts as 2D for the marks.
 
 Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not

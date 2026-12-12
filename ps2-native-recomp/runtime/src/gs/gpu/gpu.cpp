@@ -64,6 +64,10 @@ static_assert(kPrimWords == tiles::kPrimWords, "the tile lists (tiles.cpp) read 
 // word 1 of a shape: its kind (0 triangle, 1 sprite, 2 line, 3 point) in the low byte, and kUpscaledSource when its texture is an
 // upscaled picture the GS drew (gs.wgsl reads both)
 constexpr std::uint32_t kKindMask = 0xFFu, kUpscaledSource = 0x100u, kFilterTexture = 0x200u;
+// kRenderedSource (video effects only, any scale): the texture is a picture the GS drew. A blended 2D piece reading one is a screen
+// effect over the scene (Legaia 2's glow: the picture at half size in 0x3140, blended back over the whole screen), not an overlay,
+// and leaves `marks` as they are (gs.wgsl).
+constexpr std::uint32_t kRenderedSource = 0x400u;
 static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read the shape records");
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
@@ -4521,7 +4525,10 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, std::uint32_t *w) 
     if ((st.texa >> 15) & 1u) flags |= 32768u;
     if (ps2::video_effects()) flags |= 65536u;  // mark 2D and 3D pixels in g_marks
     const std::uint32_t zpsm = 0x30u | (static_cast<std::uint32_t>(c.zbuf >> 24) & 0xFu);
-    if (((c.test >> 16) & 1u) && !((c.zbuf >> 32) & 1u)) {  // depth test and depth writes: a 3D drawing (for video_effects)
+    // An alpha test that always fails keeps the depth only with AFAIL ZB_ONLY (2): Legaia 2's glow pass draws into 0x3140 with the
+    // depth test on but ATST NEVER / FB_ONLY, and is not where the 3D went.
+    const bool alpha_drops_depth = (c.test & 1u) && ((c.test >> 1) & 7u) == 0u && ((c.test >> 12) & 3u) != 2u;
+    if (((c.test >> 16) & 1u) && !((c.zbuf >> 32) & 1u) && !alpha_drops_depth) {  // depth test and depth writes: a 3D drawing (for video_effects)
         g_depth_zbp.store((static_cast<std::uint32_t>(c.zbuf) & 0x1FFu) * 32u, std::memory_order_relaxed);
         g_depth_zpsm.store(zpsm, std::memory_order_relaxed);
         g_depth_fbp.store((static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u, std::memory_order_relaxed);
@@ -5569,14 +5576,20 @@ void draw(const State &st, const Vertex *v, int count) {
                 rec[1] |= kUpscaledSource;
         }
     }
+    if (ps2::video_effects() && (flags & 2u)) {
+        int rect[4];
+        if (texel_rect(setup, v, count, prim, fst, rect) && rendered(pages(setup[12], setup[13], setup[14], rect[0], rect[1], rect[2], rect[3])))
+            rec[1] |= kRenderedSource;
+    }
     // Only uploaded textures can use overrides. Feedback and depth reads keep their original taps.
-    const bool filter_3d = g_texture_filter && rec[1] == 0u;
-    const bool filter_ui = g_sharp_2d == 3 && !hw::enabled() && rec[1] <= 1u;
+    const std::uint32_t shape = rec[1] & ~kRenderedSource;  // (the effects' bit leaves filtering as it was)
+    const bool filter_3d = g_texture_filter && shape == 0u;
+    const bool filter_ui = g_sharp_2d == 3 && !hw::enabled() && shape <= 1u;
     if ((filter_3d || filter_ui) && (flags & 2u)) {
         Range sampled = tex;
         int bounds[4];
         // A small UI sprite can sample an uploaded atlas even when unrelated pages in the texture allocation were rendered.
-        if (rec[1] == 1u && !cache.mip_top && texel_rect(setup, v, count, prim, fst, bounds))
+        if (shape == 1u && !cache.mip_top && texel_rect(setup, v, count, prim, fst, bounds))
             sampled = pages(setup[12], setup[13], setup[14], bounds[0], bounds[1], bounds[2], bounds[3]);
         const Range frame = region(setup[1], setup[2], setup[3], minx, miny, maxx, maxy);
         const Range depth = region(setup[5], setup[2], setup[6], minx, miny, maxx, maxy);
@@ -5584,7 +5597,7 @@ void draw(const State &st, const Vertex *v, int count) {
                                                         (b.zwrite && sampled.overlaps(b.z_range.lo, b.z_range.hi)));
         // Indexed sprite atlases are sampled as palette indices. A render-target mark can come from an adjacent
         // allocation on the same GS page even when the sprite's indexed texels were uploaded.
-        const bool indexed_ui = filter_ui && rec[1] == 1u && (setup[14] == PSMT8 || setup[14] == PSMT4);
+        const bool indexed_ui = filter_ui && shape == 1u && (setup[14] == PSMT8 || setup[14] == PSMT4);
         if (!touches_batch && !sampled.overlaps(frame.lo, frame.hi) && (!zte || !sampled.overlaps(depth.lo, depth.hi)) &&
             (indexed_ui || !rendered(sampled)))
             rec[1] |= kFilterTexture;

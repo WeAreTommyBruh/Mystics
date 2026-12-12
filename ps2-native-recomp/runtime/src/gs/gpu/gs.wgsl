@@ -915,6 +915,9 @@ var<private> sharp_sprite: bool = false;
 // battle panels' AP numbers are drawn depth-tested over the scene).
 var<private> piece_2d: bool = false;
 var<private> upscaled_source: bool = false;
+// The texture is a picture the GS drew (gpu.cpp kRenderedSource, set while video effects are on): a blended 2D piece reading one is
+// a screen effect (a glow over the whole scene) and leaves `marks` alone.
+var<private> rendered_source: bool = false;
 
 fn sharpen(f: f32) -> f32 {
     return clamp((f - 0.5) * f32(SCALE) * 0.5 * f32(SHARP) + 0.5, 0.0, 1.0);
@@ -1520,8 +1523,9 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
             let layered_surface = has(s, F_TME) && !has(s, F_FST) && has(s, F_ABE) && has(s, F_ATE) &&
                 mode(s, 4u, 2u) == 3u && mode(s, 12u, 8u) == 0x44u && mode(s, 24u, 4u) == 0u;
             let exclude = layered_surface || piece_2d || !zte || mode(s, 8u, 2u) == 1u;
+            let screen_effect = piece_2d && rendered_source && has(s, F_ABE) && !write_z;
             // A colour-only draw can cover the layer without supplying a new depth.
-            if ((exclude || write_z) && was != exclude) {
+            if ((exclude || write_z) && was != exclude && !screen_effect) {
                 atomicXor(&marks[i >> 5u], bit);
             }
         }
@@ -1566,6 +1570,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
+    rendered_source = (data[p + 1u] & 0x400u) != 0u;
     var at: Attr;
     var filter_texture = false;
     var footprint = Footprint(vec2<f32>(0.0), 1.0, 1u);
@@ -1601,7 +1606,10 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
             let rect = flat && upright && level && has(s, F_TME);
             let ui = rect || (level && has(s, F_FST) && !has(s, F_ZTE));
-            piece_2d = rect;
+            // For `marks`, an untextured one counts too when drawn in screen coordinates (FST: 3D is drawn with STQ): Legaia 2's
+            // translucent battle panels (the arts list) are such rectangles, depth-tested in front but their alpha test drops the
+            // depth write, so they kept the scene's depth and its shading (hair seen through the panel).
+            piece_2d = rect || (flat && upright && level && has(s, F_FST));
             filter_texture = allow_filter && select(TEXTURE_FILTER != 0u, SHARP == 3u, ui);
             let scaled_rect = SCALE > 1u && rect;
             let a0 = scaled_rect && (x1 == x2 || y1 == y2);
