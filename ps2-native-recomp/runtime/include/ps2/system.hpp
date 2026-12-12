@@ -171,6 +171,7 @@ bool attach_window(const WindowTarget &target);
 void detach_window();
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present_frame();
+void keep_frame_depth();  // speed-up, a frame not shown: keeps its depth so the depth effects match the next picture shown
 void init_graphics();
 void start_render_thread();
 void start_vu_thread();
@@ -181,6 +182,7 @@ void run_vu_thread();
 double vu_thread_idle_ms();
 std::uint64_t vu1_interpreted_calls();
 void post_present();
+void post_keep_depth();  // speed-up, a frame not shown: its depth is kept for the depth effects of the next picture shown
 std::uint32_t picture_frame();  // the emulation frame of the picture render_pending is presenting now
 enum class Rendered { idle, presented, busy };
 Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height)> &copy,

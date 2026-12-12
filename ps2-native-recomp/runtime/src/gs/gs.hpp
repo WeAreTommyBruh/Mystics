@@ -132,10 +132,12 @@ bool attach_window(int kind, void *display, std::uint64_t window, void *surface,
 void detach_window();
 void resize_window(std::uint32_t width, std::uint32_t height);
 bool present();
-bool present(const DisplayRegs &regs);
+bool present(const DisplayRegs &regs, bool show = true);  // show false: only keep the frame's depth (keep_depth)
+void keep_depth();  // a frame the screen does not get (speed-up): its depth is kept for the depth effects
 void start_thread();
 void flush_and_wait();
 void post_present();
+void post_keep_depth();  // speed-up, a frame not shown: the drawing thread keeps its depth (keep_depth)
 std::uint32_t present_frame();  // the emulation frame the picture that is being presented belongs to (drawing thread)
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms);
 double gpu_busy_ms();

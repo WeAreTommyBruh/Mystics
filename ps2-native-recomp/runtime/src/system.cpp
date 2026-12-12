@@ -1271,6 +1271,7 @@ bool attach_window(const WindowTarget &t) { return gs::attach_window(static_cast
 void detach_window() { gs::detach_window(); }
 void resize_window(std::uint32_t width, std::uint32_t height) { gs::resize_window(width, height); }
 bool present_frame() { return gs::present(); }
+void keep_frame_depth() { gs::keep_depth(); }
 void read_switches() {
     kernel::g_trace_irq = std::getenv("PS2_TRACE_INTC") != nullptr;  // PS2_TRACE_INTC=1: the interrupt trace
     read_dispatch_switches();                                          // PS2_INTERP_RANGE
@@ -1355,6 +1356,7 @@ void run_vu_thread() {
     }
 }
 void post_present() { gs::post_present(); }
+void post_keep_depth() { gs::post_keep_depth(); }
 std::uint32_t picture_frame() { return gs::present_frame(); }
 
 Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> &copy,

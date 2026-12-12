@@ -6230,12 +6230,15 @@ bool attach_surface(const SurfaceTarget &target) {
     return g_blit != nullptr;
 }
 
-// VSync on uses Fifo. Off prefers Mailbox. Speed-up prefers Immediate to reduce acquire waits.
+// VSync on uses Fifo. Off prefers Mailbox. Speed-up (low_latency) with VSync on prefers Mailbox, which does not tear either but does
+// not hold the window thread at each refresh: with Fifo it waited about 11 ms of every 16.7 for the screen instead of drawing the
+// next frames, and 4x fell to 60 frames a second. Speed-up with VSync off prefers Immediate to reduce acquire waits.
 // From the window thread, as a resize.
 void set_vsync(bool on, bool low_latency) {
     if (!g_surface) return;
     const auto offered = [](WGPUPresentMode m) { return std::find(g_offered_present.begin(), g_offered_present.end(), m) != g_offered_present.end(); };
     WGPUPresentMode mode = WGPUPresentMode_Fifo;
+    if (on && low_latency && offered(WGPUPresentMode_Mailbox)) mode = WGPUPresentMode_Mailbox;
     if (!on) {
         if (low_latency && offered(WGPUPresentMode_Immediate)) mode = WGPUPresentMode_Immediate;
         else if (offered(WGPUPresentMode_Mailbox)) mode = WGPUPresentMode_Mailbox;
@@ -6524,6 +6527,8 @@ std::uint64_t picture_work() {  // everything given to the chip that is not the 
     return total;
 }
 
+unsigned g_depth_warmup = 0;  // presents with effects on so far, up to 2: both display buffers need a fresh draw before their marks hold
+
 void picture_key(const DisplaySource &src, std::uint32_t effects, std::uint32_t (&key)[30]) {
     const DisplayOverlay &o = src.overlay;
     const std::uint32_t words[30] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
@@ -6534,6 +6539,50 @@ void picture_key(const DisplaySource &src, std::uint32_t effects, std::uint32_t 
 
 #include "frame_interp_wgsl.hpp"
 #include "frame_interp.inc"
+
+// The depth under the picture `src`, when an effect wants it: copied into a slot at this point of the frame's work, and the slot
+// holding the picture's own depth returned (kNoDepth without effects). Every frame the game finishes goes through here, shown or not:
+// speed-up shows only some of them, and a frame left out would leave its depth out too, so the next picture shown got another frame's
+// depth (real-time lighting and AO drawn shifted from the picture at 4x).
+std::uint32_t capture_depth(const DisplaySource &src, std::uint32_t effects) {
+    const std::uint32_t zbp = g_depth_zbp.load(std::memory_order_relaxed);
+    std::uint32_t depth = kNoDepth, zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
+    if (!effects) g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};
+    const std::uint32_t shown_before = g_shown_before;
+    g_shown_before = src.fbp;
+    if (effects && zbp != kNoDepth) {
+        // The frame the depth was drawn with: its slot, else the slot not holding the picture shown.
+        const std::uint32_t drawn = g_depth_fbp.load(std::memory_order_relaxed);
+        const std::uint32_t slot = g_depth_slots[1].fbp == drawn ? 1u : g_depth_slots[0].fbp == drawn ? 0u : g_depth_slots[0].fbp == src.fbp ? 1u : 0u;
+        DisplaySource d = src;
+        d.fbp = zbp;
+        d.psm = zpsm;
+        d.overlay.active = false;
+        // The display kernel moves marked pixels to the nearest depth (prm 19 to 22) so the effects skip them: the marks of the frame
+        // the depth belongs to when the screen shows that frame (the HUD is drawn there), else those of the picture shown (3D drawn
+        // off the screen, Legaia 2's 0x3140, has no HUD in it).
+        const bool shown_buffer = drawn == src.fbp || drawn == shown_before;
+        const std::uint32_t marks = shown_buffer ? drawn : src.fbp;
+        const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(slot), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+                                              1u, marks, src.fbw, src.psm});
+        push_display(d, depth_base(slot), at);
+        g_depth_slots[slot].fbp = shown_buffer ? drawn : kNoDepth;
+        // The picture's own depth when a slot holds it (kept at an earlier present); else this one, as before (one buffer, or 3D drawn
+        // off the screen and copied).
+        const std::uint32_t own = g_depth_slots[0].fbp == src.fbp ? 0u : g_depth_slots[1].fbp == src.fbp ? 1u : slot;
+        depth = depth_base(own);
+    }
+    return depth;
+}
+
+// Speed-up: a frame the screen does not get. Its depth is kept all the same, for the picture of it shown later (capture_depth).
+void keep_depth(const DisplaySource &src) {
+    if (!g_surface) return;
+    std::uint32_t effects = ps2::video_effects();
+    if (!effects || g_depth_warmup < 2) return;
+    flush_all();
+    capture_depth(src, effects);
+}
 
 bool present(const DisplaySource &src) {
     if (!g_surface) return false;
@@ -6547,10 +6596,9 @@ bool present(const DisplaySource &src) {
     std::uint32_t effects = ps2::video_effects();
     // Marks are written only while an effect is requested. Both display buffers need a
     // fresh draw before their marks can distinguish the HUD from the scene.
-    static unsigned depth_warmup = 0;
-    if (!effects) depth_warmup = 0;
-    else if (depth_warmup < 2) {
-        ++depth_warmup;
+    if (!effects) g_depth_warmup = 0;
+    else if (g_depth_warmup < 2) {
+        ++g_depth_warmup;
         effects = 0;
     }
     static const std::string skip_asked = os::env("PS2_PRESENT_SKIP");
@@ -6601,34 +6649,7 @@ bool present(const DisplaySource &src) {
     const bool blend = src.halved && g_have_previous && g_last_width == src.width && g_last_height == src.height && !weave_off && !ps2::anti_blur();
     const std::uint32_t param = display_params(src, current);
     push_display(src, current, param);
-    // the depth under this picture, when an effect wants it
-    const std::uint32_t zbp = g_depth_zbp.load(std::memory_order_relaxed);
-    std::uint32_t depth = kNoDepth, zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
-    if (!effects) g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};
-    const std::uint32_t shown_before = g_shown_before;
-    g_shown_before = src.fbp;
-    if (effects && zbp != kNoDepth) {
-        // The frame the depth was drawn with: its slot, else the slot not holding the picture shown.
-        const std::uint32_t drawn = g_depth_fbp.load(std::memory_order_relaxed);
-        const std::uint32_t slot = g_depth_slots[1].fbp == drawn ? 1u : g_depth_slots[0].fbp == drawn ? 0u : g_depth_slots[0].fbp == src.fbp ? 1u : 0u;
-        DisplaySource d = src;
-        d.fbp = zbp;
-        d.psm = zpsm;
-        d.overlay.active = false;
-        // The display kernel moves marked pixels to the nearest depth (prm 19 to 22) so the effects skip them: the marks of the frame
-        // the depth belongs to when the screen shows that frame (the HUD is drawn there), else those of the picture shown (3D drawn
-        // off the screen, Legaia 2's 0x3140, has no HUD in it).
-        const bool shown_buffer = drawn == src.fbp || drawn == shown_before;
-        const std::uint32_t marks = shown_buffer ? drawn : src.fbp;
-        const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(slot), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
-                                              1u, marks, src.fbw, src.psm});
-        push_display(d, depth_base(slot), at);
-        g_depth_slots[slot].fbp = shown_buffer ? drawn : kNoDepth;
-        // The picture's own depth when a slot holds it (kept at an earlier present); else this one, as before (one buffer, or 3D drawn
-        // off the screen and copied).
-        const std::uint32_t own = g_depth_slots[0].fbp == src.fbp ? 0u : g_depth_slots[1].fbp == src.fbp ? 1u : slot;
-        depth = depth_base(own);
-    }
+    const std::uint32_t depth = capture_depth(src, effects), zpsm = g_depth_zpsm.load(std::memory_order_relaxed);
     float vw = 0.0f, vh = 0.0f;
     drawn_size(vw, vh);
     const std::uint32_t blit[12] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),

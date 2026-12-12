@@ -1307,11 +1307,12 @@ void apply_interpolation() {
 #endif
 }
 
-// During speed-up, even a Mailbox acquire can hold up the game while the compositor returns a
-// buffer. Prefer Immediate when available, then restore the player's setting at normal speed.
+// VSync follows the player's setting during speed-up too, so the picture does not tear while it runs: set_vsync then uses Mailbox
+// (tear-free without waiting for each refresh) where the driver offers it. With VSync off, speed-up prefers Immediate to Mailbox:
+// even a Mailbox acquire can hold up the game while the compositor returns a buffer.
 void apply_vsync() {
     const bool fast = g_speedup.load(std::memory_order_relaxed) > 1;
-    const bool on = pcsettings::current().vsync && !fast;
+    const bool on = pcsettings::current().vsync;
 #ifdef PS2_GPU
     if (g_gpu_present) ps2::gs::gpu::set_vsync(on, fast);
 #endif
@@ -2375,7 +2376,10 @@ bool shown_this_frame() {
 }
 
 void present() {
-    if (!shown_this_frame()) return;
+    if (!shown_this_frame()) {
+        if (g_gpu_present) ps2::keep_frame_depth();  // the effects of the next picture shown need this frame's depth
+        return;
+    }
     g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
     if (g_gpu_present) {
         ps2::present_frame();
@@ -3120,6 +3124,8 @@ int run_window(const std::function<int()> &emulate) {
         if (shown_this_frame()) {
             ps2::post_present();
             g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
+        } else if (g_gpu_present) {
+            ps2::post_keep_depth();  // the depth effects of the next picture shown need this frame's depth
         }
         const auto t1 = WaitLog::Clock::now();
         pace();

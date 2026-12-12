@@ -2341,7 +2341,7 @@ DisplayRegs display_regs() { return DisplayRegs{g_pmode, g_smode2, {g_dispfb[0],
 
 bool present() { return present(display_regs()); }
 
-bool present(const DisplayRegs &r) {
+bool present(const DisplayRegs &r, bool show) {
 #ifdef PS2_GPU
     if (!gpu::has_surface()) return false;
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
@@ -2352,11 +2352,18 @@ bool present(const DisplayRegs &r) {
     if (!width || !height || width > 2048 || height > 2048) return true;
     const gpu::DisplaySource src{(static_cast<std::uint32_t>(fb) & 0x1FFu) * 32, static_cast<std::uint32_t>(fb >> 9) & 0x3Fu, static_cast<std::uint32_t>(fb >> 15) & 0x1Fu,
                                  static_cast<std::uint32_t>(fb >> 32) & 0x7FFu, static_cast<std::uint32_t>(fb >> 43) & 0x7FFu, width, height, (r.smode2 & 3u) == 3u, display_overlay(r.pmode, r.smode2, r.dispfb[0], r.display[0], r.display[1])};
+    if (!show) {
+        gpu::keep_depth(src);
+        return true;
+    }
     return gpu::present(src);
 #else
+    (void)show;
     return false;
 #endif
 }
+
+void keep_depth() { present(display_regs(), false); }
 
 bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) { return display(display_regs(), rgba, width, height); }
 
@@ -2487,6 +2494,13 @@ void post_present() {
     for (std::uint32_t done = g_presented.load(); g_posted_presents - done > 2; done = g_presented.load()) queue::wait(g_presented, done, queue::Wait::Present);
 }
 
+// Speed-up, a frame the screen does not get: a present message marked depth only (arg1 1), so the drawing thread keeps the frame's
+// depth for the depth effects of the picture shown later (keep_depth). Nothing waits for it.
+void post_keep_depth() {
+    const DisplayRegs regs = display_regs();
+    queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 1, &regs, sizeof regs);
+}
+
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {
     queue::role() = queue::Role::Render;
     queue::Header h;
@@ -2531,6 +2545,12 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kPresent: {
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
+            if (h.arg1 == 1) {  // post_keep_depth
+#ifdef PS2_GPU
+                if (gpu_on()) present(regs, false);
+#endif
+                break;
+            }
             g_present_frame = h.arg0;
             on_present(regs);
             presented = true;

@@ -56,6 +56,7 @@ void detach_surface();
 void resize_surface(std::uint32_t width, std::uint32_t height);
 bool has_surface();
 bool present(const DisplaySource &src);
+void keep_depth(const DisplaySource &src);  // a frame not shown (speed-up): its depth is kept for the depth effects
 std::uint32_t scale();
 void set_scale(std::uint32_t s);
 double busy_ms();
