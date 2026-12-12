@@ -1149,7 +1149,7 @@ void toggle_lang() {
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
 #ifndef __ANDROID__
-    v.update_channel = s.dev_updates ? "Dev build" : "Stable";
+    v.update_channel = s.dev_updates ? "Preview" : "Stable";
     v.update_status = g_update_status;
 #endif
     v.resolution = pcsettings::resolution_name(s.resolution);
@@ -1300,7 +1300,7 @@ std::uint32_t interpolation_steps() {
 
 void apply_interpolation() {
     const pcsettings::Settings &s = pcsettings::current();
-    ps2::set_video_effects((s.ambient_occlusion ? 1u : 0u) | (s.depth_of_field ? 2u : 0u) | (s.real_time_lighting ? 4u : 0u));
+    ps2::set_video_effects((s.depth_of_field ? 2u : 0u) | (s.real_time_lighting ? 4u : 0u));
 #ifdef PS2_GPU
     const bool on = g_gpu_present && s.smooth_motion && s.vsync && g_speedup.load(std::memory_order_relaxed) <= 1;
     if (g_gpu_present) ps2::gs::gpu::set_interpolation(on ? interpolation_steps() : 0);
@@ -2253,20 +2253,6 @@ void poll() {
             continue;
         }
 #endif
-        if (!g_menu.is_open() && g_note_text.empty()) {
-            int w = 0, h = 0;
-            window_pixels(w, h);
-            if (touch::event(e, w, h)) continue;
-        }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F6 && !g_menu.is_open()) {
-            freecam_set((g_free.mode + 1) % 2);  // off, look around
-            continue;
-        }
-        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK && g_pads[0] && !g_menu.is_open() &&
-            SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_LEFTSHOULDER) && SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) {
-            freecam_set((g_free.mode + 1) % 2);  // L1 + R1 + L3
-            continue;
-        }
         if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
@@ -2319,7 +2305,6 @@ void poll() {
     }
     window_stage("reading the controllers");
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
-    freecam_update();
     poll_port(0);
     poll_port(1);
     if (touch::take_menu_tap()) open_menu("the Menu button of the touch controls was tapped");

@@ -38,7 +38,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Logs are still named `ps2run_<date>.log` (in userdata/logs/).
 - The settings menu's navigation and mouse selection were tested in a Linux window. Some live changes (resolution in Borderless, the
   update checker) have not been checked in game on Windows yet.
-- Ambient occlusion, depth of field and real-time lighting (GAME_PATCHES.md W7–W9) need the GPU renderer and were tested on Linux
+- Depth of field and real-time lighting (GAME_PATCHES.md W7–W9) need the GPU renderer and were tested on Linux
   Vulkan only. They have not been checked together with Smooth motion, on native Windows, or on waters and transparent surfaces other
   than the Yuno river.
 - Android (dev build only): tested on one phone (Snapdragon 888), it reaches the intro but is far below 60 fps (about 7 fps in the
@@ -48,7 +48,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   `build-windows.bat` (native build on Windows) has not been run on Windows yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
-- Debug and cheats (GAME_PATCHES.md G11) was tested headless only (2026-12-09).
+- Debug and cheats (GAME_PATCHES.md G11):
   - A teleport keeps the story's flags, so an area can show people and events of the chapter you are in, and a key event of another
     chapter can be missing or play out of turn. A save made after a teleport keeps that. Save to another slot first.
   - Some of the 45 areas (lake, hundred, barrack, dome, takara, qkyoku) show their file's name: the game names them nowhere, and not
