@@ -464,6 +464,17 @@ bool prepare(int &argc, char **&argv) {
         else if (name == "source_commit") g_standalone.source_commit = value;
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "gameplay_flags") g_standalone.gameplay_flags = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+        else if (name == "party_limit") {
+            unsigned v[4] = {};
+            std::size_t at = 0;
+            for (int i = 0; i < 4 && at <= value.size(); ++i) {
+                const std::size_t comma = value.find(',', at);
+                v[i] = static_cast<unsigned>(std::strtoul(value.substr(at, comma == std::string::npos ? std::string::npos : comma - at).c_str(), nullptr, 16));
+                if (comma == std::string::npos) break;
+                at = comma + 1;
+            }
+            g_standalone.party_list = v[0], g_standalone.party_order_bytes = v[1], g_standalone.field_state = v[2], g_standalone.field_walking = v[3];
+        }
         else if (name == "party_names") {
             unsigned v[4] = {};
             std::istringstream fields(value);
@@ -551,6 +562,7 @@ bool prepare(int &argc, char **&argv) {
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
+    ps2::set_party_limit(g_standalone.party_list, g_standalone.party_order_bytes, g_standalone.field_state, g_standalone.field_walking);
     ps2::set_party_size(static_cast<unsigned>(s.party_size));
     ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
     ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());

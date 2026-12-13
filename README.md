@@ -64,6 +64,7 @@ Press **F1** in the game to open the settings menu. Everything is saved between 
 | Always escape | Running away from a battle always works (when the battle allows it). |
 | EXP multiplier | Earn 0x to 10x the normal battle EXP. |
 | Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. *(dev build only)* |
+| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. *(dev build only)* |

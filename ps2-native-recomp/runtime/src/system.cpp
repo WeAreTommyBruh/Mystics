@@ -127,6 +127,40 @@ void (*g_state_complete)(bool, bool) = nullptr;
 std::atomic<std::uint32_t> g_gameplay_assists{0};
 std::atomic<std::uint32_t> g_exp_multiplier_tenths{10};
 std::atomic<std::uint32_t> g_party_size{3};
+// set_party_limit's addresses: the battle's party list (words, -1 an empty place), the party order (bytes), the field's state word and
+// its value while walking about. 0: not set.
+std::atomic<std::uint32_t> g_party_list{0}, g_party_order{0}, g_field_state{0}, g_field_walking{0};
+std::uint32_t g_party_limit_was = 3;
+
+// Every vertical blank: the places of the battle's party list past the Party size are emptied, whatever filled it (the touch of a
+// roaming enemy, a story or arena battle's script, the debug page). Battle setup reads the list member by member, with loading waits
+// between them, so a list filled in the frame a battle starts is cut before the second member is read. Going back to a bigger size
+// fills the list from the party order again, once, while walking about (never during a battle).
+void write_party_limit(std::uint32_t size) {
+    const std::uint32_t list = g_party_list.load(std::memory_order_relaxed);
+    if (!list) return;
+    std::uint8_t *ram = PS2_RAM;
+    if (size < 3) {
+        for (std::uint32_t i = std::max(size, 1u); i < 3; ++i) {
+            const std::int32_t none = -1;
+            std::memcpy(ram + list + 4 * i, &none, 4);
+        }
+        g_party_limit_was = size;
+        return;
+    }
+    if (g_party_limit_was >= 3) return;
+    const std::uint32_t state = g_field_state.load(std::memory_order_relaxed);
+    std::uint32_t now = 0;
+    if (state) std::memcpy(&now, ram + state, 4);
+    if (state && now != g_field_walking.load(std::memory_order_relaxed)) return;  // wait until walking about
+    if (const std::uint32_t order = g_party_order.load(std::memory_order_relaxed)) {
+        for (std::uint32_t i = 1; i < 3; ++i) {
+            const std::int32_t member = static_cast<std::int8_t>(ram[order + i]);
+            std::memcpy(ram + list + 4 * i, &member, 4);
+        }
+    }
+    g_party_limit_was = 3;
+}
 
 void write_gameplay_assists() {
     const auto config = g_gameplay_assists.load(std::memory_order_relaxed);
@@ -141,6 +175,7 @@ void write_gameplay_assists() {
     const auto size = g_party_size.load(std::memory_order_relaxed);
     st16(address + 8, size <= 2 ? 1u : 0u);
     st16(address + 12, size <= 1 ? 1u : 0u);
+    write_party_limit(size);
 }
 
 // write_ee_later's bytes, written by the game's thread at the next vertical blank
@@ -720,6 +755,13 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
     g_gameplay_assists.store(aligned | (no_random_encounters ? 1u : 0u) | (always_escape ? 2u : 0u), std::memory_order_relaxed);
 }
 
+void set_party_limit(std::uint32_t list, std::uint32_t order, std::uint32_t field_state, std::uint32_t walking) {
+    const auto ok = [](std::uint32_t a) { return (a & 0x1FFFFFFFu) < kRamSize - 16 ? a & 0x1FFFFFFCu : 0u; };
+    g_party_order.store((order & 0x1FFFFFFFu) < kRamSize - 4 ? order & 0x1FFFFFFFu : 0u, std::memory_order_relaxed);
+    g_field_state.store(ok(field_state), std::memory_order_relaxed);
+    g_field_walking.store(walking, std::memory_order_relaxed);
+    g_party_list.store(ok(list), std::memory_order_relaxed);
+}
 void set_party_size(unsigned size) { g_party_size.store(std::clamp(size, 1u, 3u), std::memory_order_relaxed); }
 unsigned party_size() { return g_party_size.load(std::memory_order_relaxed); }
 

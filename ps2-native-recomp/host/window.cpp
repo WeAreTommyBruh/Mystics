@@ -1197,6 +1197,8 @@ void player_values(quickmenu::Values &v) {
     v.rainbow_lang = s.rainbow_lang;
     v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
     v.party_size = s.party_size >= 3 ? "3 (all)" : s.party_size == 2 ? "2" : "1 (solo)";
+    v.solo_battles = s.party_size == 1 ? "On" : "Off";
+    v.duo_battles = s.party_size == 2 ? "On" : "Off";
     v.names = party_names();
     {
         std::uint8_t order[5];
@@ -1434,6 +1436,13 @@ void player_command(quickmenu::Command c, int step) {
         s.party_size = step < 0 ? (s.party_size >= 3 ? 1 : s.party_size + 1) : (s.party_size <= 1 ? 3 : s.party_size - 1);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));  // read by the next battle's setup
         break;
+    case Command::solo_battles:
+    case Command::duo_battles: {  // the same setting as Party size: on picks 1 or 2, off goes back to 3
+        const int size = c == Command::solo_battles ? 1 : 2;
+        s.party_size = s.party_size == size ? 3 : size;
+        ps2::set_party_size(static_cast<unsigned>(s.party_size));
+        break;
+    }
     case Command::lang_party: toggle_lang(); break;
     case Command::rainbow_lang:
         s.rainbow_lang = !s.rainbow_lang;
@@ -1801,7 +1810,7 @@ void menu_command_now(quickmenu::Command c, int step) {
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
                             c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
-                            c == Command::exp_multiplier || c == Command::party_size)) {
+                            c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
         menu_paint();
         return;
@@ -1902,7 +1911,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::party_size: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
+    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");

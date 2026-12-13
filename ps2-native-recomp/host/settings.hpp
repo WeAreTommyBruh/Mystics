@@ -102,6 +102,8 @@ struct Standalone {
     std::string undub_serial;  // undub: the Japanese disc's serial, for Settings > Gameplay > Voices
     unsigned aspect_flag = 0;
     unsigned gameplay_flags = 0;
+    // party_limit = LIST,ORDER,FIELD_STATE,WALKING (hex): Party size cuts the battle's party list at every battle (ps2::set_party_limit)
+    unsigned party_list = 0, party_order_bytes = 0, field_state = 0, field_walking = 0;
     // party_names: the first character's name in EE RAM, the distance to the next one's, how many characters, letters in a name
     unsigned party_name_address = 0, party_name_stride = 0, party_name_count = 0, party_name_chars = 0;
     // party_order: the party's five character bytes in EE RAM (three in the party, two in the reserve; Settings > Gameplay > Lang)

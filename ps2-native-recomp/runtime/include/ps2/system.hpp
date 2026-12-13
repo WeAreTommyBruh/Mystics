@@ -99,6 +99,9 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
 // How many party members a battle takes, 1 to 3 (written with the assists above: halfwords at +8 and +12, read by code toggles
 // in the battle's setup; GAME_PATCHES G13). The others sit the battle out.
 void set_party_size(unsigned size);
+// Battles take only the first `size` members whatever fills the party list (system.cpp write_party_limit): the list (words), the party
+// order (bytes) and the field's state word with its value while walking about (the list is filled again from the order there).
+void set_party_limit(std::uint32_t list, std::uint32_t order, std::uint32_t field_state, std::uint32_t walking);
 unsigned party_size();
 // Copies EE RAM for the host (the settings menu reads the party's names while it holds the game). False outside main memory.
 bool read_ee(std::uint32_t address, void *out, std::size_t size);

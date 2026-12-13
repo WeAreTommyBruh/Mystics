@@ -215,6 +215,21 @@ palettes not on the list; those stay in the game's colours.
 
 ## G13. Party size (Settings > Gameplay, code toggles)
 
+**Every battle (2026-12-13):** the toggles below cover only the touch of a roaming enemy; story, boss and arena battles fill the party
+list with their own code, so with Random encounters off the setting seemed to do nothing. The runtime now also empties the list's places
+past the Party size at every vertical blank (`system.cpp write_party_limit`, `party_limit = 314808,3FDC9C,49E8A4,F` in
+`port/standalone.ini`: the list, the party order, the field's state word and its walking value). Battle setup (`0x117CE8` on) reads the
+list member by member with loading waits between them, so a list filled in the frame the battle starts is cut before the second member
+is read. Going back to 3 fills the list from the party order once, while walking about. The Gameplay page also has **Solo battles** and **Duo battles**
+rows: switches for Party size 1 and 2 (the same setting; off goes back to 3).
+
+**Four members (tried 2026-12-13, not kept):** toggles that made battle setup's loops take four places (`0x117DC0 slti 3` -> 4,
+`0x117DD4 addiu s1,2` -> 3) did load a fourth member, but the battle has only three places on screen and in its status boxes: the
+fourth was drawn over the first (two names and HP numbers in one box). The battle code is built for three throughout, so there is no
+Party size 4. TESTED with the program and the owner's
+settings (Party size 1): a battle started the way a script does it (enemy list, full party list 0, 1, 2, and the field state in one
+frame) had Lang alone against Gather Crab.
+
 The menu row steps 3, 2, 1 and round again with Enter, a click or Right (Left goes the other way). Until 2026-12-13 it only counted up from the default of 3, so it could not be changed.
 
 When a roaming enemy is touched, the field builds the battle's party list at `0x314808` (four words; `-1` an empty place) from the
