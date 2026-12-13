@@ -977,7 +977,7 @@ bool draw(const State &s, int needed) {
         for (int i = 0; i < needed; ++i) {
             const Vertex &v = s.queue[i];
             char text[192];
-            std::snprintf(text, sizeof text, "v%d %.4g,%.4g z %X rgba %02X%02X%02X%02X stq %.4g,%.4g,%.4g uv %.4g,%.4g ", i, (static_cast<int>(v.x) - ofx) / 16.0,
+            std::snprintf(text, sizeof text, "v%d %.4g,%.4g z %X rgba %02X%02X%02X%02X stq %.4g,%.4g,%.9g uv %.4g,%.4g ", i, (static_cast<int>(v.x) - ofx) / 16.0,
                           (static_cast<int>(v.y) - ofy) / 16.0, v.z, v.r, v.g, v.b, v.a, v.s, v.t, v.q, v.u / 16.0, v.v / 16.0);
             g_vertices += text;
         }
@@ -1150,9 +1150,12 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     if (page != g_shown_page[0].load(std::memory_order_relaxed) && page != g_shown_page[1].load(std::memory_order_relaxed)) return false;
     for (int i = 1; i < needed; ++i)
         if (s.queue[i].z != s.queue[0].z) return false;
-    if ((attr & 0x10u) && !(attr & 0x100u))  // textured with S, T, Q: flat only when Q is 1 everywhere (no perspective)
+    // textured with S, T, Q: flat only when Q is 1 everywhere (no perspective). Close to 1 counts: Legaia 2's item target list draws its
+    // HP/MP labels, slashes and portraits with Q 1.00001431 (a division in the game's own code), and left out they stayed while their
+    // digits (Q exactly 1) moved in over them. Perspective in the 3D is far from 1, and its depth differs per vertex anyway.
+    if ((attr & 0x10u) && !(attr & 0x100u))
         for (int i = 0; i < needed; ++i)
-            if (s.queue[i].q != 1.0f) return false;
+            if (std::fabs(s.queue[i].q - 1.0f) > 1.0f / 1024.0f) return false;
     if ((attr & 7u) == 6u && frame_blend(s)) return false;
     const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu);
     const int sy0 = static_cast<int>((c.scissor >> 32) & 0x7FFu), sy1 = static_cast<int>((c.scissor >> 48) & 0x7FFu);

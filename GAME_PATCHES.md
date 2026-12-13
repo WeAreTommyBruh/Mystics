@@ -84,7 +84,7 @@ screen stretches it. With `wide_ui = 1` in standalone.ini (`PS2_WIDE_UI=1`) and 
 runtime/src/gs/gs.cpp) draws the 2D (4/3) / shape as wide, so it keeps its shape.
 
 What is 2D, from draw traces (village dialogue, world-map menu, field HUD, save list): no fog, one depth for the whole primitive
-(any value: windows 0, bars 1, menu panels 2, HUD digits 0xFFFFFE, text 0xFFFFFF), and a flat texture (Q = 1, or FST) or none,
+(any value: windows 0, bars 1, menu panels 2, HUD digits 0xFFFFFE, text 0xFFFFFF), and a flat texture (Q = 1 within 1/1024, or FST) or none,
 drawn into a display buffer. The 3D has fog, or a depth per vertex and Q far below 1. (A first version that also required depth 0..0xFF
 or 0xFFFFFF missed the HUD digits at 0xFFFFFE and pulled panels and their numbers apart.)
 
@@ -111,6 +111,10 @@ edge and was pinned there, away from the command buttons: only an element up to 
 The battle's title banner ("SELECT CHARACTER ACTION", y 13-29) spans the whole width and was left as it is, stretched across a wide
 window: a thin full-width strip away from the top and bottom edges is now a banner and moves into the 4:3 middle with the rest; full-
 width runs that are tall (fades) or along the very top or bottom (the world map's bars) still stay as they are.
+
+2026-12-13: the item target list ("Use on whom?") draws its HP/MP labels, slashes and portraits with Q 1.00001431; an exact Q = 1 test left
+them out, so only the digits moved and landed on the labels. Q within 1/1024 of 1 now counts as flat. Field HUD and battle frames were
+identical before and after.
 
 ## W5. Any picture shape (Fill window)
 
@@ -181,6 +185,9 @@ active effects in the picture reuse key and gives the depth marks two presents t
 
 Status: TESTED 2026-12-11 in a Linux Vulkan window, village and Avalon. With lighting off the picture matched the previous shader in 40
 profiled frames; the live toggle persisted; marked HUD pixels matched the reference across 11 battle frames. Native Windows not tested.
+2026-12-13: grey patches in the battle sky were the backdrop's clouds (log depth about -15, a stored step of 0.0028) being shaded. The
+fade for coarse distant depth now ends at a step of 0.002 (was 0.008): in a Hunter's Wood battle the 7,859 backdrop samples are no longer
+lit, the 74,282 lit scene samples are unchanged, and the camp field picture is identical.
 
 ## W9. Layered water and depth effects (renderer marks, no change to the game's code)
 

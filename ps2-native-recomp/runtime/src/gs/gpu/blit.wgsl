@@ -420,8 +420,10 @@ fn directional_lighting(uv: vec2<f32>) -> f32 {
     let normal = normalize(vec3<f32>(-slope, 1.0 - dot(ray, slope)));
     let light = normalize(vec3<f32>(-0.54, 0.63, 0.55));
     let diffuse = max(dot(normal, light), 0.0);
-    // Fade distant, coarsely quantized surfaces to avoid bands. A front-facing plane is neutral.
-    let stability = 1.0 - smoothstep(0.0015, 0.008, depth_step);
+    // Fade distant, coarsely quantized surfaces to avoid bands. A front-facing plane is neutral. The backdrop is left alone: Legaia 2's
+    // battle clouds sit at log depth about -15 (a step of 0.0028) and showed as grey patches in the sky, while the scene itself is
+    // nearer than about -13 (Hunter's Wood's far edge -11.4, a step of 0.0002).
+    let stability = 1.0 - smoothstep(0.0008, 0.002, depth_step);
     return 1.0 + 0.43 * stability * (diffuse - light.z);
 }
 
