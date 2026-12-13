@@ -256,6 +256,8 @@ arts sequence are unchanged (they already used 0x80).
 
 ## T1. SETTINGS on the title screen (runtime display and input, no change to the game's code)
 
+**Off since 2026-12-13:** `title_extra` and `title_extra_text` are commented out in `port/standalone.ini`, so the title menu is the game's own two rows again (NEW GAME, CONTINUE). The code stays; remove the `#` from both lines to bring the row back. The settings open with F1.
+
 The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, drawn as textured triangles from one 1024-wide texture that also holds
 PRESS START BUTTON: rows of 32 texels (V 32 PRESS START BUTTON, 96 NEW GAME, 160 CONTINUE, 224 the cursor), drawn 16 lines high in
 the 224-line fields. The title's state word 0x422F7C is 100 while it fades in, 101 at "press start", 102 while the menu is up and 0 once
