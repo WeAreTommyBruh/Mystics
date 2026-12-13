@@ -63,6 +63,17 @@
 #include "stretch.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
+
+#include "window_icon.inc"  // docs/icon.png at 128 x 128 (host/make_window_icon.py)
+
+// The icon of the window and its taskbar button.
+static void set_window_icon(SDL_Window *window) {
+    SDL_Surface *icon = SDL_CreateRGBSurfaceWithFormatFrom(const_cast<unsigned char *>(kWindowIcon), kWindowIconSize, kWindowIconSize, 32, kWindowIconSize * 4,
+                                                           SDL_PIXELFORMAT_RGBA32);
+    if (!icon) return;
+    SDL_SetWindowIcon(window, icon);
+    SDL_FreeSurface(icon);
+}
 #endif
 
 namespace {
@@ -2929,6 +2940,7 @@ bool open_window(bool fullscreen) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+    set_window_icon(g_window);
     SDL_ShowWindow(g_window);
     SDL_RaiseWindow(g_window);
     if (pcsettings::standalone().on) {
