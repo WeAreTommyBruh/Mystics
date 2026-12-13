@@ -17,13 +17,18 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Limitations inherited from PS2-Native-Recomp
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
-  Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). The
-  graphics chip is the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them
+  Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before
+  these changes the graphics chip was the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them
   256x256) and 93 palettes again, mostly to swap textures through the same memory. Two changes on 2026-12-13 took the battle at 4x from
   about 132 to 175 fps (chip time 7.1 -> 5.2 ms a frame; 1x 160 -> 162 fps), with every 4x and 1x frame byte-identical over 144 battle
   and 172 field captures: 8-bit uploads are written a whole GS column (16 words) at a time instead of texel by texel in every sample
   (PS2_GPU_UPLOAD_COLUMNS=0 turns it off), and an upload that would put back the bytes already there (by the decode cache's block
   identities) is left out (PS2_UPLOAD_SKIP=0; about a sixth of them, +3 %). Drawing (4.1 ms) is now most of the chip time.
+  Later the same day, steady frames per second in that battle: splitting dense draw batches over more workgroups, until then done at 4x
+  only, now runs at every scale on Navi 10 (1x 168 -> about 190, 2x 123 -> 190, 3x 117 -> 177, 4x unchanged at about 175; every frame
+  byte-identical over 151 battle captures at 1x and 2x and 133 field captures at 1x; PS2_GPU_STRIPS=0 turns it off), and VIF1 data that
+  completes a command waiting from an earlier transfer is no longer copied whole behind it (PS2_VIF_COPY_ALL=1 copies it). At 1x and 2x
+  the chip is no longer the limit: the emulation thread's own time (about 4.5 ms a frame at 1x) and the VU1 thread (fully busy) are.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 

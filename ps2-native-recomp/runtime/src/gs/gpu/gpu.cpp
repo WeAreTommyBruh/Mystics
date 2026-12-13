@@ -2906,10 +2906,18 @@ void reset_batch() {
     b.maxx = b.maxy = -1;
 }
 
+// Navi 10 (g_split_dense_batches): a dense batch covering few tiles gains from more workgroups, at every scale (Avalon battle, steady
+// frames per second without -> with: 1x 168 -> 190, 2x 123 -> 196, 3x 117 -> 177, 4x 132 -> 175). Wide draws already fill the card and
+// splitting their tiles repeats the same list reads (splitting every batch: 4x 127, 3x 152). PS2_GPU_SPLIT_ALL_UPTO=1..4 splits every
+// batch up to that scale.
+std::uint32_t g_split_all_upto = 0;
+bool split_scale() { return g_split_dense_batches; }
+
 bool split_tiles(const tiles::Lists &lists) {
-    // On Navi 10 at 4x, a dense batch covering few tiles benefits from more workgroups.
-    // Wide draws already fill the GPU and splitting their tiles repeats the same list reads.
-    return g_split || (g_split_dense_batches && g_scale == 4 && lists.tiles <= 1024 && lists.total >= lists.tiles * 4);
+    if (g_split) return true;
+    if (!split_scale()) return false;
+    if (g_scale <= g_split_all_upto) return true;
+    return lists.tiles <= 1024 && lists.total >= lists.tiles * 4;
 }
 
 void set_raster_grid(Command &command, const tiles::Lists &lists) {
@@ -5156,6 +5164,7 @@ bool init(Mode m) {
     const bool split_intel_default = strips_env.empty() && g_vendor_id == 0x8086;
     g_split = (strips_env == "2" || split_intel_default) && (g_tile == 4 || g_tile == 8) && !hw::enabled();
     g_split_why = split_intel_default ? "Intel default; PS2_GPU_STRIPS=0 turns it off" : "PS2_GPU_STRIPS=2";
+    if (const char *upto = std::getenv("PS2_GPU_SPLIT_ALL_UPTO")) g_split_all_upto = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(upto)), 4u);
     g_split_dense_batches = strips_env.empty() && g_navi10_vulkan && g_tile == 8 && !hw::enabled() && os::env("PS2_GS_SHADER").empty();
     g_field_words = (1u << 19) * g_scale * g_scale;
     g_vram = make_buffer(static_cast<std::uint64_t>(kMemorySize) * g_scale * g_scale, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
@@ -5296,8 +5305,8 @@ static bool compile_pipelines() {
         g_split = false;
     }
     if (g_split) std::fprintf(stderr, "[gpu] split tiles: a workgroup per two rows, lists per tile (%s)\n", g_split_why);
-    const bool split = g_split || (g_split_dense_batches && g_scale == 4);
-    if (split && !g_split) std::fprintf(stderr, "[gpu] split tiles for dense batches (Navi 10 Vulkan at 4x; PS2_GPU_STRIPS=0 turns it off)\n");
+    const bool split = g_split || split_scale();
+    if (split && !g_split) std::fprintf(stderr, "[gpu] split tiles for dense batches (Navi 10 Vulkan; PS2_GPU_STRIPS=0 turns it off)\n");
     g_upload_blocks = os::env("PS2_GPU_UPLOAD_BLOCKS") != "0" && (shader_text.empty() || shader_text.find("PS2_GPU_UPLOAD_BLOCKS") != std::string::npos);
     if (g_upload_blocks) std::fprintf(stderr, "[gpu] uploads in 8 x 8 squares (PS2_GPU_UPLOAD_BLOCKS=0 turns it off)\n");
     if (g_strips && !has_strips) {  // a shader from a file that cannot read lists per strip: back to lists per tile (no list is built yet)

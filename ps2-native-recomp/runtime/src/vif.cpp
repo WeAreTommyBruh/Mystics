@@ -706,9 +706,27 @@ void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
         if (pos < count) u.pending.assign(words + pos, words + count);
         return;
     }
-    const std::size_t old = u.pending.size();
-    u.pending.resize(old + static_cast<std::size_t>(count));
-    std::memcpy(u.pending.data() + old, words, static_cast<std::size_t>(count) * 4);
+    // A command that waits for the rest of its data (run() left it at the front of `pending`): only the words it still needs are
+    // copied behind it, and once it has run the rest is read where it is, as above (PS2_VIF_COPY_ALL=1: the whole transfer is copied).
+    static const bool copy_all = [] { const char *e = std::getenv("PS2_VIF_COPY_ALL"); return e && e[0] == '1'; }();
+    if (!u.stalled && !copy_all) {
+        const std::size_t need = 1 + static_cast<std::size_t>(data_words(u.pending[0], u));
+        if (need > u.pending.size()) {
+            const std::size_t take = std::min<std::size_t>(need - u.pending.size(), count);
+            u.pending.insert(u.pending.end(), words, words + take);
+            if (u.pending.size() < need) return;
+            process(unit);
+            words += take;
+            count -= static_cast<std::uint32_t>(take);
+            if (!count) return;
+            if (u.pending.empty() && !u.stalled) {
+                const std::size_t pos = run(unit, words, count, g_hist[hist_index(unit)].received - count);
+                if (pos < count) u.pending.assign(words + pos, words + count);
+                return;
+            }
+        }
+    }
+    u.pending.insert(u.pending.end(), words, words + count);
     process(unit);
 }
 
