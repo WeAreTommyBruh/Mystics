@@ -132,14 +132,29 @@ std::atomic<std::uint32_t> g_party_size{3};
 std::atomic<std::uint32_t> g_party_list{0}, g_party_order{0}, g_field_state{0}, g_field_walking{0};
 std::uint32_t g_party_limit_was = 3;
 
+// The Party size in use: a new setting is taken only while walking about, so a change made during a battle or its results (Skill GET)
+// waits for the next battle. Emptying the places of a battle already set up left its scene black.
+std::uint32_t g_party_size_used = 3;
+
+// True while the field's state word says walking about (or when its address is not known).
+bool party_walking() {
+    const std::uint32_t state = g_field_state.load(std::memory_order_relaxed);
+    if (!state) return true;
+    std::uint32_t now = 0;
+    std::memcpy(&now, PS2_RAM + state, 4);
+    return now == g_field_walking.load(std::memory_order_relaxed);
+}
+
 // Every vertical blank: the places of the battle's party list past the Party size are emptied, whatever filled it (the touch of a
 // roaming enemy, a story or arena battle's script, the debug page). Battle setup reads the list member by member, with loading waits
 // between them, so a list filled in the frame a battle starts is cut before the second member is read. Going back to a bigger size
 // fills the list from the party order again, once, while walking about (never during a battle).
-void write_party_limit(std::uint32_t size) {
+void write_party_limit(std::uint32_t wanted) {
     const std::uint32_t list = g_party_list.load(std::memory_order_relaxed);
     if (!list) return;
     std::uint8_t *ram = PS2_RAM;
+    if (wanted != g_party_size_used && party_walking()) g_party_size_used = wanted;
+    const std::uint32_t size = g_party_size_used;
     if (size < 3) {
         for (std::uint32_t i = std::max(size, 1u); i < 3; ++i) {
             const std::int32_t none = -1;
@@ -149,10 +164,7 @@ void write_party_limit(std::uint32_t size) {
         return;
     }
     if (g_party_limit_was >= 3) return;
-    const std::uint32_t state = g_field_state.load(std::memory_order_relaxed);
-    std::uint32_t now = 0;
-    if (state) std::memcpy(&now, ram + state, 4);
-    if (state && now != g_field_walking.load(std::memory_order_relaxed)) return;  // wait until walking about
+    if (!party_walking()) return;  // wait until walking about
     if (const std::uint32_t order = g_party_order.load(std::memory_order_relaxed)) {
         for (std::uint32_t i = 1; i < 3; ++i) {
             const std::int32_t member = static_cast<std::int8_t>(ram[order + i]);
@@ -172,10 +184,10 @@ void write_gameplay_assists() {
     st16(address + 4, exp != 10 ? 1u : 0u);
     st16(address + 6, static_cast<std::uint16_t>(exp));
     // +8: battles take at most two members, +12: only the first (set_party_size; +10 is the ORDER help switch, kept by keep_ee)
-    const auto size = g_party_size.load(std::memory_order_relaxed);
+    write_party_limit(g_party_size.load(std::memory_order_relaxed));
+    const auto size = g_party_size_used;  // the size in use: changes only while walking about
     st16(address + 8, size <= 2 ? 1u : 0u);
     st16(address + 12, size <= 1 ? 1u : 0u);
-    write_party_limit(size);
 }
 
 // write_ee_later's bytes, written by the game's thread at the next vertical blank
