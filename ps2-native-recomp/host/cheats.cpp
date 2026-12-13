@@ -437,18 +437,22 @@ std::string fight(const Boss &b) {
     return "";
 }
 
-// The stats at kStats are worked out again (0x252780: on loading a save, and on equipping or levelling up) from the character's level,
-// equipment and the lasting bonuses kept in the party record (+0xF8 max HP, +0xFA max MP, +0xFC.. the stats in kStats' order from
-// +0x28), which are saved. A changed value moves that bonus by as much, so the next working out gives it again; the value itself is
-// written too, for now.
+// The stats at kStats are worked out again (0x252748: on loading a save, on changing equipment and after every battle) from floats in the
+// character's party record (+0xA4 max HP, +0xA8 HP, +0xAC max MP, +0xB0 MP, +0xB4.. the stats in kStats' order from +0x28, one float
+// each), which are saved, plus battle-only bonuses (+0xF8..) that a battle's end clears, plus the equipment. A changed value moves that
+// float by as much, so the next working out gives it again; the value itself is written too, for now.
 constexpr std::uint32_t kRecords = 0x3FDCA8, kRecordStride = 0x1D8;
 void set_stat_value(std::uint32_t offset, unsigned value) {
     const std::uint32_t base = character_base();
-    const std::uint32_t bonus_at = kRecords + static_cast<std::uint32_t>(g_character) * kRecordStride +
-                                   (offset == 0x20 ? 0xF8u : offset == 0x24 ? 0xFAu : 0xFCu + (offset - 0x28));
+    const std::uint32_t float_at = kRecords + static_cast<std::uint32_t>(g_character) * kRecordStride +
+                                   (offset < 0x28 ? 0xA4u + (offset - 0x20) * 2 : 0xB4u + (offset - 0x28) * 2);
     const int delta = static_cast<int>(value) - static_cast<int>(read16(base + offset));
-    const int bonus = static_cast<std::int16_t>(read16(bonus_at));
-    write16(bonus_at, static_cast<unsigned>(static_cast<std::uint16_t>(std::clamp(bonus + delta, -32768, 32767))));
+    std::uint32_t bits = read32(float_at);
+    float f;
+    std::memcpy(&f, &bits, 4);
+    f = std::max(0.0f, f + static_cast<float>(delta));
+    std::memcpy(&bits, &f, 4);
+    write32(float_at, bits);
     write16(base + offset, value);
 }
 
@@ -461,7 +465,7 @@ std::string change_stat(std::uint32_t offset, int step, unsigned most) {
 // HP and MP: changing the maximum also fills the current value.
 void set_pool(std::uint32_t max_offset, unsigned value) {
     set_stat_value(max_offset, value);
-    write16(character_base() + max_offset + 2, value);
+    set_stat_value(max_offset + 2, value);
 }
 
 std::string change_pool(std::uint32_t max_offset, int step, unsigned most) {

@@ -425,12 +425,14 @@ the battle-start cry and an attack shout.
 
 ## G11. Debug and cheats (Settings page, no change to the game's code)
 
-**Stats that last (2026-12-13):** the stats at `0x3FB7B0 + n*0x48` are worked out again by `0x252780` (the store at `0x252A64`) on
-loading a save and on changing equipment: the character's level growth, plus the lasting bonuses in the party record
-(`0x3FDCA8 + n*0x1D8`: +0xF8 max HP, +0xFA max MP, +0xFC STR, +0xFE DEF high, +0x100 DEF low, +0x102 INT, +0x104 MEN, +0x106 AGL,
-+0x108 CHA; signed, saved with the game), plus the equipment. A changed HP, MP or stat used to be overwritten there. The page now
-moves that bonus by as much as it changes the value (`host/cheats.cpp set_stat_value`). TESTED headless from the owner's save: Lang's
-STR set to 999, then a helmet taken off in EQUIP: the game worked STR out again as 999 (692 without the bonus).
+**Stats that last (2026-12-13):** the stats at `0x3FB7B0 + n*0x48` are worked out again by `0x252748` (the store at `0x252A64`) on
+loading a save, on changing equipment and at the end of every battle. It takes floats from the party record (`0x3FDCA8 + n*0x1D8`:
++0xA4 max HP, +0xA8 HP, +0xAC max MP, +0xB0 MP, +0xB4 STR, +0xB8 DEF high, +0xBC DEF low, +0xC0 INT, +0xC4 MEN, +0xC8 AGL, +0xCC CHA;
+saved with the game), adds battle-only bonuses (+0xF8.., halfwords that a battle's end clears) and the equipment. The page used to
+change only the worked-out value, so it was lost; it now moves the record's float by as much (`host/cheats.cpp set_stat_value`).
+A first fix moved the +0xF8 bonuses instead, which survived a change of equipment but not a battle. TESTED headless: Lang's STR set to
+999 survived taking off a helmet; in the Avalon boss battle max HP 9999 and a raised STR survived the battle's end (STR 961 rather than
+999, as it was set while a battle-only +60 was active, and Lang gained a level).
 
 Settings > Debug and cheats (`host/cheats.cpp`) works the game's RAM from the settings menu (the game runs under the menu and stops for one frame while a line does its work). Its writes
 go through `ps2::write_ee_later` (the next vertical blank). The page lays them over what it reads, so it shows a change at once.
