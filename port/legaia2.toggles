@@ -13,6 +13,9 @@
 001AB3F0 24020001 00010010 0
 # G2 boss HP bars: the battle HUD draws an enemy's HP bar only when its unit byte +0x14BB is set (bosses clear it); lb v1,0x14bb(v0) -> addiu v1,zero,1
 00234878 24030001 00010010 0
+# G2 also: the bar is drawn with the box's alpha (0x2348A0 move a4,s6), and the target box beside the command input is drawn at
+# 0x23 (27 %), so its bar was a faint grey line; addiu a4,zero,0x80 draws the bar sprite at full strength
+002348A0 24080080 00010010 0
 # Skip the random-battle setup path after the field encounter check.
 002BC804 24110000 00010014 1
 # Treat the escape roll as successful. Battle flags still apply afterwards.

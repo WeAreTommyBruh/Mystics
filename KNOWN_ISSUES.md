@@ -17,6 +17,12 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Limitations inherited from PS2-Native-Recomp
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
+  Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout): about
+  135 fps at 4x and 155 fps at 1x, limited by the graphics chip (99 % busy even at 1x), not the processor. Of 7.1 ms of chip work a
+  frame at 4x, 4.2 ms is drawing and 2.4 ms is uploads: each frame the game sends about 85 textures again (13 of them 256x256, 8-bit)
+  and 93 palettes, nearly all unchanged, and at 4x every texel is compared or written in all 16 samples. Skipping an upload whose
+  bytes and destination have not changed since the last time would need the GS to know when drawing has written over that memory;
+  not done yet.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 

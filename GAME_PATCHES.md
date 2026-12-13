@@ -230,6 +230,15 @@ battle and the Avalon fight. The load is translated as `addiu v1,zero,1` (0x2403
 
 Status: TESTED headless 2026-11-29: Avalon's name box shows its HP bar; a normal battle's Select Enemy screen is unchanged.
 
+Command input (2026-12-13): beside the command input (ENTER COMMAND, the arts buttons) the game shows the target's box with the hand
+cursor at alpha 0x23 (about 27 %), and the bar sprite took the box's alpha (0x2348A0, the delay slot of the bar's `jal 0x235E80`:
+`move a4,s6`), so the bar was a faint brown-grey line there. It is translated as `addiu a4,zero,0x80`, so the bar sprite is drawn at full
+strength; the box, name and HP label keep the game's alpha. The function is only called while the box is shown, so nothing appears
+when it is hidden; while the box slides in, the bar is already at full strength for a few frames.
+Status: TESTED headless 2026-12-13 (Avalon quick state, Cross every 30 frames): on the command screen the bar's pixels now match the
+free view's bar exactly (grey track, yellow-orange line); before, they were dim (93,64,55 instead of 199,148,60). The free view and the
+arts sequence are unchanged (they already used 0x80).
+
 ## T1. SETTINGS on the title screen (runtime display and input, no change to the game's code)
 
 The title menu (NEW GAME / CONTINUE) is two rows and a red cursor, drawn as textured triangles from one 1024-wide texture that also holds
