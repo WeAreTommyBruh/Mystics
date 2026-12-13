@@ -160,7 +160,13 @@ the depth tracking skips drawings whose alpha test (ATST NEVER, AFAIL not ZB_ONL
 translucent arts list: that panel is untextured triangles in screen coordinates whose alpha test drops the depth write, so it kept the
 hair's depth; an upright, level-depth FST triangle now counts as 2D for the marks. Boxes around world-map pointers and arrows: those
 sprites blend with alpha and never write depth, so their see-through texels (alpha 0, the scene unchanged) were marked too and the
-effects skipped the whole rectangle; a blended pixel that comes out unchanged now leaves the marks alone.
+effects skipped the whole rectangle; a blended pixel that comes out unchanged now leaves the marks alone. A second, offset copy of
+characters in the shading (2026-12-13; Lang walking in Hunter's Wood had a pair of shaded legs on the floor beside his own): the depth
+matched the picture, but `ambient` compared each pixel with pairs of points in the same 4 directions everywhere, at 3 distances, so a
+figure standing a little in front of the floor darkened the floor at those exact offsets, a sharp copy of its outline per direction. The
+pairs now turn by a per-pixel angle (interleaved gradient noise), 6 directions per ring, with their distance varied by up to a quarter:
+the same pixels now get a soft contact shadow. `PS2_PRESENT_DUMP=<folder>` with `PS2_GPU_PROFILE` in a window saves each profiled
+picture as the window gets it (`present_<frame>.ppm`), which is how the copy was found.
 
 Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not
@@ -187,6 +193,24 @@ Status: TESTED 2026-12-11 on Linux Vulkan at 4x internal resolution (1280x720, S
 2,000-pixel river crop matched effects off across 20 consecutive frames (9996-10015), and the nearby snow was still shaded. Repro: from
 `lang_room.state` at frame 9602 use `PS2_POKE` to set the area path to `data/field/aa_pam/yuno.pam`, map 0, field state `0xE`; save at
 9750; reload and hold `--press 9760:ldown:200`; save at 9980. Other waters and transparent surfaces not yet checked.
+
+## G12. Rainbow Lang (Settings > Gameplay, display only, no change to the game's code)
+
+Settings > Gameplay > Rainbow Lang (settings.ini `rainbow_lang`, off by default, live) tints Lang's model through the colours: bands that
+run across him and move round the rainbow every 2 seconds. Lang is known by his palettes. The game sends every palette to graphics memory
+again each frame (16 x 16 colours, 32-bit, CT32 uploads to 0x3E00 and up), so the GS (`rainbow` in `runtime/src/gs/gs.cpp`) hashes each
+palette-sized upload (FNV-1a 64 of its bytes) and marks its block when the hash is in `rainbow_palettes` (port/standalone.ini). A textured
+triangle read through a marked block (8- or 4-bit texture) is drawn with its vertex colours times a saturated hue; the game's own colours
+stay in the vertex queue. Both renderers get the tinted triangle.
+
+The hashes came from `PS2_CLUT_LOG=1` (one line per palette upload) and `PS2_TRACE_DRAWS`, matching each draw to the last palette sent to its
+block. Field: 0x3A00 atlas, blocks 0x3E08-0x3E24 (eight palettes; 0x3E00 / 0x3E04, his face, are left out because the battle uploads the same
+colours there). Battle (Avalon, the party's own models on the 0x3140 atlas): nine palettes in 0x3E08-0x3E24 and 0x3E80 (his sword). In battle
+the same blocks hold each character's palettes in turn, which works because the marks follow the uploads in drawing order.
+
+Status: TESTED 2026-12-13 in a Linux Vulkan window (profiled pictures saved with `PS2_PRESENT_DUMP`): Lang walking in Hunter's Wood and the
+Avalon battle are tinted, Sharon, Kazan and Avalon are not. Scenes not looked at (other areas, cutscenes, Lang's other battle gear) may use
+palettes not on the list; those stay in the game's colours.
 
 ## G1. Save anywhere (code toggle, always on)
 

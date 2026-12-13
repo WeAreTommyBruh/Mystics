@@ -4,6 +4,7 @@
 #include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
+#include "ps2/video.hpp"
 
 #include <SDL.h>
 
@@ -248,6 +249,7 @@ void load_settings() {
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
+        else if (name == "rainbow_lang") g_settings.rainbow_lang = value == "on";
         else if (name == "exp_multiplier") {
             const auto dot = value.find('.');
             const auto whole = std::string_view(value).substr(0, dot);
@@ -377,6 +379,7 @@ bool save() {
          << "ssaa = " << (s.ssaa ? "on" : "off") << "\n"
          << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
+         << "rainbow_lang = " << (s.rainbow_lang ? "on" : "off") << "\n"
          << "exp_multiplier = " << exp_multiplier_text(s.exp_multiplier_tenths) << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "smooth_motion = " << (s.smooth_motion ? "on" : "off") << "\n"
@@ -470,6 +473,18 @@ bool prepare(int &argc, char **&argv) {
             g_standalone.party_name_count = std::min(v[2], 16u);
             g_standalone.party_name_chars = std::min(v[3], 31u);
         }
+        else if (name == "rainbow_palettes") {
+            g_standalone.rainbow_palettes.clear();
+            const char *p = value.c_str();
+            while (*p) {
+                char *end = nullptr;
+                const unsigned long long h = std::strtoull(p, &end, 16);
+                if (end == p) break;
+                g_standalone.rainbow_palettes.push_back(h);
+                p = end;
+                while (*p == ',' || *p == ' ') ++p;
+            }
+        }
         else if (name == "party_order") g_standalone.party_order_address = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
         else if (name == "order_help") {
             char *rest = nullptr;
@@ -534,6 +549,8 @@ bool prepare(int &argc, char **&argv) {
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
+    ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
+    ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());
     if (g_standalone.order_help_address && g_standalone.order_help_flag) {  // the ORDER menu's help line warns about the Lang setting (G9)
         static const std::string kOrderHelp = "Change party order (Lang: experimental)";
         std::vector<std::uint8_t> text(kOrderHelp.begin(), kOrderHelp.end());

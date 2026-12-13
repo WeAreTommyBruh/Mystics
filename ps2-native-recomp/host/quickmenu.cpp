@@ -125,7 +125,7 @@ constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, 
                                          Command::antialias, Command::smooth_motion, Command::real_time_lighting, Command::ambient_occlusion,
                                          Command::depth_of_field, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
 constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape,
-                                         Command::exp_multiplier, Command::lang_party, Command::voices, Command::rename, Command::back};
+                                         Command::exp_multiplier, Command::lang_party, Command::rainbow_lang, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
 constexpr int kKeysPageChars = 58;
@@ -265,6 +265,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", v.exp_multiplier};
+    case Command::rainbow_lang: return {"Rainbow Lang", v.rainbow_lang ? "On" : "Off"};
     case Command::lang_party: return {"Lang (experimental)", v.lang_party.empty() ? "(no party yet)" : v.lang_party};
     case Command::smooth_motion: return {"Smooth motion (120 Hz+)", v.smooth_motion};
     case Command::ambient_occlusion: return {"Ambient occlusion", v.ambient_occlusion};
@@ -548,7 +549,7 @@ Command Menu::side() const {
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
     case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::ambient_occlusion: case Command::depth_of_field: case Command::real_time_lighting:
-    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices: return c;
+    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::rainbow_lang: case Command::voices: return c;
     default: return Command::none;
     }
 }
@@ -780,6 +781,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     // the line under the entries: the controller, or what the highlighted entry needs said
     std::string note = controller;
     bool note_warns = true;
+    if (page_ == Page::gameplay && command(selected_) == Command::rainbow_lang) note = "Lang shimmers through the colours (field and battle)";
     if (page_ == Page::gameplay && command(selected_) == Command::lang_party) note = "Experimental: Lang out of the party can break the game";  // GAME_PATCHES G9
     else if (page_ == Page::graphics && command(selected_) == Command::smooth_motion) note = "In-between frames for 120 Hz+ screens; fast motion can smear";
     else if (page_ == Page::graphics && command(selected_) == Command::ambient_occlusion) note = "Soft shadows where 3D surfaces meet";

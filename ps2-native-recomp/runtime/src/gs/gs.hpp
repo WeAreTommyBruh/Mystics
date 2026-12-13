@@ -97,6 +97,9 @@ struct TitleMenuSeen {
     std::uint64_t frame = 0;  // the picture they were seen in (0: never)
     int cursor_x = 0, cursor_y = 0, first_row_y = -1, last_row_y = -1, row_x = 0, row_height = 0, row_texels = 0;
 };
+void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
+void set_rainbow(bool on);
+bool rainbow_on();
 TitleMenuSeen title_menu_seen();
 // from the pad side each picture: the title menu is up (the extra row is drawn), the extra row is chosen (the game's cursor is left out
 // and drawn before the extra row)

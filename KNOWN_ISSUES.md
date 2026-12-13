@@ -54,6 +54,8 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   - Some of the 45 areas (lake, hundred, barrack, dome, takara, qkyoku) show their file's name: the game names them nowhere, and not
     all were visited.
   - Stats written by the page can be recounted by the game when equipment changes.
+- Rainbow Lang (GAME_PATCHES.md G12) knows Lang by his palettes, taken from Hunter's Wood and the Avalon battle. A scene that gives him
+  other colours (another outfit, a cutscene model) shows him in his normal colours.
 - Renderer = Software draws at 1x only: the C++ GS has no upscaling, so Resolution then only sets the window size.
 
 ## Frame rate and speed-up

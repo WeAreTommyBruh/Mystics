@@ -1183,6 +1183,7 @@ void player_values(quickmenu::Values &v) {
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
+    v.rainbow_lang = s.rainbow_lang;
     v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
     v.names = party_names();
     {
@@ -1417,6 +1418,10 @@ void player_command(quickmenu::Command c, int step) {
                                   s.exp_multiplier_tenths);
         break;
     case Command::lang_party: toggle_lang(); break;
+    case Command::rainbow_lang:
+        s.rainbow_lang = !s.rainbow_lang;
+        ps2::set_rainbow(s.rainbow_lang && !pcsettings::standalone().rainbow_palettes.empty());  // the next triangle drawn
+        break;
     case Command::voices: s.japanese_voices = !s.japanese_voices; break;
     case Command::texture_filter:
         s.texture_filter = cycle(s.texture_filter, pcsettings::kTextureFilterCount);
@@ -1778,7 +1783,7 @@ void menu_command_now(quickmenu::Command c, int step) {
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
-                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::voices ||
+                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier)) {
         player_command(c, step);
         menu_paint();
@@ -1880,7 +1885,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::voices:
+    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");

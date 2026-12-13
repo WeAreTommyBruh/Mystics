@@ -3643,9 +3643,11 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
 
 // PS2_BLIT_CHECK: the present pass of g_blit and of g_blit_ref into two textures of the window's size, read back and compared byte by byte.
 // Runs after a profiled submit has finished, so the picture and present()'s parameters are the ones the window just got.
+// PS2_PRESENT_DUMP=<folder> (with PS2_GPU_PROFILE in a window): each profiled picture as the window gets it, <folder>/present_<frame>.ppm
 void blit_check() {
     const std::uint32_t w = g_surface_width, h = g_surface_height;
-    if (!g_blit_ref || !w || !h) return;
+    static const std::string dump = os::env("PS2_PRESENT_DUMP");
+    if ((!g_blit_ref && dump.empty()) || !w || !h) return;
     const std::uint32_t row = (w * 4 + 255) / 256 * 256;
     WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
     td.size = {w, h, 1};
@@ -3656,7 +3658,7 @@ void blit_check() {
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
     for (int i = 0; i < 2; ++i) {
         WGPUTextureView v = wgpuTextureCreateView(tex[i], nullptr);
-        encode_present(enc, v, nullptr, i ? g_blit_ref : g_blit);
+        encode_present(enc, v, nullptr, i && g_blit_ref ? g_blit_ref : g_blit);
         wgpuTextureViewRelease(v);
         WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
         src.texture = tex[i];
@@ -3679,7 +3681,26 @@ void blit_check() {
     cb.userdata1 = &done;
     wgpuBufferMapAsync(read, WGPUMapMode_Read, 0, static_cast<std::uint64_t>(row) * h * 2, cb);
     wait_until(done);
-    if (const auto *b = static_cast<const std::uint8_t *>(wgpuBufferGetConstMappedRange(read, 0, static_cast<std::size_t>(row) * h * 2))) {
+    const auto *mapped = static_cast<const std::uint8_t *>(wgpuBufferGetConstMappedRange(read, 0, static_cast<std::size_t>(row) * h * 2));
+    if (mapped && !dump.empty()) {
+        const std::string path = dump + "/present_" + std::to_string(frame_count()) + ".ppm";
+        if (std::FILE *f = os::open(path.c_str(), "wb")) {
+            std::fprintf(f, "P6\n%u %u\n255\n", w, h);
+            const bool bgra = g_surface_format == WGPUTextureFormat_BGRA8Unorm || g_surface_format == WGPUTextureFormat_BGRA8UnormSrgb;
+            std::vector<std::uint8_t> line(static_cast<std::size_t>(w) * 3);
+            for (std::uint32_t y = 0; y < h; ++y) {
+                const std::uint8_t *a = mapped + static_cast<std::size_t>(row) * y;
+                for (std::uint32_t x = 0; x < w; ++x) {
+                    line[x * 3] = a[x * 4 + (bgra ? 2 : 0)];
+                    line[x * 3 + 1] = a[x * 4 + 1];
+                    line[x * 3 + 2] = a[x * 4 + (bgra ? 0 : 2)];
+                }
+                std::fwrite(line.data(), 1, line.size(), f);
+            }
+            std::fclose(f);
+        }
+    }
+    if (const auto *b = g_blit_ref ? mapped : nullptr) {
         std::uint64_t differ = 0, hash = 1469598103934665603ull;
         int most = 0;
         std::uint32_t fx = 0, fy = 0;

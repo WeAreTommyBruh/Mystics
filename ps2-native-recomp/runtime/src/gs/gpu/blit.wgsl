@@ -436,11 +436,17 @@ fn ambient(uv: vec2<f32>) -> f32 {
     let unit = max(1.0, f32(blit.height) / 360.0);
     // a crease must be deeper than the stairs of the stored depth (two steps): else every step of a far, smooth surface is a dark line
     let stairs = 2.0 * depth_unit(dc);
+    // The pairs' directions turn from pixel to pixel (interleaved gradient noise) and their distance varies a little: with the same few
+    // fixed directions everywhere, a figure in front of the floor left sharp copies of its outline beside it, one per direction
+    // (a second pair of legs next to Lang's), instead of a soft shadow around it.
+    let noise = fract(52.9829189 * fract(0.06711056 * f32(p.x) + 0.00583715 * f32(p.y)));
+    let spin = noise * 0.523599;  // up to one step between directions (pi / 6)
+    let reach = 0.75 + 0.5 * fract(noise * 7.31);
     var occlusion = 0.0;
     for (var ring = 1u; ring <= 3u; ring = ring + 1u) {
-        let r = unit * f32(ring * ring + 1u) * 1.5;  // 3, 7.5, 15 picture lines at 360
-        for (var k = 0u; k < 4u; k = k + 1u) {
-            let angle = (f32(k) + f32(ring) * 0.33) * 0.785398;
+        let r = unit * f32(ring * ring + 1u) * 1.5 * reach;  // about 3, 7.5, 15 picture lines at 360
+        for (var k = 0u; k < 6u; k = k + 1u) {
+            let angle = spin + (f32(k) + f32(ring) * 0.33) * 0.523599;
             let o = vec2<i32>(vec2<f32>(cos(angle), sin(angle)) * r);
             let da = log_depth(p.x + o.x, p.y + o.y);
             let db = log_depth(p.x - o.x, p.y - o.y);
@@ -450,7 +456,7 @@ fn ambient(uv: vec2<f32>) -> f32 {
             occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.02, 0.05, near));
         }
     }
-    return 1.0 - 0.55 * clamp(occlusion / 8.0, 0.0, 1.0);
+    return 1.0 - 0.55 * clamp(occlusion / 12.0, 0.0, 1.0);
 }
 
 // The 3D depth at a point of the picture (kSky for none or 2D), and the mean over a row of points around (x, y) given in 1/20ths.

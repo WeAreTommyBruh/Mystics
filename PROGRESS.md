@@ -130,7 +130,7 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Ambient occlusion, Depth of field | Off / On each (GAME_PATCHES.md W7) | live | settings.ini |
 | Real-time lighting | Off (default) / On (GAME_PATCHES.md W8) | live | settings.ini |
 | HD textures | Off (default) / On, pack in `userdata/textures/` | next start | settings.ini |
-| Gameplay | Random encounters, Always escape, EXP multiplier, Rename characters, Lang, Voices (GAME_PATCHES.md G3–G10) | live (Voices: next start) | settings.ini |
+| Gameplay | Random encounters, Always escape, EXP multiplier, Rename characters, Lang, Rainbow Lang, Voices (GAME_PATCHES.md G3–G10, G12) | live (Voices: next start) | settings.ini |
 | Keyboard and mouse controls | rebinding page | live | keys.ini |
 | FPS | not offered: the game's own frame pacing is kept (see KNOWN_ISSUES) | | |
 

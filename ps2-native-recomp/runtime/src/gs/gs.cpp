@@ -477,7 +477,90 @@ void patch(std::vector<std::uint8_t> &texels) {
 }
 }  // namespace padicons
 
+// Rainbow palettes (ps2/video.hpp set_rainbow_palettes). Each palette-sized upload (16 x 16 or 8 x 2 colours, 32 or 16 bits) is hashed as
+// it is sent; its destination block is marked when the hash is one of the known ones and unmarked by any other palette sent there.
+namespace rainbow {
+std::atomic<bool> g_on{false};
+std::mutex g_lock;
+std::vector<std::uint64_t> g_known;  // sorted
+std::vector<std::uint32_t> g_marked;  // palette blocks (CBP) holding a known palette
+std::uint64_t g_hash = 0;
+std::uint32_t g_fed = 0, g_whole = 0, g_dbp = 0;
+bool g_palette = false;
+
+// at TRXDIR: is the upload starting now a palette?
+void begin(const State &s) {
+    g_fed = 0;
+    g_hash = 1469598103934665603ull;
+    const std::uint64_t buf = s.bitbltbuf, pos = s.trxpos, reg = s.trxreg;
+    const std::uint32_t dpsm = static_cast<std::uint32_t>(buf >> 56) & 0x3Fu, w = static_cast<std::uint32_t>(reg) & 0xFFFu, h = static_cast<std::uint32_t>(reg >> 32) & 0xFFFu;
+    const bool at_start = ((pos >> 32) & 0x7FFu) == 0 && ((pos >> 48) & 0x7FFu) == 0;
+    const std::uint32_t bytes = dpsm == PSMCT32 ? 4u : (dpsm == PSMCT16 || dpsm == PSMCT16S) ? 2u : 0u;
+    g_palette = (s.trxdir & 3u) == 0 && at_start && bytes && ((w == 16 && h == 16) || (w == 8 && h == 2));
+    g_whole = w * h * bytes;
+    g_dbp = static_cast<std::uint32_t>(buf >> 32) & 0x3FFFu;
+}
+
+void feed(const std::uint8_t *data, std::size_t bytes) {
+    if (!g_palette) return;
+    for (std::size_t i = 0; i < bytes && g_fed < g_whole; ++i, ++g_fed) g_hash = (g_hash ^ data[i]) * 1099511628211ull;
+    if (g_fed < g_whole) return;
+    g_palette = false;
+    static const bool log = !os::env("PS2_CLUT_LOG").empty();
+    if (log) std::fprintf(stderr, "[clut] f%llu cbp %X %u bytes hash %016llx\n", static_cast<unsigned long long>(frames_run()), g_dbp, g_whole, static_cast<unsigned long long>(g_hash));
+    std::lock_guard hold(g_lock);
+    const bool known = std::binary_search(g_known.begin(), g_known.end(), g_hash);
+    const auto it = std::find(g_marked.begin(), g_marked.end(), g_dbp);
+    if (known && it == g_marked.end()) g_marked.push_back(g_dbp);
+    else if (!known && it != g_marked.end()) g_marked.erase(it);
+}
+
+bool marked(std::uint32_t cbp) {
+    std::lock_guard hold(g_lock);
+    return std::find(g_marked.begin(), g_marked.end(), cbp) != g_marked.end();
+}
+
+// Should this kick be tinted: a textured triangle read through a marked palette (8- or 4-bit texture)?
+bool wanted(const State &s, std::uint32_t prim) {
+    if (prim < 3 || prim > 5 || !g_on.load(std::memory_order_relaxed)) return false;
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    if (!(attr & 0x10u)) return false;  // TME
+    const std::uint64_t tex0 = s.ctx[(attr >> 9) & 1u].tex0;
+    const std::uint32_t psm = static_cast<std::uint32_t>(tex0 >> 20) & 0x3Fu;
+    if (psm != PSMT8 && psm != PSMT4 && psm != PSMT8H && psm != PSMT4HL && psm != PSMT4HH) return false;
+    return marked(static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu);
+}
+
+// the vertex colours times a saturated hue (kept about as bright: the colour the game lit the model with is a grey)
+void tint(Vertex *v, int n, const State &s) {
+    const float time = static_cast<float>(frames_run() % 100000u) / 120.0f;  // once round the colours every 2 s
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const int ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu), ofx = static_cast<int>(c.xyoffset & 0xFFFFu);
+    for (int i = 0; i < n; ++i) {
+        const float y = static_cast<float>(static_cast<int>(v[i].y) - ofy) / 16.0f, x = static_cast<float>(static_cast<int>(v[i].x) - ofx) / 16.0f;
+        float h = time + (y + x * 0.5f) / 40.0f;  // bands across the model
+        h = (h - std::floor(h)) * 6.0f;
+        const float f = h - std::floor(h);
+        float r, g, b;
+        switch (static_cast<int>(h)) {
+        case 0: r = 1, g = f, b = 0; break;
+        case 1: r = 1 - f, g = 1, b = 0; break;
+        case 2: r = 0, g = 1, b = f; break;
+        case 3: r = 0, g = 1 - f, b = 1; break;
+        case 4: r = f, g = 0, b = 1; break;
+        default: r = 1, g = 0, b = 1 - f; break;
+        }
+        const auto mul = [](std::uint8_t ch, float k) { return static_cast<std::uint8_t>(std::min(255.0f, static_cast<float>(ch) * (0.3f + 1.4f * k))); };
+        v[i].r = mul(v[i].r, r), v[i].g = mul(v[i].g, g), v[i].b = mul(v[i].b, b);
+    }
+}
+}  // namespace rainbow
+
 void feed_image(const std::uint8_t *data, std::size_t bytes) {
+    rainbow::feed(data, bytes);
     if ((g_state.trxdir & 3u) == 0 && padicons::xbox()) {
         if (padicons::g_fed == 0 && !padicons::g_holding && padicons::targets()) {
             padicons::g_holding = true;
@@ -1287,6 +1370,14 @@ void frame_end() {
 }
 }  // namespace titlemenu
 
+void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count) {
+    std::lock_guard hold(rainbow::g_lock);
+    rainbow::g_known.assign(hashes, hashes + count);
+    std::sort(rainbow::g_known.begin(), rainbow::g_known.end());
+}
+void set_rainbow(bool on) { rainbow::g_on.store(on, std::memory_order_relaxed); }
+bool rainbow_on() { return rainbow::g_on.load(std::memory_order_relaxed); }
+
 TitleMenuSeen title_menu_seen() {
     std::lock_guard<std::mutex> hold(titlemenu::g_lock);
     return titlemenu::g_seen;
@@ -1336,6 +1427,13 @@ static void draw_queue(State &s, int needed) {
     int lift_by = 0;  // lines the title menu's row is drawn higher (titlemenu::sprite); the game's vertices stay as they are
     if (draw && (prim == 6 || (prim >= 3 && prim <= 5)) && titlemenu::config().on && !titlemenu::sprite(s, needed, lift_by)) [[unlikely]] draw = false;
     if (draw) {
+        // Rainbow palettes: the tinted colours are drawn, the game's stay in the queue (a strip's next triangle reuses them)
+        Vertex untinted[3];
+        const bool tinted = rainbow::wanted(s, prim);
+        if (tinted) [[unlikely]] {
+            untinted[0] = s.queue[0], untinted[1] = s.queue[1], untinted[2] = s.queue[2];
+            rainbow::tint(s.queue, needed, s);
+        }
         if (lift_by) [[unlikely]] {
             const Vertex game[3] = {s.queue[0], s.queue[1], s.queue[2]};
             for (int i = 0; i < needed; ++i) s.queue[i].y -= static_cast<std::uint32_t>(lift_by * 16);
@@ -1343,6 +1441,7 @@ static void draw_queue(State &s, int needed) {
             s.queue[0] = game[0], s.queue[1] = game[1], s.queue[2] = game[2];
         } else
             draw_queue(s, needed);
+        if (tinted) [[unlikely]] s.queue[0] = untinted[0], s.queue[1] = untinted[1], s.queue[2] = untinted[2];
         ++g_primitives;
         if (titlemenu::g_extra_due) [[unlikely]] titlemenu::draw_extra(s, needed);
     }
@@ -1484,6 +1583,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
         trace::transfer(s, value);
         s.trxdir = value;
         g_transfer = Transfer{};
+        rainbow::begin(s);
         padicons::g_fed = 0;
         padicons::g_holding = false;  // an atlas upload cut short is left out (the game sends it whole)
         g_carried = 0;

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 
 namespace ps2 {
@@ -37,5 +38,12 @@ struct TitleExtra {
     bool shown = false, selected = false;
 };
 TitleExtra title_extra();
+// Rainbow palettes (a standalone game's `rainbow_palettes` and Settings): the GS knows a palette uploaded to graphics memory by a hash of
+// its colours (FNV-1a 64 of the bytes sent). Textured triangles read through a known palette get their vertex colours tinted by a hue that
+// moves over time and along the picture, so that model shimmers through the rainbow (Legaia 2: Lang's palettes). Display-only; changes at
+// once, but a palette is known only from its next upload. PS2_CLUT_LOG=1 prints the hash, destination and frame of every palette upload.
+void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
+void set_rainbow(bool on);
+bool rainbow();
 bool take_title_extra_open();  // true once after Cross / Start on the extra line
 }

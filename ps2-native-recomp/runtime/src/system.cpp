@@ -758,6 +758,10 @@ std::atomic<float> g_display_aspect{16.0f / 9.0f};
 }
 void set_display_aspect(float aspect) { g_display_aspect.store(std::clamp(aspect, 4.0f / 3.0f, 32.0f / 9.0f), std::memory_order_relaxed); }
 float display_aspect() { return g_display_aspect.load(std::memory_order_relaxed); }
+void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count) { gs::set_rainbow_palettes(hashes, count); }
+void set_rainbow(bool on) { gs::set_rainbow(on); }
+bool rainbow() { return gs::rainbow_on(); }
+
 TitleExtra title_extra() {
     std::lock_guard<std::mutex> hold(title::g_lock);
     return title::g_extra;

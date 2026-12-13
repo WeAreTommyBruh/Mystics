@@ -22,6 +22,7 @@ enum class Command {
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
     resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape,
     exp_multiplier,
+    rainbow_lang,  // Lang's palettes tinted through the rainbow (ps2::set_rainbow)
     lang_party, // Lang in the party or in the reserve (the game's ORDER menu moves Lang too, GAME_PATCHES G9)
     smooth_motion,  // in-between pictures on a 120 Hz+ screen (frame_interp.inc)
     ambient_occlusion, depth_of_field, real_time_lighting,  // effects from the game's depth buffer (ps2::video_effects)
@@ -51,7 +52,7 @@ struct Values {
     std::vector<KeyRow> key_rows;
     std::string key_note;
     // the settings menu (player layout)
-    bool random_encounters = true, always_escape = false;
+    bool random_encounters = true, always_escape = false, rainbow_lang = false;
     std::string exp_multiplier;
     // the names page: each character's name as the game has it, and the name being typed on the highlighted line
     std::vector<std::string> names;
