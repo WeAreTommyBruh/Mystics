@@ -250,6 +250,7 @@ void load_settings() {
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
         else if (name == "rainbow_lang") g_settings.rainbow_lang = value == "on";
+        else if (name == "party_size") g_settings.party_size = std::clamp(std::atoi(value.c_str()), 1, 3);
         else if (name == "exp_multiplier") {
             const auto dot = value.find('.');
             const auto whole = std::string_view(value).substr(0, dot);
@@ -381,6 +382,7 @@ bool save() {
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
          << "rainbow_lang = " << (s.rainbow_lang ? "on" : "off") << "\n"
          << "exp_multiplier = " << exp_multiplier_text(s.exp_multiplier_tenths) << "\n"
+         << "party_size = " << s.party_size << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "smooth_motion = " << (s.smooth_motion ? "on" : "off") << "\n"
          << "ambient_occlusion = " << (s.ambient_occlusion ? "on" : "off") << "\n"
@@ -549,6 +551,7 @@ bool prepare(int &argc, char **&argv) {
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
+    ps2::set_party_size(static_cast<unsigned>(s.party_size));
     ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
     ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());
     if (g_standalone.order_help_address && g_standalone.order_help_flag) {  // the ORDER menu's help line warns about the Lang setting (G9)

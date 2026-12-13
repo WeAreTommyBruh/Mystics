@@ -424,7 +424,8 @@ std::string fight(const Boss &b) {
     const auto word = [](std::vector<std::uint8_t> &out, std::int32_t v) {
         for (int i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(static_cast<std::uint32_t>(v) >> (8 * i)));
     };
-    for (std::int8_t c : order) word(party, c);
+    // Settings > Gameplay > Party size, as the touch's code toggles do it (GAME_PATCHES G13): the members past it sit out
+    for (int i = 0; i < 4; ++i) word(party, i > 0 && i < 3 && i >= static_cast<int>(ps2::party_size()) ? -1 : order[i]);
     word(enemies, b.id);
     for (int i = 0; i < 3; ++i) word(enemies, -1);
     write(kEnemyList, enemies);

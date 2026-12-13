@@ -55,6 +55,10 @@ Open **Settings > Gameplay** to switch **Random encounters** off or **Always esc
 
 **Lang** under **Settings > Gameplay** (experimental) moves Lang to the reserve so the active party can be any three of the others, or brings him back. The game's own ORDER menu can swap Lang too. The field still shows Lang walking.
 
+**Party size** under **Settings > Gameplay** sets how many members fight: 3 (all, the default), 2 or 1 (solo). The first members of
+the party order fight; the others sit the battle out and stay in the party (saves keep everyone). It applies from the next battle.
+Story battles that choose their own party keep it.
+
 **Rainbow Lang** under **Settings > Gameplay** makes Lang shimmer through the colours of the rainbow, in the field and in battle. It only changes how he looks and switches on and off at once.
 
 **Voices** *(dev build only for now)* under **Settings > Gameplay** switches the voices to Japanese, from your own copy of the Japanese disc (Legaia Duel Saga, SCPS-15020). Put its `.iso` in the `disc` folder next to the US one; nothing from it is copied. The change applies the next time the game starts.

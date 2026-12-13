@@ -17,12 +17,13 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Limitations inherited from PS2-Native-Recomp
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
-  Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout): about
-  135 fps at 4x and 155 fps at 1x, limited by the graphics chip (99 % busy even at 1x), not the processor. Of 7.1 ms of chip work a
-  frame at 4x, 4.2 ms is drawing and 2.4 ms is uploads: each frame the game sends about 85 textures again (13 of them 256x256, 8-bit)
-  and 93 palettes, nearly all unchanged, and at 4x every texel is compared or written in all 16 samples. Skipping an upload whose
-  bytes and destination have not changed since the last time would need the GS to know when drawing has written over that memory;
-  not done yet.
+  Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). The
+  graphics chip is the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them
+  256x256) and 93 palettes again, mostly to swap textures through the same memory. Two changes on 2026-12-13 took the battle at 4x from
+  about 132 to 175 fps (chip time 7.1 -> 5.2 ms a frame; 1x 160 -> 162 fps), with every 4x and 1x frame byte-identical over 144 battle
+  and 172 field captures: 8-bit uploads are written a whole GS column (16 words) at a time instead of texel by texel in every sample
+  (PS2_GPU_UPLOAD_COLUMNS=0 turns it off), and an upload that would put back the bytes already there (by the decode cache's block
+  identities) is left out (PS2_UPLOAD_SKIP=0; about a sixth of them, +3 %). Drawing (4.1 ms) is now most of the chip time.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 

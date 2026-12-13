@@ -75,6 +75,7 @@ struct Settings {
     bool always_escape = false;
     bool rainbow_lang = false;  // Gameplay > Rainbow Lang (standalone.ini rainbow_palettes, ps2::set_rainbow)
     int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle
+    int party_size = 3;              // Gameplay > Party size: 1 to 3 members in a battle (ps2::set_party_size, GAME_PATCHES G13)
     bool hd_textures = false;
     bool hd_textures_now = false;  // the setting at startup (not written)
     bool ambient_occlusion = false;    // Graphics > Ambient occlusion (ps2::video_effects bit 0)

@@ -212,6 +212,21 @@ Status: TESTED 2026-12-13 in a Linux Vulkan window (profiled pictures saved with
 Avalon battle are tinted, Sharon, Kazan and Avalon are not. Scenes not looked at (other areas, cutscenes, Lang's other battle gear) may use
 palettes not on the list; those stay in the game's colours.
 
+
+## G13. Party size (Settings > Gameplay, code toggles)
+
+When a roaming enemy is touched, the field builds the battle's party list at `0x314808` (four words; `-1` an empty place) from the
+order bytes at `0x3FDC9C` (`0x2A4D18`: `lb a0/a1/a2/a3, 0x18E4..0x18E7(v0)` with v0 = `0x3FC3B8`, called from `0x2BC87C`). The game's own
+scripted battles already fill it with one or two members (`0x117A1C`, `0x117A88`). Two toggles load `-1` instead
+(`addiu a2,zero,-1` at `0x2A4D44` while the halfword `0x1001C` is 1; `addiu a1,zero,-1` at `0x2A4D40` while `0x10020` is 1). The host
+writes both at every vertical blank with the other gameplay halfwords (`gameplay_flags` + 8 and + 12; `+10` stays the ORDER help switch),
+from `party_size` in settings.ini (`ps2::set_party_size`). The order bytes are not touched, so saves keep the whole party. The debug
+page's boss fight (`host/cheats.cpp fight`) cuts its list the same way. Scripted battles that write the list themselves keep their party.
+
+Status: TESTED headless 2026-12-13 from the owner's card, after teleporting to Hunter's Wood and clearing Lang's Item Grabber flag
+(`0x3FB7CC`) so that the touch starts a battle. With size 1, `PS2_WATCH` showed the touch writing Lang, -1, -1, and Lang fought three
+Corrosive Tusks alone over several rounds (attacks, an art); the order bytes were still 00 01 02 03 04 afterwards. With size 2 it wrote Lang, Maya, -1 and both stood in the battle. Not tested: a whole battle
+to the results with a smaller party, boss battles started by the story, the menu row in a window.
 ## G1. Save anywhere (code toggle, always on)
 
 The field menu (Circle) greys out SAVE away from save points: 0x1AB3EC reads the area flags word at 0x422D28 and, when bit 0 is clear,

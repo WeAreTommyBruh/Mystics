@@ -305,6 +305,15 @@ fn cache_bits_at(offset: u32, bit: u32, count: u32) -> u32 {
 // value through the same write as before; only which thread does it changes. The squares make the threads that run side by side write
 // neighbouring places of graphics memory (a 32-bit texture's 8 x 8 block is 256 bytes in a row), and the search for the record and the
 // division of a pixel's number by the row width are done once per square instead of once per pixel.
+// 8-bit uploads in whole columns (word 15 of a record = 1, gpu.cpp emit_pre): a workgroup takes a 16 x 4 rectangle, which is one column of
+// PSMT8 when it lies whole inside the upload: 64 texels in 16 whole words of graphics memory. The texels are gathered into those words in
+// workgroup memory and each word is stored once per sample, where one thread per texel would load and change every sample of its word
+// once per texel (at 4x: 16 loads and 16 changes per texel, four threads on each word). A workgroup whose texels do not fill one column
+// (the edges of the rectangle) checks that and does it texel by texel as before.
+var<workgroup> up_words: array<atomic<u32>, 16>;
+var<workgroup> up_state: array<atomic<u32>, 2>;  // 0: the column way works, 1: the smallest column start among the texels
+var<workgroup> up_ok: u32;
+
 @compute @workgroup_size(64)
 fn upload(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let records = prm(0u);
@@ -314,35 +323,94 @@ fn upload(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) 
     var y = 0u;
     if (prm(3u) == 1u) {
         let g = wid.x + wid.y * 1024u;
-        if (g >= prm(2u)) {
+        var valid = g < prm(2u);
+        var column = false;
+        if (valid) {
+            var lo = 0u;
+            var hi = prm(1u);
+            while (hi - lo > 1u) {
+                let mid = (lo + hi) / 2u;
+                if (data[records + mid * 16u + 11u] <= g) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            r = records + lo * 16u;
+            column = data[r + 15u] == 1u;
+            let b = g - data[r + 11u];
+            let across = data[r + 14u];
+            let row = b / across;
+            var ux = (data[r + 12u] + b - row * across) * 8u + (lid & 7u);
+            var uy = (data[r + 13u] + row) * 8u + (lid >> 3u);
+            if (column) {
+                ux = (data[r + 12u] + b - row * across) * 16u + (lid & 15u);
+                uy = (data[r + 13u] + row) * 4u + (lid >> 4u);
+            }
+            let rrw = data[r + 5u];
+            let dx = ux - data[r + 3u];
+            let dy = uy - data[r + 4u];
+            k = dy * rrw + dx - data[r + 6u];
+            valid = !(dx >= rrw || dy > 0x7FFu || k >= data[r + 7u]);
+            x = ux & 0x7FFu;
+            y = uy & 0x7FFu;
+        }
+        if (lid < 16u) {
+            atomicStore(&up_words[lid], 0u);
+        }
+        if (lid == 0u) {
+            atomicStore(&up_state[0], 1u);
+            atomicStore(&up_state[1], 0xFFFFFFFFu);
+        }
+        workgroupBarrier();
+        var l = Loc(0u, 0u, 0u);
+        var v = 0u;
+        if (valid) {
+            let bpp = data[r + 10u] & 0xFFu;
+            if ((data[r + 10u] & 0x80000000u) != 0u) {
+                v = cache_bits_at(data[r + 8u], data[r + 9u] + k * bpp, bpp);
+            } else {
+                v = bits_at(data[r + 8u], data[r + 9u] + k * bpp, bpp);
+            }
+            l = locate(data[r + 2u], data[r], data[r + 1u], x, y);
+        }
+        let mine = valid && column && data[r + 2u] == 0x13u;
+        if (mine) {
+            atomicMin(&up_state[1], l.word & ~15u);
+            atomicOr(&up_words[l.word & 15u], (v & 0xFFu) << l.shift);
+        } else {
+            atomicStore(&up_state[0], 0u);
+        }
+        workgroupBarrier();
+        if (mine && (l.word & ~15u) != atomicLoad(&up_state[1])) {
+            atomicStore(&up_state[0], 0u);
+        }
+        workgroupBarrier();
+        if (lid == 0u) {
+            up_ok = atomicLoad(&up_state[0]);
+        }
+        let ok = workgroupUniformLoad(&up_ok);
+        if (ok == 1u) {
+            let base = atomicLoad(&up_state[1]);
+            for (var i = lid; i < 16u * SCALE * SCALE; i = i + 64u) {
+                atomicStore(&vram[base * SCALE * SCALE + i], atomicLoad(&up_words[i / (SCALE * SCALE)]));
+            }
             return;
         }
-        var lo = 0u;
-        var hi = prm(1u);
-        while (hi - lo > 1u) {
-            let mid = (lo + hi) / 2u;
-            if (data[records + mid * 16u + 11u] <= g) {
-                lo = mid;
-            } else {
-                hi = mid;
+        if (!valid) {
+            return;
+        }
+        let psm = data[r + 2u];
+        if (SCALE > 1u && (psm == 0x30u || psm == 0x31u || psm == 0x32u || psm == 0x3Au)) {
+            if (((atomicLoad(&vram[l.word * SCALE * SCALE]) >> l.shift) & l.mask) == (v & l.mask)) {
+                return;
             }
         }
-        r = records + lo * 16u;
-        let b = g - data[r + 11u];
-        let across = data[r + 14u];
-        let row = b / across;
-        let ux = (data[r + 12u] + b - row * across) * 8u + (lid & 7u);
-        let uy = (data[r + 13u] + row) * 8u + (lid >> 3u);
-        let rrw = data[r + 5u];
-        let dx = ux - data[r + 3u];
-        let dy = uy - data[r + 4u];
-        k = dy * rrw + dx - data[r + 6u];
-        if (dx >= rrw || dy > 0x7FFu || k >= data[r + 7u]) {
-            return;
+        for (var s = 0u; s < SCALE * SCALE; s = s + 1u) {
+            store(l, s, v);
         }
-        x = ux & 0x7FFu;
-        y = uy & 0x7FFu;
-    } else {
+        return;
+    }
     let i = gid.x + gid.y * 64u * 1024u;
     if (i >= prm(2u)) {
         return;
@@ -363,7 +431,6 @@ fn upload(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(workgroup_id) 
     let p = data[r + 6u] + k;
     x = (data[r + 3u] + p % rrw) & 0x7FFu;
     y = (data[r + 4u] + p / rrw) & 0x7FFu;
-    }
     let bpp = data[r + 10u] & 0xFFu;
     var v = 0u;
     if ((data[r + 10u] & 0x80000000u) != 0u) {

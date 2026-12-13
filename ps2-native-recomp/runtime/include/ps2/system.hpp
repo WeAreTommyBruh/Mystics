@@ -96,6 +96,10 @@ extern Options g_options;
 // Write the gameplay toggle halfwords at vertical blank, starting at a word-aligned EE RAM address: no random encounters, always
 // escape, EXP multiplier on (anything other than 1x) and the multiplier in tenths.
 void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier_tenths = 10);
+// How many party members a battle takes, 1 to 3 (written with the assists above: halfwords at +8 and +12, read by code toggles
+// in the battle's setup; GAME_PATCHES G13). The others sit the battle out.
+void set_party_size(unsigned size);
+unsigned party_size();
 // Copies EE RAM for the host (the settings menu reads the party's names while it holds the game). False outside main memory.
 bool read_ee(std::uint32_t address, void *out, std::size_t size);
 // Writes bytes into EE RAM at the next vertical blank: the host thread asks, the game's thread writes.

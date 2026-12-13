@@ -126,6 +126,7 @@ void (*g_state_complete)(bool, bool) = nullptr;
 // The aligned EE address and both switch values travel together from the host thread; the EXP multiplier on its own.
 std::atomic<std::uint32_t> g_gameplay_assists{0};
 std::atomic<std::uint32_t> g_exp_multiplier_tenths{10};
+std::atomic<std::uint32_t> g_party_size{3};
 
 void write_gameplay_assists() {
     const auto config = g_gameplay_assists.load(std::memory_order_relaxed);
@@ -136,6 +137,10 @@ void write_gameplay_assists() {
     st16(address + 2, (config >> 1) & 1u);
     st16(address + 4, exp != 10 ? 1u : 0u);
     st16(address + 6, static_cast<std::uint16_t>(exp));
+    // +8: battles take at most two members, +12: only the first (set_party_size; +10 is the ORDER help switch, kept by keep_ee)
+    const auto size = g_party_size.load(std::memory_order_relaxed);
+    st16(address + 8, size <= 2 ? 1u : 0u);
+    st16(address + 12, size <= 1 ? 1u : 0u);
 }
 
 // write_ee_later's bytes, written by the game's thread at the next vertical blank
@@ -714,6 +719,9 @@ void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool
     g_exp_multiplier_tenths.store(std::min(exp_multiplier_tenths, 100u), std::memory_order_relaxed);
     g_gameplay_assists.store(aligned | (no_random_encounters ? 1u : 0u) | (always_escape ? 2u : 0u), std::memory_order_relaxed);
 }
+
+void set_party_size(unsigned size) { g_party_size.store(std::clamp(size, 1u, 3u), std::memory_order_relaxed); }
+unsigned party_size() { return g_party_size.load(std::memory_order_relaxed); }
 
 bool read_ee(std::uint32_t address, void *out, std::size_t size) {
     address &= 0x1FFFFFFFu;

@@ -1199,13 +1199,14 @@ void everything_fresh() {
 }
 
 // A host-to-local upload (`rec` as queue_upload builds it: dbp, dbw, dpsm, dsax, dsay, rrw, done, pixels, offset, lead bits, bits per pixel) of
-// bytes whose number is `content`. Returns true when any cell's block identity changed.
-bool id_upload(const std::uint32_t *rec, std::uint64_t content) {
+// bytes whose number is `content`. Returns true when any cell's block identity changed. With apply false nothing is recorded: it only tells
+// whether the upload would change a block (queue_upload's skipping of uploads that put back the bytes already there).
+bool id_upload(const std::uint32_t *rec, std::uint64_t content, bool apply = true) {
     const std::uint32_t rrw = rec[5], done = rec[6], pixels = rec[7], psm = rec[2];
     if (!rrw || !pixels) return false;
     const std::uint32_t x0 = rec[3], x1 = rec[3] + rrw - 1, y0 = rec[4] + done / rrw, y1 = rec[4] + (done + pixels - 1) / rrw;
     if (x1 > 2047 || y1 > 2047) {  // wraps around the 2048 x 2048 space: not followed, everything counts as written
-        everything_fresh();
+        if (apply) everything_fresh();
         return true;
     }
     const std::uint32_t full0 = rec[4] + (done + rrw - 1) / rrw, full_end = rec[4] + (done + pixels) / rrw;  // the rows written whole
@@ -1222,6 +1223,7 @@ bool id_upload(const std::uint32_t *rec, std::uint64_t content) {
         const std::uint64_t prev = block_id(b, drawn);
         const std::uint64_t next = (full ? mix64(chunk, b) : mix64(mix64(prev, chunk), b)) | 1;
         if (!full || drawn || prev != next) changed = true;
+        if (!apply) return;
         g_id.block[b] = next;
         g_id.block_seq[b] = ++g_id.seq;
         g_id.touched[b >> 5] = g_id.block_write[b >> 5] = g_id.seq;
@@ -3075,6 +3077,7 @@ bool batch_conflict(const Range &r, bool clut) {
 // 2048-pixel space without wrapping, it is no wider than its buffer (else a row runs into the next row of pages), and its pages are fewer than the 512
 // of the whole memory. The others keep one thread per pixel in arrival order.
 bool g_upload_blocks = false;
+const bool g_upload_columns = os::env("PS2_GPU_UPLOAD_COLUMNS") != "0";
 bool upload_in_squares(const std::uint32_t *q) {
     const std::uint32_t bw = q[1], psm = q[2], sax = q[3], say = q[4], rrw = q[5], done = q[6], pixels = q[7];
     if (!rrw || !pixels || hw::enabled()) return false;
@@ -3113,12 +3116,15 @@ void emit_pre() {
                     std::uint32_t *r = records + (k - i) * 16;
                     std::memcpy(r, q, 11 * 4);
                     const std::uint32_t first = q[6] / q[5], last = (q[6] + q[7] - 1) / q[5];
-                    const std::uint32_t bx0 = q[3] / 8, bx1 = (q[3] + q[5] - 1) / 8, by0 = (q[4] + first) / 8, by1 = (q[4] + last) / 8;
+                    // 8-bit: 16 x 4 rectangles, the columns of PSMT8, written a whole word at a time (upload in gs.wgsl, PS2_GPU_UPLOAD_COLUMNS=0 turns it off)
+                    const bool column = q[2] == PSMT8 && g_upload_columns;
+                    const std::uint32_t cw = column ? 16u : 8u, ch = column ? 4u : 8u;
+                    const std::uint32_t bx0 = q[3] / cw, bx1 = (q[3] + q[5] - 1) / cw, by0 = (q[4] + first) / ch, by1 = (q[4] + last) / ch;
                     r[11] = squares;
                     r[12] = bx0;
                     r[13] = by0;
                     r[14] = bx1 - bx0 + 1;
-                    r[15] = 0;
+                    r[15] = column ? 1u : 0u;
                     squares += (bx1 - bx0 + 1) * (by1 - by0 + 1);
                 }
                 if (g_live) {
@@ -3173,6 +3179,12 @@ void queue_pre(const PreOp &op) {
 
 void submit(WGPUTextureView present_view);
 
+std::uint64_t g_uploads_skipped = 0;
+bool upload_skip_allowed() {
+    static const bool on = os::env("PS2_UPLOAD_SKIP") != "0";
+    return on && !g_live && !hwcache::g_on && !hw::enabled() && !g_tex_overrides_enabled && !g_tex_dump_enabled;
+}
+
 std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uint32_t lead_bits) {
     Image &im = g_image;
     const std::uint64_t bits = static_cast<std::uint64_t>(size) * 8;
@@ -3216,8 +3228,21 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
     op.y1 = im.dsay + last;
     op.image = im.id;
     const Range pal_range_of_upload = op.range;
+    const std::uint64_t content = source ? mix64(g_cache_uid, 0xCAC4Eull) : n < kCacheMinBytes ? bytes_id(bytes, n) : fresh_id();
+    // An upload that changes no block's identity puts back the bytes already there (the same bytes found again in the upload cache, or hashed
+    // when small, over blocks no draw or copy has written since): it is left out. Legaia 2 sends its ~85 textures and ~93 palettes again
+    // every frame, and at 4x every texel is compared in 16 samples (2.4 ms of chip time a battle frame). A batch that writes or reads the
+    // place is flushed first, as queue_pre would, so its draw's page numbers are in before the check. PS2_UPLOAD_SKIP=0 turns it off.
+    if (g_dec_on && (source || n < kCacheMinBytes) && upload_skip_allowed()) {
+        if (batch_conflict(op.range, false)) emit_all();
+        if (!id_upload(op.rec, content, false)) {
+            ++g_uploads_skipped;
+            im.done += pixels;
+            return used;
+        }
+    }
     queue_pre(op);
-    const bool upload_changed = g_dec_on ? id_upload(op.rec, source ? mix64(g_cache_uid, 0xCAC4Eull) : n < kCacheMinBytes ? bytes_id(bytes, n) : fresh_id()) : true;  // after queue_pre, as hwcache below
+    const bool upload_changed = g_dec_on ? id_upload(op.rec, content) : true;  // after queue_pre, as hwcache below
     if (g_tex_overrides_enabled || g_tex_dump_enabled) {
         if (op.range.lo < op.range.hi) {
             const std::uint32_t b0 = static_cast<std::uint32_t>(op.range.lo >> 8) & 0x3FFFu;
@@ -6055,6 +6080,7 @@ void stats() {
     tiles::report();
     stat::report();
     hwcache::report();
+    std::fprintf(stderr, "[gpu] %llu uploads left out (the bytes already there; PS2_UPLOAD_SKIP=0 keeps them)\n", static_cast<unsigned long long>(g_uploads_skipped));
     std::fprintf(stderr, "[gpu] %llu submits, dispatches:", static_cast<unsigned long long>(g_submits));
     for (int i = 0; i < kPipelines; ++i) std::fprintf(stderr, " %s %llu", kEntryPoints[i], static_cast<unsigned long long>(g_dispatches[i]));
     std::fprintf(stderr, "\n");
