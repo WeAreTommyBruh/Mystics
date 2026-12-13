@@ -75,6 +75,6 @@
 001506E0 34048140 0001001E 1
 # G13 party size (Settings > Gameplay > Party size): a roaming enemy's touch copies the party's order bytes into the battle's party
 # list at 0x2A4D18 (lb a0/a1/a2 from 0x3FDC9C..0x3FDC9E); -1 there is an empty place, as in the game's own scripted battles. The host
-# writes 1 at 0x1001C for two members or fewer and 1 at 0x10020 for one (ps2::set_party_size).
-002A4D44 2406FFFF 0001001C 1
+# writes 1 at 0x10022 for two members or fewer and 1 at 0x10020 for one (ps2::set_party_size). Not 0x1001C: that is the freecam's (G7).
+002A4D44 2406FFFF 00010022 1
 002A4D40 2405FFFF 00010020 1

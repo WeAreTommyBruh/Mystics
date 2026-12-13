@@ -183,10 +183,11 @@ void write_gameplay_assists() {
     st16(address + 2, (config >> 1) & 1u);
     st16(address + 4, exp != 10 ? 1u : 0u);
     st16(address + 6, static_cast<std::uint16_t>(exp));
-    // +8: battles take at most two members, +12: only the first (set_party_size; +10 is the ORDER help switch, kept by keep_ee)
+    // +14: battles take at most two members, +12: only the first (set_party_size). +8 is the freecam's switch (window.cpp, G7): a 1
+    // there black the field (its view from 0x8000), so it is not written here. +10 is the ORDER help switch, kept by keep_ee.
     write_party_limit(g_party_size.load(std::memory_order_relaxed));
     const auto size = g_party_size_used;  // the size in use: changes only while walking about
-    st16(address + 8, size <= 2 ? 1u : 0u);
+    st16(address + 14, size <= 2 ? 1u : 0u);
     st16(address + 12, size <= 1 ? 1u : 0u);
 }
 

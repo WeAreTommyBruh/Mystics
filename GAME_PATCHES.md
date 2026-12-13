@@ -235,7 +235,7 @@ The menu row steps 3, 2, 1 and round again with Enter, a click or Right (Left go
 When a roaming enemy is touched, the field builds the battle's party list at `0x314808` (four words; `-1` an empty place) from the
 order bytes at `0x3FDC9C` (`0x2A4D18`: `lb a0/a1/a2/a3, 0x18E4..0x18E7(v0)` with v0 = `0x3FC3B8`, called from `0x2BC87C`). The game's own
 scripted battles already fill it with one or two members (`0x117A1C`, `0x117A88`). Two toggles load `-1` instead
-(`addiu a2,zero,-1` at `0x2A4D44` while the halfword `0x1001C` is 1; `addiu a1,zero,-1` at `0x2A4D40` while `0x10020` is 1). The host
+(`addiu a2,zero,-1` at `0x2A4D44` while the halfword `0x10022` is 1 (`0x1001C` until 2026-12-13, which is the freecam's G7 switch and blacked the field); `addiu a1,zero,-1` at `0x2A4D40` while `0x10020` is 1). The host
 writes both at every vertical blank with the other gameplay halfwords (`gameplay_flags` + 8 and + 12; `+10` stays the ORDER help switch),
 from `party_size` in settings.ini (`ps2::set_party_size`). The order bytes are not touched, so saves keep the whole party. The debug
 page's boss fight (`host/cheats.cpp fight`) cuts its list the same way. Scripted battles that write the list themselves keep their party.
