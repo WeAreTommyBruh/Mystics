@@ -41,3 +41,36 @@ fetch_download() {
   echo "  To get it by hand: open that link in a browser, save the file as $fd_name, put it into $fd_show, then run this again (in the app: press Try again)." >&2
   return 1
 }
+
+# fetch_unzip <folder> <zip file name in it> [<subfolder of <folder> to unpack into>]
+# Unpacks a zip with whatever can read one. Git Bash's own tar is GNU tar, which cannot ("This does not look like a tar
+# archive"), and it comes before Windows' tar.exe (bsdtar, Windows 10 1803+) on Git Bash's PATH, so Windows' tar.exe is
+# called by its full path. The tool runs inside the folder with a plain file name: curl from Git for Windows and tar.exe read
+# their command line in the ANSI code page and cannot open a folder with letters outside it (Chinese on a Western Windows).
+fetch_unzip() {
+  fu_dir=$1; fu_zip=$2; fu_into=${3:-.}
+  mkdir -p "$fu_dir/$fu_into"
+  if command -v unzip > /dev/null; then (cd "$fu_dir/$fu_into" && unzip -o -q "$(fetch_rel "$fu_into")$fu_zip") && return 0; fi
+  if [ -n "${SYSTEMROOT:-}" ] && command -v cygpath > /dev/null; then
+    fu_wtar="$(cygpath -u "$SYSTEMROOT")/System32/tar.exe"
+    if [ -f "$fu_wtar" ]; then (cd "$fu_dir/$fu_into" && "$fu_wtar" -xf "$(fetch_rel "$fu_into")$fu_zip") && return 0; fi
+  fi
+  if tar --version 2> /dev/null | grep -q bsdtar; then (cd "$fu_dir/$fu_into" && tar -xf "$(fetch_rel "$fu_into")$fu_zip") && return 0; fi
+  for fu_7z in 7z "${ProgramW6432:-/nonexistent}/7-Zip/7z.exe" "${ProgramFiles:-/nonexistent}/7-Zip/7z.exe"; do
+    if command -v "$fu_7z" > /dev/null 2>&1 || [ -f "$fu_7z" ]; then
+      (cd "$fu_dir/$fu_into" && "$fu_7z" x -y -bd "$(fetch_rel "$fu_into")$fu_zip" > /dev/null) && return 0
+    fi
+  done
+  for fu_py in python3 python py; do
+    if "$fu_py" -c 'import sys; sys.exit(sys.version_info < (3,))' > /dev/null 2>&1; then
+      (cd "$fu_dir/$fu_into" && "$fu_py" -I -m zipfile -e "$(fetch_rel "$fu_into")$fu_zip" .) && return 0
+    fi
+  done
+  echo "could not unpack $fu_dir/$fu_zip: no unzip, Windows tar.exe, 7-Zip or Python found" >&2
+  return 1
+}
+# "../" for each level of a relative subfolder ("." gives nothing), so the zip is named from inside it
+fetch_rel() {
+  case "$1" in .|"") return 0 ;; esac
+  printf '%s' "$1" | sed 's#[^/][^/]*#..#g; s#$#/#'
+}
