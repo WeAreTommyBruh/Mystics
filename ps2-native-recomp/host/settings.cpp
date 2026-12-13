@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string_view>
 
@@ -406,6 +407,47 @@ bool save() {
     return !error;
 }
 
+// A renderer other than Vulkan or Software can end the program before the player can reach the menu to change it back (wgpu's
+// OpenGL backend aborts in EGL on some Linux desktops, BadAccess, a few frames in). userdata/renderer-check.txt names the renderer
+// while a start with it is not yet known to work; renderer_started (2 s of pictures, or a normal end in window.cpp) removes it. Found at the next
+// start with the same renderer, it means that start ended in a crash: the setting goes back to Vulkan.
+namespace {
+fs::path g_renderer_check;
+
+void remove_renderer_check() {
+    if (g_renderer_check.empty()) return;
+    std::error_code error;
+    fs::remove(g_renderer_check, error);
+    g_renderer_check.clear();
+}
+
+void check_renderer_start(const fs::path &user) {
+    const fs::path check = user / "renderer-check.txt";
+    std::error_code error;
+    if (fs::is_regular_file(check, error)) {
+        std::string word;
+        std::ifstream(check) >> word;
+        fs::remove(check, error);
+        if (word == renderer_word(g_settings.renderer) && g_settings.renderer != kRendererVulkan) {
+            std::fprintf(stderr, "[settings] the last start with the %s renderer ended in a crash: using Vulkan instead "
+                         "(Settings > Graphics > Renderer)\n", renderer_label(g_settings.renderer));
+            g_settings.renderer = kRendererVulkan;
+            save();
+            g_settings.renderer_fell_back = true;
+        }
+    }
+    const int r = g_settings.renderer;
+    if (r == kRendererVulkan || r == kRendererSoftware) return;
+    if (!(std::ofstream(check, std::ios::trunc) << renderer_word(r) << "\n")) return;
+    g_renderer_check = check;
+}
+}  // namespace
+
+void renderer_started() {  // from the game's thread (pictures) or the window's (the end): once
+    static std::once_flag once;
+    std::call_once(once, remove_renderer_check);
+}
+
 bool prepare(int &argc, char **&argv) {
     std::string base;
 #ifdef __ANDROID__
@@ -591,6 +633,8 @@ bool prepare(int &argc, char **&argv) {
             std::fprintf(stderr, "[standalone] HD textures need a pack index at %s\n", ps2::os::utf8(index).c_str());
     }
     // the renderer, unless the developer's switches already choose one
+    if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty())
+        check_renderer_start(user);
     g_settings.renderer_now = s.renderer;
     g_settings.texture_filter_now = s.texture_filter;
     if (ps2::os::env("PS2_TEXTURE_FILTER").empty())

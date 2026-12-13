@@ -93,6 +93,7 @@ struct Settings {
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
     int renderer_now = kRendererAuto;  // the one this run started with (not written)
+    bool renderer_fell_back = false;   // the last start with the saved renderer crashed: this run uses Vulkan (not written)
 };
 
 struct Standalone {
@@ -131,6 +132,8 @@ inline bool player_mode() { return standalone().on && !standalone().dev; }
 bool prepare(int &argc, char **&argv);
 
 bool save();  // settings.ini, written whole through a temporary file
+// The renderer drew pictures for a while: a crash at the next start is not blamed on it (settings.cpp check_renderer_start).
+void renderer_started();
 const char *display_mode_name(int mode);
 const char *renderer_word(int renderer);   // the word in settings.ini
 const char *renderer_label(int renderer);  // the name in the menu

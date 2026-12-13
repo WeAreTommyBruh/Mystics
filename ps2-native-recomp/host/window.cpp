@@ -2406,12 +2406,20 @@ bool shown_this_frame() {
     return answer;
 }
 
+// About 2 s of pictures: the renderer works, so a later crash does not send the next start back to Vulkan (settings.cpp
+// check_renderer_start). Called for each picture shown, from present() or the threaded vblank, whichever this run uses.
+void note_picture_shown() {
+    static int shown = 0;
+    if (shown < 120 && ++shown == 120) pcsettings::renderer_started();
+}
+
 void present() {
     if (!shown_this_frame()) {
         if (g_gpu_present) ps2::keep_frame_depth();  // the effects of the next picture shown need this frame's depth
         return;
     }
     g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
+    note_picture_shown();
     if (g_gpu_present) {
         ps2::present_frame();
         return;
@@ -3022,6 +3030,11 @@ bool open_window(bool fullscreen) {
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = true;
     }
+    if (pcsettings::current().renderer_fell_back) {  // settings.cpp check_renderer_start
+        g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1: Settings";
+        g_note_until = SDL_GetTicks() + 10000;
+        g_notice_text = g_note_text;
+    }
     std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
                  g_keys.inputs[keymap::Menu].empty() ? "" : (" or " + keymap::input_name(g_keys.inputs[keymap::Menu][0])).c_str());
     g_notice_until = SDL_GetTicks() + 30000;
@@ -3145,6 +3158,7 @@ int run_window(const std::function<int()> &emulate) {
         // Windows marks the window "not responding" and ends the program when it is clicked (ee_live.cpp, while_pumping).
         ps2::g_options.keep_alive = [] { poll(); };
         const int result = emulate();
+        pcsettings::renderer_started();  // a normal end
         finish_audio();
 #ifdef __APPLE__
         destroy_metal_view();
@@ -3156,6 +3170,7 @@ int run_window(const std::function<int()> &emulate) {
         if (shown_this_frame()) {
             ps2::post_present();
             g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
+            note_picture_shown();
         } else if (g_gpu_present) {
             ps2::post_keep_depth();  // the depth effects of the next picture shown need this frame's depth
         }
@@ -3231,6 +3246,7 @@ int run_window(const std::function<int()> &emulate) {
     destroy_metal_view();
 #endif
     if (g_card.state.load() == 0) SDL_Quit();  // a key card still open is on a thread inside SDL: the program ends without taking SDL down under it
+    pcsettings::renderer_started();  // a normal end (_Exit skips atexit)
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
     std::_Exit(result);
