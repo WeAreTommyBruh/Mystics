@@ -437,17 +437,31 @@ std::string fight(const Boss &b) {
     return "";
 }
 
+// The stats at kStats are worked out again (0x252780: on loading a save, and on equipping or levelling up) from the character's level,
+// equipment and the lasting bonuses kept in the party record (+0xF8 max HP, +0xFA max MP, +0xFC.. the stats in kStats' order from
+// +0x28), which are saved. A changed value moves that bonus by as much, so the next working out gives it again; the value itself is
+// written too, for now.
+constexpr std::uint32_t kRecords = 0x3FDCA8, kRecordStride = 0x1D8;
+void set_stat_value(std::uint32_t offset, unsigned value) {
+    const std::uint32_t base = character_base();
+    const std::uint32_t bonus_at = kRecords + static_cast<std::uint32_t>(g_character) * kRecordStride +
+                                   (offset == 0x20 ? 0xF8u : offset == 0x24 ? 0xFAu : 0xFCu + (offset - 0x28));
+    const int delta = static_cast<int>(value) - static_cast<int>(read16(base + offset));
+    const int bonus = static_cast<std::int16_t>(read16(bonus_at));
+    write16(bonus_at, static_cast<unsigned>(static_cast<std::uint16_t>(std::clamp(bonus + delta, -32768, 32767))));
+    write16(base + offset, value);
+}
+
 std::string change_stat(std::uint32_t offset, int step, unsigned most) {
     const unsigned now = read16(character_base() + offset);
-    write16(character_base() + offset, static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 0, static_cast<int>(most))));
+    set_stat_value(offset, static_cast<unsigned>(std::clamp(static_cast<int>(now) + step, 0, static_cast<int>(most))));
     return "";
 }
 
 // HP and MP: changing the maximum also fills the current value.
 void set_pool(std::uint32_t max_offset, unsigned value) {
-    const std::uint32_t address = character_base() + max_offset;
-    write16(address, value);
-    write16(address + 2, value);
+    set_stat_value(max_offset, value);
+    write16(character_base() + max_offset + 2, value);
 }
 
 std::string change_pool(std::uint32_t max_offset, int step, unsigned most) {
@@ -542,7 +556,7 @@ std::string set_number(int row, unsigned value) {
     case kMp: set_pool(0x24, value); break;
     case kMoney: write32(kGame, value); break;
     case kAmount: g_amount = static_cast<int>(value); break;
-    default: write16(character_base() + kStatRows[row - kFirstStat].offset, value); break;
+    default: set_stat_value(kStatRows[row - kFirstStat].offset, value); break;
     }
     return {};
 }
@@ -603,7 +617,7 @@ std::string choose(int row, bool &close) {
     case kMaxOut:
         change_pool(0x20, kMaxHp, kMaxHp);
         change_pool(0x24, kMaxMp, kMaxMp);
-        for (const Stat &s : kStatRows) write16(character_base() + s.offset, kMaxStat);
+        for (const Stat &s : kStatRows) set_stat_value(s.offset, kMaxStat);
         return character_name(g_character) + " maxed out";
     case kRestore: restore_party(); return "HP and MP restored";
     case kMoney: write32(kGame, kMaxMoney); return "Money " + std::to_string(kMaxMoney) + " G";
@@ -623,7 +637,7 @@ std::string choose(int row, bool &close) {
     }
     default:
         if (row >= kFirstStat && row < kFirstStat + kStatCount) {
-            write16(character_base() + kStatRows[row - kFirstStat].offset, kMaxStat);
+            set_stat_value(kStatRows[row - kFirstStat].offset, kMaxStat);
             return std::string(kStatRows[row - kFirstStat].name) + " " + std::to_string(kMaxStat);
         }
         return "";

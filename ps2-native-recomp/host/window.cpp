@@ -1430,7 +1430,8 @@ void player_command(quickmenu::Command c, int step) {
                                   s.exp_multiplier_tenths);
         break;
     case Command::party_size:
-        s.party_size = std::clamp(s.party_size + (step < 0 ? -1 : 1), 1, 3);
+        // Enter, a click or Right steps 3 -> 2 -> 1 -> 3 (the default is 3, so counting up from it did nothing); Left goes the other way
+        s.party_size = step < 0 ? (s.party_size >= 3 ? 1 : s.party_size + 1) : (s.party_size <= 1 ? 3 : s.party_size - 1);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));  // read by the next battle's setup
         break;
     case Command::lang_party: toggle_lang(); break;

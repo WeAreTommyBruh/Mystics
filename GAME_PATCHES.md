@@ -215,6 +215,8 @@ palettes not on the list; those stay in the game's colours.
 
 ## G13. Party size (Settings > Gameplay, code toggles)
 
+The menu row steps 3, 2, 1 and round again with Enter, a click or Right (Left goes the other way). Until 2026-12-13 it only counted up from the default of 3, so it could not be changed.
+
 When a roaming enemy is touched, the field builds the battle's party list at `0x314808` (four words; `-1` an empty place) from the
 order bytes at `0x3FDC9C` (`0x2A4D18`: `lb a0/a1/a2/a3, 0x18E4..0x18E7(v0)` with v0 = `0x3FC3B8`, called from `0x2BC87C`). The game's own
 scripted battles already fill it with one or two members (`0x117A1C`, `0x117A88`). Two toggles load `-1` instead
@@ -422,6 +424,13 @@ the Japanese image; the sound chip's output (`PS2_DUMP_AUDIO`, one thread) of th
 the battle-start cry and an attack shout.
 
 ## G11. Debug and cheats (Settings page, no change to the game's code)
+
+**Stats that last (2026-12-13):** the stats at `0x3FB7B0 + n*0x48` are worked out again by `0x252780` (the store at `0x252A64`) on
+loading a save and on changing equipment: the character's level growth, plus the lasting bonuses in the party record
+(`0x3FDCA8 + n*0x1D8`: +0xF8 max HP, +0xFA max MP, +0xFC STR, +0xFE DEF high, +0x100 DEF low, +0x102 INT, +0x104 MEN, +0x106 AGL,
++0x108 CHA; signed, saved with the game), plus the equipment. A changed HP, MP or stat used to be overwritten there. The page now
+moves that bonus by as much as it changes the value (`host/cheats.cpp set_stat_value`). TESTED headless from the owner's save: Lang's
+STR set to 999, then a helmet taken off in EQUIP: the game worked STR out again as 999 (692 without the bonus).
 
 Settings > Debug and cheats (`host/cheats.cpp`) works the game's RAM from the settings menu (the game runs under the menu and stops for one frame while a line does its work). Its writes
 go through `ps2::write_ee_later` (the next vertical blank). The page lays them over what it reads, so it shows a change at once.
