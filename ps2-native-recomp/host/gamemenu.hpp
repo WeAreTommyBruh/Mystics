@@ -16,7 +16,7 @@
 namespace gamemenu {
 
 // the pages: the list of categories, then one page each
-enum class Page { categories, display, graphics, performance, audio, controls, keys, system };
+enum class Page { categories, display, graphics, performance, audio, controls, keys, system, debug };
 
 struct Row {
     enum Kind {
@@ -28,6 +28,7 @@ struct Row {
         page,     // Enter opens a page
         key,      // Buttons and keys: a keyboard line (Enter waits for a key or mouse button)
         button,   // Buttons and keys: a controller line (Enter waits for a controller button)
+        cheat,    // Debug & cheats: a line of host/cheats.hpp (`index`); Left / Right go through its values, Enter does it
     } kind = action;
     std::string label, value, help;
     quickmenu::Command command = quickmenu::Command::none;
@@ -83,7 +84,7 @@ public:
     using Rows = std::function<std::vector<Row>(Page)>;
     void set_rows(Rows rows) { rows_ = std::move(rows); }
     bool is_open() const { return open_; }
-    void open();
+    void open(Page first = Page::categories);  // (Back on the first page closes the menu)
     void close() { open_ = false, capture_ = -1; }
     Page page() const { return stack_.empty() ? Page::categories : stack_.back().page; }
 
@@ -100,7 +101,8 @@ public:
     // Buttons and keys: a line waits for an input (the window gives it, or cancels); nothing moves the menu meanwhile
     bool capturing() const { return capture_ >= 0; }
     void stop_capture() { capture_ = -1; }
-    void set_key_note(std::string note) { key_note_ = std::move(note); }
+    void set_key_note(std::string note) { key_note_ = std::move(note); }  // the help line says it (Buttons and keys, Debug & cheats)
+    const Row *chosen() const;  // the highlighted row, if one is
 
     // The picture for a window this big (the game's 4:3 area, the whole height, in the middle); `frame` drives the cursor's animation
     // (the game's pictures, 60 a second). With `content` false only the hand and the bar are drawn again, on the page drawn last.

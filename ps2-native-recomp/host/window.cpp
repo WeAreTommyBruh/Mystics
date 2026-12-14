@@ -261,6 +261,14 @@ quickmenu::Menu g_menu;
 // it; it is drawn and fed like the quick menu (the game runs under it and gets no input), F1 keeps the quick menu
 gamemenu::Menu g_game;
 bool any_menu_open() { return g_menu.is_open() || g_game.is_open(); }
+// the debug page's highlighted line (host/cheats.hpp): the game-look menu's when it is open, else the quick menu's
+int cheat_row() {
+    if (g_game.is_open()) {
+        const gamemenu::Row *r = g_game.chosen();
+        return r && r->kind == gamemenu::Row::cheat ? r->index : -1;
+    }
+    return g_menu.debug_row();
+}
 // SETTINGS on the title screen goes as CONTINUE does: the game's other rows fade out (system.cpp title), the chosen one stays a moment,
 // then the picture fades to black and the settings open over black. Closed, the title comes back out of black.
 constexpr int kTitleHold = 84, kTitleFade = 48;  // pictures (1/60 s) as the game's CONTINUE: until the fade starts, and the fade
@@ -851,7 +859,7 @@ void show_key_card(const char *why) {
         SDL_MessageBoxData box{};
         box.flags = SDL_MESSAGEBOX_INFORMATION;
         box.window = nullptr;  // the box is not tied to the game window, whose thread is not the one that waits for it
-        box.title = "Keys (F1)";
+        box.title = "Keys";
         box.message = g_card.text.c_str();
         box.numbuttons = static_cast<int>(std::size(buttons));
         box.buttons = buttons;
@@ -876,7 +884,7 @@ void show_key_card(const char *why) {
     SDL_MessageBoxData box{};
     box.flags = SDL_MESSAGEBOX_INFORMATION;
     box.window = g_window;
-    box.title = "Keys (F1)";
+    box.title = "Keys";
     box.message = g_card.text.c_str();
     box.numbuttons = static_cast<int>(std::size(buttons));
     box.buttons = buttons;
@@ -1306,7 +1314,7 @@ void poll_updates() {
     }
     g_update_status = result.status;
     if (result.available && !g_menu.is_open()) {
-        g_note_text = result.status + " | F1: Updates";
+        g_note_text = result.status + " | F1, Settings, System: Updates";
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = false;
     }
@@ -2030,19 +2038,20 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::debug_settings: g_debug_note.clear(); break;
     case Command::debug_row: {
         if (!g_debug_number.empty()) {
-            g_debug_note = cheats::set_number(g_menu.debug_row(), static_cast<unsigned>(std::stoul(g_debug_number)));
+            g_debug_note = cheats::set_number(cheat_row(), static_cast<unsigned>(std::stoul(g_debug_number)));
             if (g_debug_note.empty()) g_debug_number.clear();
             break;
         }
         bool close = false;
-        g_debug_note = cheats::choose(g_menu.debug_row(), close);
+        g_debug_note = cheats::choose(cheat_row(), close);
         if (close) {
             close_menu(g_debug_note.c_str());
+            close_game_menu(g_debug_note.c_str());
             return;
         }
         break;
     }
-    case Command::debug_side: g_debug_note = cheats::side(g_menu.debug_row(), step); break;
+    case Command::debug_side: g_debug_note = cheats::side(cheat_row(), step); break;
     case Command::open_update_source:
 #ifndef __ANDROID__
         if (SDL_OpenURL(updates::source_page(pcsettings::current().dev_updates)) != 0)
@@ -2052,7 +2061,10 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::display_settings: case Command::graphics_settings: case Command::gameplay_settings:
     case Command::update_settings: case Command::back:
     case Command::none: menu_paint(); return;
-    case Command::resume: close_menu("Resume"); return;
+    case Command::resume:
+        close_menu("Resume");
+        close_game_menu("Return to the game");
+        return;
     case Command::save:
         close_menu("Quick save");
         g_note_wanted = true;  // the answer ("Saved") is shown over the picture
@@ -2163,11 +2175,12 @@ bool debug_number_event(const SDL_Event &e) {
         if (key >= SDL_SCANCODE_1 && key <= SDL_SCANCODE_9) digit = '1' + (key - SDL_SCANCODE_1);
         else if (key >= SDL_SCANCODE_KP_1 && key <= SDL_SCANCODE_KP_9) digit = '1' + (key - SDL_SCANCODE_KP_1);
         else if (key == SDL_SCANCODE_0 || key == SDL_SCANCODE_KP_0) digit = '0';
-        if (digit && cheats::number_limit(g_menu.debug_row())) {
+        if (digit && cheats::number_limit(cheat_row())) {
             if (!e.key.repeat && g_debug_number.size() < 8) {
                 g_debug_note.clear();
                 if (g_debug_number == "0") g_debug_number.clear();
                 g_debug_number += digit;
+                g_game_content = true;
                 menu_paint();
             }
             return true;
@@ -2181,6 +2194,7 @@ bool debug_number_event(const SDL_Event &e) {
         else if (key == SDL_SCANCODE_BACKSPACE) g_debug_number.pop_back();
         else return true;
         g_debug_note.clear();
+        g_game_content = true;
         menu_paint();
         return true;
     }
@@ -2191,6 +2205,7 @@ bool debug_number_event(const SDL_Event &e) {
         else if (e.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
             g_debug_number.clear();
             g_debug_note.clear();
+            g_game_content = true;
             menu_paint();
         }
         return true;
@@ -2259,6 +2274,17 @@ int pad_style_now() {
             return type == SDL_CONTROLLER_TYPE_XBOX360 || type == SDL_CONTROLLER_TYPE_XBOXONE ? 1 : type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO ? 2 : 0;
         }
     return pcsettings::current().xbox_icons ? 1 : 0;
+}
+
+// runs `work` while the game waits at the end of its frame (as menu_command does for a setting)
+template <typename Work>
+void with_game_parked(Work work) {
+    if (!g_threads) return work();
+    g_menu_hold.store(true, std::memory_order_release);
+    const Uint32 start = SDL_GetTicks();
+    while (!g_menu_parked.load(std::memory_order_acquire) && SDL_GetTicks() - start < 300) SDL_Delay(1);
+    work();
+    g_menu_hold.store(false, std::memory_order_release);
 }
 
 // The pages' rows, with the settings as they are now
@@ -2436,6 +2462,38 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         action("Return", Command::back, "Back to the list of settings.", false);
         break;
     }
+    case P::debug: {
+        // Legaia 2's own debug features (host/cheats.hpp), read from the game's memory while it waits
+        std::vector<cheats::Row> lines;
+        if (cheats::available(st.serial)) with_game_parked([&] { lines = cheats::rows(); });
+        const int typing = g_debug_number.empty() ? -1 : cheat_row();
+        for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
+            const cheats::Row &l = lines[static_cast<std::size_t>(i)];
+            if (!l.section.empty()) heading(gamemenu::font_safe(l.section).c_str());
+            Row r;
+            r.kind = Row::cheat;
+            r.index = i;
+            r.label = l.name;
+            r.value = i == typing ? g_debug_number + "_" : l.value;
+            // its help in the game's letters: "< >" (Left / Right) as the font's own arrows, quotes as the game's apostrophes
+            r.help.clear();
+            for (const char ch : cheats::help(i)) r.help += ch == '<' ? '\x10' : ch == '>' ? '\x11' : ch == '"' ? '\'' : ch;
+            if (i == typing) r.help = "Enter: set. Backspace: erase. Esc: cancel";
+            else if (cheats::number_limit(i) && r.help.find("Type") == std::string::npos) r.help += ". Type a number to set it";
+            rows.push_back(r);
+        }
+        if (lines.empty()) {
+            Row r;
+            r.kind = Row::action;
+            r.label = "Nothing here for this game";
+            r.enabled = false;
+            rows.push_back(r);
+        }
+        heading("More");
+        open("Settings", P::categories, "Display, graphics, sound, buttons, system.");
+        action("Return to the game", Command::resume, "Close this menu.", false);
+        break;
+    }
     }
     return rows;
 }
@@ -2491,18 +2549,7 @@ void reset_game_page(gamemenu::Page page) {
     std::fprintf(stderr, "[gamemenu] page %d back to its defaults\n", static_cast<int>(page));
 }
 
-// runs `work` while the game waits at the end of its frame (as menu_command does for a setting)
-template <typename Work>
-void with_game_parked(Work work) {
-    if (!g_threads) return work();
-    g_menu_hold.store(true, std::memory_order_release);
-    const Uint32 start = SDL_GetTicks();
-    while (!g_menu_parked.load(std::memory_order_acquire) && SDL_GetTicks() - start < 300) SDL_Delay(1);
-    work();
-    g_menu_hold.store(false, std::memory_order_release);
-}
-
-bool open_game_menu(const char *why) {
+bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::categories) {
     if (any_menu_open()) return false;
     if (!gamemenu::assets_ready()) {
         std::vector<std::string> names;
@@ -2517,8 +2564,10 @@ bool open_game_menu(const char *why) {
         bool ok = false;
         with_game_parked([&] { ok = gamemenu::load_assets(names, reason); });  // the disc is the game's: read while it waits
         if (!ok) {
-            std::fprintf(stderr, "[gamemenu] the game's menu art cannot be used (%s): the quick menu's settings open instead\n", reason.c_str());
-            open_menu(why);
+            std::fprintf(stderr, "[gamemenu] the game's menu art cannot be used (%s): the menu cannot open\n", reason.c_str());
+            g_note_text = "The menu needs the game's disc: " + reason;
+            g_note_until = SDL_GetTicks() + 8000;
+            g_start_note = false;
             return false;
         }
     }
@@ -2527,14 +2576,16 @@ bool open_game_menu(const char *why) {
     g_key_note.clear();
     g_menu.set_player(pcsettings::player_mode());  // its settings go through player_command (menu_command_now)
     g_game.set_rows(game_rows);
-    g_game.open();
+    g_game.open(first);
+    g_debug_number.clear();
+    g_debug_note.clear();
     g_game_content = true;
     SDL_SetRelativeMouseMode(SDL_FALSE);
     SDL_ShowCursor(SDL_ENABLE);
     if (const std::string font_check = ps2::os::env("PS2_MENU_FONT_CHECK"); !font_check.empty()) {
         // every text the pages can show, through the game's font: what has no letter there is listed (font_safe writes it out)
         int missing_rows = 0;
-        for (int p = 0; p <= static_cast<int>(gamemenu::Page::system); ++p)
+        for (int p = 0; p <= static_cast<int>(gamemenu::Page::debug); ++p)
             for (const gamemenu::Row &r : game_rows(static_cast<gamemenu::Page>(p))) {
                 std::string missing;
                 for (const std::string *t : {&r.label, &r.help, &r.note})
@@ -2644,6 +2695,7 @@ void game_request(const gamemenu::Request &r) {
         }
         if (r.command == Command::to_title || r.command == Command::quit) g_game.close();
         menu_command(r.command, r.step);  // (it draws the menu again)
+        if (r.command == Command::debug_row || r.command == Command::debug_side) g_game.set_key_note(gamemenu::font_safe(g_debug_note));
         if (r.command == Command::key_defaults) g_game.set_key_note(g_key_note);
         break;
     }
@@ -2735,6 +2787,12 @@ bool game_capture_event(const SDL_Event &e) {
 // Keys, buttons and the mouse while the game-look settings are open: all of them are the menu's
 bool game_menu_event(const SDL_Event &e) {
     if (g_game.capturing()) return game_capture_event(e);
+    if (g_game.page() == gamemenu::Page::debug && cheat_row() >= 0 && debug_number_event(e)) {  // a number typed into a debug line
+        g_game.set_key_note(gamemenu::font_safe(g_debug_note));
+        g_game_content = true;
+        menu_paint();
+        return true;
+    }
     const auto device = [](gamemenu::Device d) {
         if (g_device != d) g_device = d, g_game_content = true;  // the prompts change
     };
@@ -2833,8 +2891,10 @@ bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
     if (g_game.is_open()) return game_menu_event(e);
     if (!g_menu.is_open()) {
+        // F1 and Select + Start open Debug & cheats in the game's own look (Settings is on it too); the old quick menu is gone
+        const auto open_quick = [](const std::string &why) { open_game_menu(why.c_str(), gamemenu::Page::debug); };
         if (e.type == SDL_KEYDOWN && !e.key.repeat && is_menu_key(e.key.keysym.scancode)) {
-            open_menu((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode)).c_str());
+            open_quick(std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode));
             return true;
         }
         if (e.type == SDL_CONTROLLERBUTTONDOWN) {
@@ -2843,7 +2903,7 @@ bool menu_event(const SDL_Event &e) {
             const bool both = pad && ((b == SDL_CONTROLLER_BUTTON_START && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK)) ||
                                       (b == SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START)));
             if (b == SDL_CONTROLLER_BUTTON_GUIDE || both) {
-                open_menu(b == SDL_CONTROLLER_BUTTON_GUIDE ? "the controller's Guide button" : "Select + Start on the controller");
+                open_quick(b == SDL_CONTROLLER_BUTTON_GUIDE ? "the controller's Guide button" : "Select + Start on the controller");
                 return true;
             }
         }
@@ -3017,7 +3077,7 @@ void show_notice() {
     static bool opened = false;
     if (open_at && !opened && SDL_GetTicks() >= open_at) {
         opened = true;
-        if (!g_menu.is_open()) open_menu("PS2_OPEN_MENU");
+        open_game_menu("PS2_OPEN_MENU", gamemenu::Page::debug);
     }
     ps2::QuickNotice n;
     if (ps2::quick_notice(n)) {
@@ -3095,7 +3155,7 @@ void poll() {
         // waits behind the menu, the memory card is written now, and the surface is let go before Android destroys it. Back on the
         // screen the new surface is taken; the menu stays open until the player resumes.
         if (e.type == SDL_APP_WILLENTERBACKGROUND || e.type == SDL_APP_TERMINATING) {
-            open_menu("the app left the screen");
+            open_game_menu("the app left the screen", gamemenu::Page::debug);
             ps2::flush_memory_card();
             if (g_gpu_present) ps2::detach_window();
             continue;
@@ -3180,7 +3240,7 @@ void poll() {
     freecam_update();
     poll_port(0);
     poll_port(1);
-    if (touch::take_menu_tap() && !g_game.is_open()) open_menu("the Menu button of the touch controls was tapped");
+    if (touch::take_menu_tap()) open_game_menu("the Menu button of the touch controls was tapped", gamemenu::Page::debug);
     touch_paint();
     show_notice();
     if (g_menu.is_open() && g_menu.on_debug_page()) {  // its values (HP, money) change as the game runs
@@ -3877,16 +3937,16 @@ bool open_window(bool fullscreen) {
 #ifndef __ANDROID__
         check_for_updates();
 #endif
-        g_note_text = "F1 or Select + Start: Settings";
+        g_note_text = "F1 or Select + Start: Debug & cheats and Settings";
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = true;
     }
     if (pcsettings::current().renderer_fell_back) {  // settings.cpp check_renderer_start
-        g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1: Settings";
+        g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1, Settings: Performance";
         g_note_until = SDL_GetTicks() + 10000;
         g_notice_text = g_note_text;
     }
-    std::fprintf(stderr, "[menu] the quick menu: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
+    std::fprintf(stderr, "[menu] Debug & cheats: F1%s on the keyboard, hold Select then press Start (or Guide) on a controller\n",
                  g_keys.inputs[keymap::Menu].empty() ? "" : (" or " + keymap::input_name(g_keys.inputs[keymap::Menu][0])).c_str());
     g_notice_until = SDL_GetTicks() + 30000;
     refresh_title();

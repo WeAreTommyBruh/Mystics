@@ -334,6 +334,7 @@ const char *page_title(Page p) {
     case Page::controls: return "Controls";
     case Page::keys: return "Buttons & keys";
     case Page::system: return "System";
+    case Page::debug: return "Debug & cheats";
     }
     return "";
 }
@@ -415,13 +416,19 @@ bool assets_ready() { return g_assets.ready; }
 
 // ---------------------------------------------------------------- the cursor and the inputs
 
-void Menu::open() {
+void Menu::open(Page first) {
     open_ = true;
     capture_ = -1;
     armed_ = -1;
     key_note_.clear();
-    stack_.assign(1, Place{Page::categories, 0, 0});
+    stack_.assign(1, Place{first, 0, 0});
     refresh();
+}
+
+const Row *Menu::chosen() const {
+    if (!open_ || stack_.empty()) return nullptr;
+    const int at = stack_.back().selected;
+    return at >= 0 && at < static_cast<int>(shown_.size()) ? &shown_[static_cast<std::size_t>(at)] : nullptr;
 }
 
 void Menu::refresh() {
@@ -512,6 +519,11 @@ Request Menu::act(const Row &row, int step, bool by_enter) {
     case Row::toggle:
     case Row::choice:
     case Row::slider: return with({Request::run, row.command, step}, 0);
+    case Row::cheat: {
+        Request r{Request::run, by_enter ? quickmenu::Command::debug_row : quickmenu::Command::debug_side, step};
+        r.index = row.index;
+        return with(r, by_enter ? 1 : 0);
+    }
     }
     return {};
 }
@@ -521,7 +533,7 @@ Request Menu::side(int step) {
     refresh();
     if (!selectable(place().selected)) return {};
     const Row &row = shown_[static_cast<std::size_t>(place().selected)];
-    if (row.kind != Row::toggle && row.kind != Row::choice && row.kind != Row::slider) return {};
+    if (row.kind != Row::toggle && row.kind != Row::choice && row.kind != Row::slider && row.kind != Row::cheat) return {};
     return act(row, step, false);
 }
 
@@ -649,7 +661,7 @@ void Menu::draw_content(const Prompts &prompts) {
     // the help line: what the chosen row does, what waits for the next start, or what the key page is doing
     std::string help;
     if (capturing()) help = page() == Page::keys && chosen && chosen->kind == Row::button ? "Press a controller button. Esc: cancel" : "Press a key or mouse button. Esc: cancel";
-    else if (!key_note_.empty() && page() == Page::keys) help = key_note_;
+    else if (!key_note_.empty() && (page() == Page::keys || page() == Page::debug)) help = key_note_;
     else if (chosen && armed_ == p.selected) help = "Press again to confirm.";
     else if (chosen) {
         help = chosen->help;
@@ -713,6 +725,24 @@ void Menu::draw_content(const Prompts &prompts) {
             x = gx + gw + 14 + text_width(r.value) + 12;
             break;
         }
+        case Row::cheat: {  // its value between the arrows while it is highlighted (Left / Right go through it)
+            if (r.value.empty()) break;
+            x = std::min(400.0, std::max(x, kLabelX + text_width(font_safe(r.label)) + 16.0));  // (some of these labels are long)
+            const std::string v = font_safe(r.value);
+            const double room = 596 - (x + 20) - 20, shown = std::min(room, static_cast<double>(text_width(v)));
+            if (sel) {
+                text(c, std::string(1, kLeftArrow), x, y, on);
+                hits_.push_back({static_cast<int>(x) - 4, static_cast<int>(x) + 14, static_cast<int>(y - 3), static_cast<int>(y + 10), i, -1});
+            }
+            text_fit(c, v, x + 20, y, on, room);
+            const double right = x + 20 + shown + 6;
+            if (sel) {
+                text(c, std::string(1, kRightArrow), right, y, on);
+                hits_.push_back({static_cast<int>(right) - 4, static_cast<int>(right) + 14, static_cast<int>(y - 3), static_cast<int>(y + 10), i, 1});
+            }
+            x = right + 24;
+            break;
+        }
         case Row::key:
         case Row::button:
         case Row::page:
@@ -740,7 +770,7 @@ void Menu::draw_content(const Prompts &prompts) {
             std::string key, label;
         };
         std::vector<Prompt> list;
-        const bool sides = chosen && (chosen->kind == Row::choice || chosen->kind == Row::toggle || chosen->kind == Row::slider);
+        const bool sides = chosen && (chosen->kind == Row::choice || chosen->kind == Row::toggle || chosen->kind == Row::slider || (chosen->kind == Row::cheat && !chosen->value.empty()));
         if (prompts.device == Device::pad) {
             if (sides) list.push_back({-1, std::string(1, kLeftArrow) + std::string(1, kRightArrow), "Change"});
             list.push_back({3, "", "Select"});
