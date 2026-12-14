@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include "cpu.hpp"
 
 #include <cstdint>
@@ -110,6 +111,8 @@ void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes);
 // Runs a routine of the game's (a0, a1, the game's gp) on the game's thread, at the next point where it could take an interrupt, nested
 // as an interrupt handler is: the game's own code does a change for the host (the debug page gives an item with the game's routine).
 void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1 = 0);
+// The same with all eight argument registers (a0-a3, t0-t3): a game routine that takes more than two (Legaia 2's sound effects).
+void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args);
 // Writes bytes into EE RAM at every vertical blank from now on (a loaded state gets them back at once): text of the host's that a code
 // toggle points the game at, and the toggle's switch.
 void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes);

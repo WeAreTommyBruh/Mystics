@@ -252,7 +252,7 @@ void publish_routine() {
 }
 
 std::uint32_t run_guest(Cpu &c, Routine kind, std::uint32_t number, std::uint32_t address, std::uint32_t a0, std::uint32_t a1, std::uint32_t a2,
-                        std::uint32_t gp, std::uint32_t a3 = 0) {
+                        std::uint32_t gp, std::uint32_t a3 = 0, const std::uint32_t *t0_t3 = nullptr) {
     ThreadContext saved;
     save_context(c, saved);
     const bool nested = g_in_handler;
@@ -263,6 +263,8 @@ std::uint32_t run_guest(Cpu &c, Routine kind, std::uint32_t number, std::uint32_
     c.r[5].sd[0] = static_cast<std::int32_t>(a1);
     c.r[6].sd[0] = static_cast<std::int32_t>(a2);
     c.r[7].sd[0] = static_cast<std::int32_t>(a3);
+    if (t0_t3)
+        for (int i = 0; i < 4; ++i) c.r[8 + i].sd[0] = static_cast<std::int32_t>(t0_t3[i]);
     if (gp) c.r[28].sd[0] = static_cast<std::int32_t>(gp);
     c.r[29].sd[0] = static_cast<std::int32_t>(kKernelStackTop - (nested ? 0x4000u : 0u));
     c.r[31].sd[0] = static_cast<std::int32_t>(kHandlerReturn);
@@ -300,7 +302,8 @@ void run_traced(Cpu &c, bool dmac, unsigned cause, const std::vector<Handler> &h
 // call_ee_later's routines (ps2/system.hpp): asked for on the host's thread, run on the game's at the next point it could take an
 // interrupt, one after another in the order asked
 struct HostCall {
-    std::uint32_t address, gp, a0, a1;
+    std::uint32_t address, gp;
+    std::uint32_t args[8];  // a0-a3, t0-t3 (the EE's eight argument registers)
 };
 std::mutex g_host_calls_lock;
 std::vector<HostCall> g_host_calls;
@@ -313,7 +316,7 @@ void run_host_calls(Cpu &c) {
         calls.swap(g_host_calls);
         g_host_calls_waiting.store(false, std::memory_order_relaxed);
     }
-    for (const HostCall &h : calls) run_guest(c, Routine::kHost, 0, h.address, h.a0, h.a1, 0, h.gp);
+    for (const HostCall &h : calls) run_guest(c, Routine::kHost, 0, h.address, h.args[0], h.args[1], h.args[2], h.gp, h.args[3], h.args + 4);
 }
 
 void run_intc(Cpu &c, unsigned cause) {
@@ -1496,8 +1499,13 @@ const char *syscall_name(std::uint32_t n) {
 namespace ps2 {
 
 void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1) {
+    call_ee_later(address, gp, std::array<std::uint32_t, 8>{a0, a1, 0, 0, 0, 0, 0, 0});
+}
+void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args) {
     std::lock_guard<std::mutex> hold(kernel::g_host_calls_lock);
-    kernel::g_host_calls.push_back({address, gp, a0, a1});
+    kernel::HostCall call{address, gp, {}};
+    for (int i = 0; i < 8; ++i) call.args[i] = args[static_cast<std::size_t>(i)];
+    kernel::g_host_calls.push_back(call);
     kernel::g_host_calls_waiting.store(true, std::memory_order_relaxed);
 }
 

@@ -276,6 +276,16 @@ void load_settings() {
         else if (name == "text") g_settings.sharp_2d = std::clamp(number, 0, 3);
         else if (name == "volume") g_settings.volume = std::clamp(number, 0, 10);
         else if (name == "anti_blur") g_settings.anti_blur = value != "off";
+        else if (name == "pad_buttons") {  // eight numbers: the controller button for Cross, Circle, Square, Triangle, L1, R1, L2, R2
+            std::array<int, 8> map{};
+            std::istringstream in(value);
+            int n = 0;
+            for (std::string word; n < 8 && std::getline(in, word, ',');) map[static_cast<std::size_t>(n++)] = std::atoi(word.c_str());
+            bool ok = n == 8;
+            for (int i = 0; i < 8 && ok; ++i)
+                for (int j = 0; j < i; ++j) ok = ok && map[static_cast<std::size_t>(i)] != map[static_cast<std::size_t>(j)];
+            if (ok) g_settings.pad_map = map;
+        }
         else if (name == "renderer") {
             for (int i = 0; i < kRendererCount; ++i)
                 if (value == renderer_word(i)) g_settings.renderer = i;
@@ -298,6 +308,10 @@ std::string exp_multiplier_text(int tenths) {
 }
 
 Standalone &standalone() { return g_standalone; }
+const char *pad_button_name(int slot) {
+    static const char *const kNames[8] = {"Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2"};
+    return slot >= 0 && slot < 8 ? kNames[slot] : "";
+}
 Settings &current() { return g_settings; }
 
 const char *display_mode_name(int mode) {
@@ -396,6 +410,9 @@ bool save() {
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
          << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n";
+    text << "pad_buttons = ";
+    for (int i = 0; i < 8; ++i) text << (i ? "," : "") << s.pad_map[static_cast<std::size_t>(i)];
+    text << "\n";
     const fs::path path = ps2::os::path(g_standalone.settings_path), temporary = path.string() + ".new";
     {
         std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -556,6 +573,11 @@ bool prepare(int &argc, char **&argv) {
         else if (name == "wide_ui") g_standalone.wide_ui = value == "1";
         else if (name == "title_extra") g_standalone.title_extra = value;
         else if (name == "title_extra_text") g_standalone.title_extra_text = value;
+        else if (name == "config_row") g_standalone.config_row = value;
+        else if (name == "config_row_look") g_standalone.config_row_look = value;
+        else if (name == "config_row_text") g_standalone.config_row_text = value;
+        else if (name == "menu_sound") g_standalone.menu_sound = value;
+        else if (name == "menu_assets") g_standalone.menu_assets = value;
         else if (name == "render_lines") g_standalone.render_lines = std::clamp(std::atoi(value.c_str()), 112, 1024);
     }
     if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
@@ -600,6 +622,15 @@ bool prepare(int &argc, char **&argv) {
     if (!g_standalone.title_extra.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA").empty()) ps2::os::set_env("PS2_TITLE_EXTRA", g_standalone.title_extra);
     if (!g_standalone.title_extra_text.empty() && !g_standalone.dev && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty())
         ps2::os::set_env("PS2_TITLE_EXTRA_TEXT", g_standalone.title_extra_text);
+    // the options page's Settings row (ps2/video.hpp config_row) and the game's own menu sounds, also only for the player's settings menu
+    if (!g_standalone.dev && !g_standalone.config_row.empty()) {
+        const std::pair<const char *, const std::string *> rows[] = {{"PS2_CONFIG_ROW", &g_standalone.config_row},
+                                                                     {"PS2_CONFIG_ROW_LOOK", &g_standalone.config_row_look},
+                                                                     {"PS2_CONFIG_ROW_TEXT", &g_standalone.config_row_text}};
+        for (const auto &[env, value] : rows)
+            if (!value->empty() && ps2::os::env(env).empty()) ps2::os::set_env(env, *value);
+    }
+    if (!g_standalone.menu_sound.empty() && ps2::os::env("PS2_MENU_SOUND").empty()) ps2::os::set_env("PS2_MENU_SOUND", g_standalone.menu_sound);
     g_settings.xbox_icons_now = s.xbox_icons;
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");

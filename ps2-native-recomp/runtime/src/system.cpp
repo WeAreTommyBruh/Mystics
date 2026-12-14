@@ -1,3 +1,5 @@
+#include <array>
+#include <sstream>
 #include "dmac.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
@@ -376,6 +378,83 @@ void frame(PadSample &pad, unsigned &apply) {
 }
 }  // namespace title
 
+// The extra row of the game's own options page (ps2/video.hpp config_row), on the pad state of port 1 as the game is about to get it, as
+// the title's extra line above: the buttons it uses are kept from the game until they are let go.
+namespace configrow {
+struct Config {
+    bool on = false;
+    std::uint32_t pointer = 0, handler_offset = 0, handler = 0, open_offset = 0, cursor_offset = 0, after = 0;
+};
+const Config &config() {
+    static const Config c = [] {
+        Config c;
+        if (const char *spec = std::getenv("PS2_CONFIG_ROW"))
+            c.on = std::sscanf(spec, "%x,%x,%x,%x,%x,%x", &c.pointer, &c.handler_offset, &c.handler, &c.open_offset, &c.cursor_offset, &c.after) == 6;
+        return c;
+    }();
+    return c;
+}
+constexpr std::uint16_t kSelect = 1u << 0, kStart = 1u << 3, kUp = 1u << 4, kRight = 1u << 5, kDown = 1u << 6, kLeft = 1u << 7;
+constexpr std::uint16_t kTriangle = 1u << 12, kCircle = 1u << 13, kCross = 1u << 14, kSquare = 1u << 15;
+std::mutex g_lock;
+ConfigRow g_row;
+bool g_open = false;
+std::uint16_t g_last = 0, g_kept = 0;
+int g_grace = 0;  // pictures in which the game's cursor may still be on its way to the given row (Up from the next one selects the extra row)
+// the options window's cursor, -1 when the window is not open
+int cursor() {
+    const Config &c = config();
+    const std::uint32_t window = ld32(c.pointer);
+    if (window < 0x100000u || window >= 0x2000000u - 0x100u) return -1;
+    if (ld32(window + c.handler_offset) != c.handler || ld32(window + c.open_offset) != 1u) return -1;
+    return static_cast<int>(ld32(window + c.cursor_offset));
+}
+void frame(PadSample &pad, unsigned &apply) {
+    if (!config().on) return;
+    std::uint16_t held = pad.buttons;
+    if (pad.axes[3] < 0x40) held |= kUp;
+    if (pad.axes[3] > 0xC0) held |= kDown;
+    const std::uint16_t pressed = held & ~g_last;
+    g_last = held;
+    const int row = cursor(), after = static_cast<int>(config().after);
+    const bool up = row >= 0 && gs::config_row_seen();
+    static const bool log = std::getenv("PS2_CONFIG_ROW_LOG") != nullptr;  // each press while the window is open: what the row made of it
+    if (log && pressed && row >= 0)
+        std::fprintf(stderr, "[config-row] frame %llu: pressed %04X, cursor %d, page seen %d, chosen %d\n", static_cast<unsigned long long>(g_frames), pressed, row,
+                     gs::config_row_seen() ? 1 : 0, g_row.selected ? 1 : 0);
+    std::lock_guard<std::mutex> hold(g_lock);
+    bool selected = up && g_row.selected;
+    if (g_grace) --g_grace;
+    if (selected) {
+        if (row != after && !g_grace) selected = false;  // the game moved its cursor on its own
+        else if (pressed & (kUp | kCircle)) {
+            selected = false;
+            if (pressed & kUp) g_kept |= kUp;  // the game's cursor is on the row above already
+            play_menu_sound(2);
+        } else if (pressed & kDown)
+            selected = false;  // the game takes it: its cursor goes on to its next row
+        else if (pressed & (kCross | kStart))
+            g_open = true;
+        // nothing else reaches the game's row under the extra one (Left and Right would change it)
+        g_kept |= pressed & (kCross | kStart | kLeft | kRight | kTriangle | kSquare | kSelect);
+    } else if (up && row == after && (pressed & kDown)) {
+        selected = true;
+        g_kept |= kDown;
+        play_menu_sound(2);
+    } else if (up && row == after + 1 && (pressed & kUp)) {
+        selected = true;  // the game moves its cursor up to the given row (with its own sound), the extra row is shown chosen
+        g_grace = 20;
+    }
+    g_kept &= held;
+    if (g_kept || g_row.selected != selected) apply |= 1u;
+    pad.buttons &= static_cast<std::uint16_t>(~g_kept);
+    if (g_kept & (kUp | kDown)) pad.axes[3] = 0x80;
+    g_row.shown = up;
+    g_row.selected = selected;
+    gs::config_row_state(row >= 0, selected);
+}
+}  // namespace configrow
+
 void latch_pads() {
     PadSample pads[2];
     unsigned apply;
@@ -389,6 +468,7 @@ void latch_pads() {
     }
     quick::pads_hook(pads, apply);
     title::frame(pads[0], apply);
+    configrow::frame(pads[0], apply);
     for (int p = 0; p < 2; ++p) {
         if (!(apply & (1u << p))) continue;
         iop::sio2::set_buttons(p, pads[p].buttons);
@@ -834,6 +914,48 @@ bool take_title_extra_open() {
     const bool open = title::g_open;
     title::g_open = false;
     return open;
+}
+
+ConfigRow config_row() {
+    std::lock_guard<std::mutex> hold(configrow::g_lock);
+    return configrow::g_row;
+}
+bool take_config_row_open() {
+    std::lock_guard<std::mutex> hold(configrow::g_lock);
+    const bool open = configrow::g_open;
+    configrow::g_open = false;
+    return open;
+}
+bool play_menu_sound(int effect) {
+    struct Sound {
+        bool on = false;
+        std::uint32_t routine = 0, gp = 0;
+        std::array<std::uint32_t, 8> args{};
+        int effect_arg = -1;
+    };
+    static const Sound sound = [] {
+        Sound s;
+        const char *spec = std::getenv("PS2_MENU_SOUND");
+        if (!spec) return s;
+        std::istringstream in(spec);
+        std::string word;
+        int n = 0;
+        while (std::getline(in, word, ',') && n < 10) {
+            if (n >= 2 && (word == "N" || word == "n")) s.effect_arg = n - 2;
+            const std::uint32_t v = static_cast<std::uint32_t>(std::strtoul(word.c_str(), nullptr, 16));
+            if (n == 0) s.routine = v;
+            else if (n == 1) s.gp = v;
+            else s.args[static_cast<std::size_t>(n - 2)] = v;
+            ++n;
+        }
+        s.on = n == 10 && s.effect_arg >= 0;
+        return s;
+    }();
+    if (!sound.on) return false;
+    std::array<std::uint32_t, 8> args = sound.args;
+    args[static_cast<std::size_t>(sound.effect_arg)] = static_cast<std::uint32_t>(effect);
+    call_ee_later(sound.routine, sound.gp, args);
+    return true;
 }
 
 void set_anti_blur(bool on) { g_anti_blur.store(on ? 1 : 0, std::memory_order_relaxed); }

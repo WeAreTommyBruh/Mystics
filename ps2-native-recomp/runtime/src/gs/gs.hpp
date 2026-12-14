@@ -104,6 +104,10 @@ TitleMenuSeen title_menu_seen();
 // from the pad side each picture: the title menu is up (the extra row is drawn), the extra row is chosen (the game's cursor is left out
 // and drawn before the extra row)
 void title_extra_state(bool shown, bool selected);
+// The extra row of a game's own options page (ps2/video.hpp config_row): from the pad side each picture, the page is up and the extra row
+// is chosen; the GS answers with the picture the page was last seen settled in (its rows where the game puts them, not sliding in).
+void config_row_state(bool shown, bool selected);
+bool config_row_seen();  // the page was seen settled in one of the last few pictures
 
 // Base pointer and buffer width of the texture's mip levels 0 to 6 (TEX0, TEX1 MTBA, MIPTBP1/2), the same for both renderers.
 void mip_levels(const Context &c, std::uint32_t bp[7], std::uint32_t bw[7]);

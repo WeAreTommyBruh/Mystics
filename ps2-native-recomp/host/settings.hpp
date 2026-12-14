@@ -18,6 +18,7 @@
 // The player's settings are in settings.ini in the user folder (userdata/ next to the program when that can be written, else the
 // system's folder for program data). --dev on the command line keeps the developer's quick menu, keys and title instead.
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,6 +47,11 @@ inline constexpr TextureFilter kTextureFilters[] = {
 inline constexpr int kTextureFilterCount = static_cast<int>(sizeof kTextureFilters / sizeof kTextureFilters[0]);
 
 std::string menu_size_text(double size);  // "2.5": a menu size as settings.ini and the menu write it
+
+constexpr int kPadButtons = 8;
+constexpr int kLeftTrigger = 100, kRightTrigger = 101;
+constexpr std::array<int, 8> default_pad_map() { return {0, 1, 2, 3, 9, 10, kLeftTrigger, kRightTrigger}; }  // A B X Y, the shoulders, the triggers
+const char *pad_button_name(int slot);  // "Cross", "L1"
 
 struct Settings {
     bool dev_updates = false;
@@ -93,6 +99,9 @@ struct Settings {
     int renderer = kRendererAuto;
     bool anti_blur = true;   // leave out the game's own frame blend (ps2/video.hpp), as PCSX2's Anti-Blur does by default
     int renderer_now = kRendererAuto;  // the one this run started with (not written)
+    // Settings > Buttons and keys: the controller button that gives each of the console's Cross, Circle, Square, Triangle, L1, R1, L2,
+    // R2 (an SDL game controller button, or kLeftTrigger / kRightTrigger); Select, Start and the d-pad stay where they are
+    std::array<int, 8> pad_map = default_pad_map();
     bool renderer_fell_back = false;   // the last start with the saved renderer crashed: this run uses Vulkan (not written)
 };
 
@@ -116,6 +125,9 @@ struct Standalone {
     int render_lines = 448;
     bool wide_ui = false;
     std::string title_extra, title_extra_text;
+    std::string config_row, config_row_look, config_row_text;  // the options page's Settings row (ps2/video.hpp config_row)
+    std::string menu_sound;   // the game's own sound effects for the settings menu (ps2/video.hpp play_menu_sound)
+    std::string menu_assets;  // where the settings menu's art is on the player's disc (host/gamemenu.cpp)
     std::string source_tag, source_commit;
     std::string base_dir;      // the program's folder
     std::string user_dir;      // settings.ini, keys.ini, saves/, logs/

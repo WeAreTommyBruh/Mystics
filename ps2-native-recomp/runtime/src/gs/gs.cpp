@@ -958,8 +958,8 @@ bool draw(const State &s, int needed) {
         std::fprintf(stderr, "[gs-vert] f%llu #%llu", static_cast<unsigned long long>(g_frame), static_cast<unsigned long long>(n));
         for (int i = 0; i < needed; ++i) {
             const Vertex &v = s.queue[i];
-            std::fprintf(stderr, " | %.3f %.3f %u %.5f %.5f %.5f uv %.2f %.2f", (static_cast<int>(v.x) - ofx) / 16.0, (static_cast<int>(v.y) - ofy) / 16.0, v.z, v.s, v.t,
-                         v.q, v.u / 16.0, v.v / 16.0);
+            std::fprintf(stderr, " | %.3f %.3f %u %.5f %.5f %.5f uv %.2f %.2f rgba %02X%02X%02X%02X", (static_cast<int>(v.x) - ofx) / 16.0, (static_cast<int>(v.y) - ofy) / 16.0, v.z, v.s, v.t,
+                         v.q, v.u / 16.0, v.v / 16.0, static_cast<unsigned>(v.r), static_cast<unsigned>(v.g), static_cast<unsigned>(v.b), static_cast<unsigned>(v.a));
         }
         std::fprintf(stderr, "\n");
     }
@@ -1373,6 +1373,163 @@ void frame_end() {
 }
 }  // namespace titlemenu
 
+// The extra row of a game's own options page (ps2/video.hpp config_row). PS2_CONFIG_ROW_LOOK says how the page is drawn: the font's
+// texture (TBP, hex), the hand cursor's (hex), the first row's top line, the rows' spacing, how many rows come before the extra one, the
+// top line of the row that follows them, the rows' left edge, how far left of it the hand is drawn, the help line's left edge and top
+// line (Legaia 2's CONFIG: 3140,3340,41.5,13,11,185.5,56,44,192,18.5). The rows before the extra one are drawn closer together so it fits
+// above the next one; with the extra row chosen the game's hand and highlight bar (left on the row above, where the game's cursor stays)
+// are drawn on it, and its help line in place of the game's. Letters come from the game's own font in graphics memory, drawn with the
+// registers of the game's own next row (configrow::draw_extra), and go through draw_queue so the 16:9 UI moves them with the page.
+namespace configrow {
+struct Look {
+    bool on = false;
+    std::uint32_t font = 0, hand = 0;
+    int first = 0, spacing = 0, rows = 0, next = 0, left = 0, hand_left = 0, help_left = 0, help_top = 0;  // 1/16 lines and pixels
+    int tight = 0;  // the spacing the rows get
+    std::string word, help;
+};
+const Look &look() {
+    static const Look l = [] {
+        Look l;
+        unsigned font = 0, hand = 0;
+        float first = 0, spacing = 0, next = 0, help_top = 0;
+        int rows = 0, left = 0, hand_left = 0, help_left = 0;
+        const char *spec = std::getenv("PS2_CONFIG_ROW_LOOK");
+        const char *text = std::getenv("PS2_CONFIG_ROW_TEXT");
+        if (!spec || !text || !std::getenv("PS2_CONFIG_ROW")) return l;
+        if (std::sscanf(spec, "%x,%x,%f,%f,%d,%f,%d,%d,%d,%f", &font, &hand, &first, &spacing, &rows, &next, &left, &hand_left, &help_left, &help_top) != 10 || rows < 1)
+            return l;
+        const std::string t = text;
+        const std::size_t bar = t.find('|');
+        l.word = t.substr(0, bar);
+        if (bar != std::string::npos) l.help = t.substr(bar + 1);
+        l.font = font, l.hand = hand;
+        l.first = static_cast<int>(first * 16), l.spacing = static_cast<int>(spacing * 16), l.rows = rows, l.next = static_cast<int>(next * 16);
+        l.left = left * 16, l.hand_left = hand_left * 16, l.help_left = help_left * 16, l.help_top = static_cast<int>(help_top * 16);
+        l.tight = (l.next - l.first) / (rows + 1);
+        l.on = l.tight > 0 && l.tight <= l.spacing;
+        return l;
+    }();
+    return l;
+}
+// Legaia 2's menu font (sys_tmd.dat, 16x16 cells, drawn 16 wide and 8 lines high): a letter's cell, -1 when the font has none
+bool glyph(char ch, int &u, int &v, bool &low) {
+    static const char *const kRows[] = {
+        "0123456789.-!/%+",  // V 160
+        "ABCDEFGHIJKLMNOP",  // 176
+        "QRSTUVWXYZ:;()\x01\x01",
+        "abcdefghijklmnop",  // 208
+        "qrstuvwxyz_\x01\x01?,\x27",
+    };
+    for (int r = 0; r < 5; ++r)
+        for (int i = 0; i < 16; ++i)
+            if (kRows[r][i] == ch) {
+                u = i * 16, v = 160 + r * 16, low = r >= 3;
+                return true;
+            }
+    if (ch == '&') return u = 0, v = 144, low = false, true;
+    return false;
+}
+std::atomic<bool> g_show{false}, g_selected{false};
+std::atomic<std::uint64_t> g_settled{0};  // the last picture with the page's next row where it belongs (counted in g_pictures)
+std::atomic<std::uint64_t> g_pictures{1};  // pictures ended here (the GS's own count: trace::g_frame is not the game's after a state load)
+bool g_now_settled = false, g_extra_drawn = false, g_extra_due = false;
+bool g_help_due = false, g_help_drawn = false;  // the help line is drawn with the registers of the game's own (its window's scissor)
+int g_field = 0;  // this field's offset from the page's places (0 or half a line), for what is drawn at a place of its own
+bool settled() {
+    const std::uint64_t at = g_settled.load(std::memory_order_relaxed);
+    return g_show.load(std::memory_order_relaxed) && at && at + 3 >= g_pictures.load(std::memory_order_relaxed);
+}
+// a sprite of the page: false to leave it out; move_x, move_y (1/16 pixels and lines) to draw it elsewhere
+bool sprite(const State &s, int needed, int &move_x, int &move_y) {
+    if (needed != 2) return true;
+    const Look &l = look();
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    const int x0 = std::min(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx;
+    const int x1 = std::max(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx;
+    const int y0 = std::min(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy;
+    const int y1 = std::max(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy;
+    const bool textured = attr & 0x10u;
+    const std::uint32_t tbp = static_cast<std::uint32_t>(c.tex0 & 0x3FFFu);
+    const bool font = textured && tbp == l.font && y1 - y0 <= 16 * 16;
+    // the next row's first letter where the game puts it: the page is settled (an interlaced picture's odd field is half a line lower)
+    if (font && x0 == l.left && std::abs(y0 - l.next) <= 8 && !g_extra_drawn) {
+        g_field = y0 - l.next;
+        g_now_settled = true;
+        if (settled()) g_extra_due = true;
+    }
+    if (!settled()) return true;
+    const bool selected = g_selected.load(std::memory_order_relaxed);
+    const bool hand = textured && tbp == l.hand && x1 - x0 == 52 * 16 && y1 - y0 <= 16 * 16;
+    const bool bar = !textured && x1 - x0 > 400 * 16 && y1 - y0 <= 12 * 16;
+    if (font && selected && y0 < l.first - 8 * 16 && x0 >= l.help_left && !l.help.empty()) {  // the game's help line: ours in its place
+        if (!g_help_drawn) g_help_due = true, g_field = (y0 - l.help_top) & 15;  // (a small letter is a whole line lower)
+        return false;
+    }
+    if (!font && !hand && !bar && !(textured && tbp == l.hand && y1 - y0 <= 16 * 16)) return true;
+    const int top = l.first - 4 * 16;
+    if (y0 < top || y0 >= top + l.rows * l.spacing) return true;
+    const int row = (y0 - top) / l.spacing;
+    move_y = -row * (l.spacing - l.tight);
+    if (selected && row == l.rows - 1 && (hand || bar)) {  // the game's cursor stays on the row above the extra one: its hand and bar go there
+        move_y += l.tight;
+        if (hand) move_x = (l.left - l.hand_left) - x0;
+    }
+    return true;
+}
+// the extra row in the font of the game's own next row (whose first letter is in s.queue), or its help line in place of the game's
+void draw_extra(State &s, bool help = false) {
+    if (help) g_help_due = false, g_help_drawn = true;
+    else g_extra_due = false, g_extra_drawn = true;
+    const Look &l = look();
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    const Vertex saved[2] = {s.queue[0], s.queue[1]};
+    const bool selected = g_selected.load(std::memory_order_relaxed);
+    const auto text = [&](const std::string &str, int x, int y, std::uint32_t rgba) {
+        for (char ch : str) {
+            int u = 0, v = 0;
+            bool low = false;
+            if (glyph(ch, u, v, low)) {
+                Vertex corner[2] = {saved[0], saved[0]};
+                for (int i = 0; i < 2; ++i) {
+                    corner[i].r = rgba >> 24, corner[i].g = (rgba >> 16) & 0xFF, corner[i].b = (rgba >> 8) & 0xFF, corner[i].a = rgba & 0xFF;
+                    corner[i].x = static_cast<std::uint32_t>(x + i * 16 * 16 + ofx);
+                    corner[i].y = static_cast<std::uint32_t>(y + g_field + (low ? 16 : 0) + i * 8 * 16 + ofy);
+                    corner[i].u = static_cast<std::uint32_t>((u + i * 16) * 16), corner[i].v = static_cast<std::uint32_t>((v + i * 16) * 16 + 4);
+                }
+                s.queue[0] = corner[0], s.queue[1] = corner[1];
+                draw_queue(s, 2);
+            }
+            x += 10 * 16;
+        }
+    };
+    // the game's own colours: its action rows are grey until chosen, its help line and chosen rows light
+    if (help) text(l.help, l.help_left, l.help_top, 0x7878787Fu);
+    else text(l.word, l.left, l.first + l.rows * l.tight, selected ? 0x7878787Fu : 0x40404040u);
+    s.queue[0] = saved[0], s.queue[1] = saved[1];
+}
+void frame_end() {
+    const std::uint64_t picture = g_pictures.fetch_add(1, std::memory_order_relaxed);
+    if (g_now_settled) g_settled.store(picture, std::memory_order_relaxed);
+    g_now_settled = g_extra_drawn = g_extra_due = g_help_due = g_help_drawn = false;
+}
+}  // namespace configrow
+
+void config_row_state(bool shown, bool selected) {
+    configrow::g_show.store(shown, std::memory_order_relaxed);
+    configrow::g_selected.store(selected, std::memory_order_relaxed);
+}
+bool config_row_seen() {
+    const std::uint64_t at = configrow::g_settled.load(std::memory_order_relaxed);
+    return at && at + 8 >= configrow::g_pictures.load(std::memory_order_relaxed);
+}
+
 void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count) {
     std::lock_guard hold(rainbow::g_lock);
     rainbow::g_known.assign(hashes, hashes + count);
@@ -1429,6 +1586,9 @@ static void draw_queue(State &s, int needed) {
     }
     int lift_by = 0;  // lines the title menu's row is drawn higher (titlemenu::sprite); the game's vertices stay as they are
     if (draw && (prim == 6 || (prim >= 3 && prim <= 5)) && titlemenu::config().on && !titlemenu::sprite(s, needed, lift_by)) [[unlikely]] draw = false;
+    int move_x = 0, move_y = -lift_by * 16;  // the same in 1/16 pixels and lines, for the options page's extra row (configrow::sprite)
+    if (draw && prim == 6 && configrow::look().on && configrow::g_show.load(std::memory_order_relaxed) && !configrow::sprite(s, needed, move_x, move_y))
+        [[unlikely]] draw = false;
     if (draw) {
         // Rainbow palettes: the tinted colours are drawn, the game's stay in the queue (a strip's next triangle reuses them)
         Vertex untinted[3];
@@ -1437,9 +1597,9 @@ static void draw_queue(State &s, int needed) {
             untinted[0] = s.queue[0], untinted[1] = s.queue[1], untinted[2] = s.queue[2];
             rainbow::tint(s.queue, needed, s);
         }
-        if (lift_by) [[unlikely]] {
+        if (move_x || move_y) [[unlikely]] {
             const Vertex game[3] = {s.queue[0], s.queue[1], s.queue[2]};
-            for (int i = 0; i < needed; ++i) s.queue[i].y -= static_cast<std::uint32_t>(lift_by * 16);
+            for (int i = 0; i < needed; ++i) s.queue[i].x += static_cast<std::uint32_t>(move_x), s.queue[i].y += static_cast<std::uint32_t>(move_y);
             draw_queue(s, needed);
             s.queue[0] = game[0], s.queue[1] = game[1], s.queue[2] = game[2];
         } else
@@ -1447,7 +1607,9 @@ static void draw_queue(State &s, int needed) {
         if (tinted) [[unlikely]] s.queue[0] = untinted[0], s.queue[1] = untinted[1], s.queue[2] = untinted[2];
         ++g_primitives;
         if (titlemenu::g_extra_due) [[unlikely]] titlemenu::draw_extra(s, needed);
+        if (configrow::g_extra_due) [[unlikely]] configrow::draw_extra(s);
     }
+    if (configrow::g_help_due) [[unlikely]] configrow::draw_extra(s, true);
     switch (prim) {
     case 2:
         s.queue[0] = s.queue[1];
@@ -2421,6 +2583,7 @@ void vblank(bool start) {
             trace::frame_start(frame_count());
             wideui::frame_end();
             titlemenu::frame_end();
+            configrow::frame_end();
             debug_tex_dump(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
@@ -2668,6 +2831,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             trace::frame_start(h.arg0);
             wideui::frame_end();
             titlemenu::frame_end();
+            configrow::frame_end();
             debug_tex_dump(h.arg0);
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();

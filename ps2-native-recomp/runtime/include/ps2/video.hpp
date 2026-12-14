@@ -46,4 +46,18 @@ void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
 void set_rainbow(bool on);
 bool rainbow();
 bool take_title_extra_open();  // true once after Cross / Start on the extra line
+// An extra row in a game's own options page, for the program's settings (a standalone game's standalone.ini `config_row`, PS2_CONFIG_ROW =
+// the page's window pointer, the window's handler offset, the handler, its open-word offset, its cursor-word offset, the row the extra
+// one follows, all hex; `config_row_look`, PS2_CONFIG_ROW_LOOK = how the page is drawn, gs.cpp configrow; `config_row_text`,
+// PS2_CONFIG_ROW_TEXT = the row's word and its help line, split by '|'). While the window is open the GS draws the page's rows closer
+// together and the extra row under the given one, in the game's own letters; Down on the given row selects it (the game does not see it),
+// Up goes back, Down goes on to the game's next row, Cross or Start asks the host to open its settings menu.
+struct ConfigRow {
+    bool shown = false, selected = false;
+};
+ConfigRow config_row();
+bool take_config_row_open();  // true once after Cross / Start on the extra row
+// One of a game's own sound effects, played by its own routine (a standalone game's `menu_sound`, PS2_MENU_SOUND = routine, gp, then
+// its eight argument registers with N where the effect's number goes, all hex). False when the game has none.
+bool play_menu_sound(int effect);
 }
