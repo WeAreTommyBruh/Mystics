@@ -65,6 +65,9 @@ enum class Device { pad, keyboard, mouse };
 struct Prompts {
     Device device = Device::pad;
     int pad_style = 0;
+    int filter = 1;
+    int picture_height = 0;  // the game's picture's height in the window (shorter than the window in 21:9): the page is laid out in it as the
+                             // game's own pages are; 0 the whole window  // how the game's art is enlarged, as Text and menus does it in the game (PS2_SHARP_2D): 0 soft, 1 sharp, 2 sharpest, 3 bilinear
 };
 
 // the game's art, from the player's disc: false (and why) when it cannot be read
@@ -123,6 +126,7 @@ private:
         int row, step;       // step 0: the row, -1 / 1: its arrows
     };
     std::vector<Hit> hits_;
+    int chrome_filter_ = -1;  // the filter chrome_ was drawn with
     quickmenu::Picture chrome_, base_;  // the windows alone (redrawn for a new size), and the page without the hand and the bar
     double bar_y_ = -1;                 // the chosen row's place on base_ (-1: none shown)
     void refresh();

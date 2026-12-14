@@ -200,6 +200,8 @@ void put(Canvas &c, int px, int py, double r, double g, double b, double a, Blen
     d = byte(nr) | byte(ng) << 8 | byte(nb) << 16 | byte(na * 255) << 24;
 }
 
+int g_filter = 1;  // Prompts::filter of the drawing being made
+
 // A box of a sheet onto the page (game pixels and lines), sampled sharp: each texel a block of the picture's pixels, blended at its
 // edges only. `shade` gives the vertex colour at a place of the page (the game's windows darken towards their bottom right).
 template <typename Shade>
@@ -211,7 +213,13 @@ void sprite(Canvas &c, const Sheet &s, double u0, double v0, double u1, double v
     const double du = (u1 - u0) / ((x1 - x0) * c.sx), dv = (v1 - v0) / ((y1 - y0) * c.sy);  // texels per picture pixel
     const int tu0 = static_cast<int>(std::floor(std::min(u0, u1) + 0.01)), tu1 = static_cast<int>(std::ceil(std::max(u0, u1) - 0.01)) - 1;
     const int tv0 = static_cast<int>(std::floor(std::min(v0, v1) + 0.01)), tv1 = static_cast<int>(std::ceil(std::max(v0, v1) - 0.01)) - 1;
-    const auto sharp = [](double f, double per) { return std::clamp((f - 0.5) / std::max(std::fabs(per), 1e-6) + 0.5, 0.0, 1.0); };
+    // the blend between two texels, as the game's Text and menus setting has it (gs.wgsl sharpen): over 2 picture pixels (sharp),
+    // over 1 (sharpest), or over the whole texel (soft and bilinear: plain bilinear filtering)
+    const double blend_pixels = g_filter == 1 ? 2.0 : g_filter == 2 ? 1.0 : 0.0;
+    const auto sharp = [blend_pixels](double f, double per) {
+        if (blend_pixels <= 0) return f;
+        return std::clamp((f - 0.5) / std::max(std::fabs(per) * blend_pixels, 1e-6) + 0.5, 0.0, 1.0);
+    };
     for (int py = py0; py < py1; ++py) {
         const double v = v0 + ((py + 0.5) - y0 * c.sy) * dv - 0.5;
         const int iv = static_cast<int>(std::floor(v));
@@ -576,8 +584,9 @@ Request Menu::click(int x, int y) {
 // ---------------------------------------------------------------- drawing the page
 
 void Menu::draw(int window_width, int window_height, const Prompts &prompts, std::uint64_t frame, quickmenu::Picture &out, bool content) {
-    // the game's 4:3 area: the whole height, in the middle (narrower windows: the whole width, in the middle)
-    int w = window_height * 4 / 3, h = window_height;
+    // the game's 4:3 area: the whole height of its picture, in the middle (narrower windows: the whole width, in the middle)
+    const int area = prompts.picture_height > 0 ? std::min(prompts.picture_height, window_height) : window_height;
+    int w = area * 4 / 3, h = area;
     if (w > window_width) w = window_width, h = window_width * 3 / 4;
     w = std::max(w, 64), h = std::max(h, 48);
     out.width = w, out.height = h;
@@ -590,8 +599,10 @@ void Menu::draw(int window_width, int window_height, const Prompts &prompts, std
     }
     Canvas c;
     c.sx = sx_, c.sy = sy_;
-    if (chrome_.width != w || chrome_.height != h) {  // the windows: the menu's own name, the help line, the page
+    g_filter = std::clamp(prompts.filter, 0, 3);
+    if (chrome_.width != w || chrome_.height != h || chrome_filter_ != g_filter) {  // the windows: the menu's own name, the help line, the page
         chrome_.width = w, chrome_.height = h;
+        chrome_filter_ = g_filter;
         chrome_.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
         c.out = &chrome_;
         c.unclip();

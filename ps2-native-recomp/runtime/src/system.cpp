@@ -350,6 +350,10 @@ std::mutex g_lock;
 TitleExtra g_extra;
 bool g_open = false;
 std::uint16_t g_last = 0, g_kept = 0;
+// Pictures since the extra row was confirmed (0: it was not). As with CONTINUE, the game's other rows fade out over half a second and the
+// cursor goes; the game sees no buttons until the host is done with its settings (ps2::title_extra_back).
+int g_leave = 0;
+constexpr int kRowsFade = 30;
 void frame(PadSample &pad, unsigned &apply) {
     if (!config().on) return;
     // the left stick moves the game's cursor too: past half way up or down it counts as the d-pad
@@ -358,6 +362,18 @@ void frame(PadSample &pad, unsigned &apply) {
     if (pad.axes[3] > 0xC0) held |= kDown;
     const std::uint16_t pressed = held & ~g_last;
     g_last = held;
+    {
+        std::lock_guard<std::mutex> hold(g_lock);
+        if (g_leave) {
+            g_leave = std::min(g_leave + 1, 1000);
+            gs::title_extra_fade(128 - (g_leave - 1) * 128 / kRowsFade, true);
+            g_kept = held;  // what is held when the settings close stays away from the game until it is let go
+            pad.buttons = 0;
+            for (int i = 0; i < 4; ++i) pad.axes[i] = 0x80;
+            apply |= 1u;
+            return;
+        }
+    }
     const gs::TitleMenuSeen seen = gs::title_menu_seen();
     const bool up = ld32(config().addr) == config().value && seen.frame && seen.frame + 8 >= g_frames && seen.last_row_y >= 0;
     std::lock_guard<std::mutex> hold(g_lock);
@@ -366,7 +382,11 @@ void frame(PadSample &pad, unsigned &apply) {
     else if (selected) {
         g_kept |= pressed & (kUp | kDown | kStart | kCircle | kCross);
         if (pressed & (kUp | kCircle)) selected = false;
-        else if (pressed & (kCross | kStart)) g_open = true;
+        else if (pressed & (kCross | kStart)) {
+            g_open = true;
+            g_leave = 1;
+            play_menu_sound(1);  // the game's decide sound, as for its own rows
+        }
     }
     g_kept &= held;
     if (g_kept || g_extra.selected != selected) apply |= 1u;
@@ -914,6 +934,11 @@ bool take_title_extra_open() {
     const bool open = title::g_open;
     title::g_open = false;
     return open;
+}
+void title_extra_back() {
+    std::lock_guard<std::mutex> hold(title::g_lock);
+    title::g_leave = 0;
+    gs::title_extra_fade(128, false);
 }
 
 ConfigRow config_row() {

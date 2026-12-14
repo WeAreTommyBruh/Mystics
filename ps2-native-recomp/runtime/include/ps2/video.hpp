@@ -46,6 +46,8 @@ void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
 void set_rainbow(bool on);
 bool rainbow();
 bool take_title_extra_open();  // true once after Cross / Start on the extra line
+// After Cross / Start the game's other rows fade out and the game gets no buttons (CONTINUE's way) until this: the host's settings closed.
+void title_extra_back();
 // An extra row in a game's own options page, for the program's settings (a standalone game's standalone.ini `config_row`, PS2_CONFIG_ROW =
 // the page's window pointer, the window's handler offset, the handler, its open-word offset, its cursor-word offset, the row the extra
 // one follows, all hex; `config_row_look`, PS2_CONFIG_ROW_LOOK = how the page is drawn, gs.cpp configrow; `config_row_text`,

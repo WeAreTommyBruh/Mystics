@@ -1268,6 +1268,11 @@ const Config &config() {
 std::mutex g_lock;
 TitleMenuSeen g_seen, g_now;  // the last whole picture's, and the one being drawn
 std::atomic<bool> g_show{false}, g_selected{false};  // from the pad side (system.cpp title): the menu is up, the extra row is chosen
+// The extra row was confirmed: the game's own rows fade out (g_fade, 128 down to 0) and the cursor goes, as the game does with the row
+// it keeps when CONTINUE is chosen (system.cpp title, ps2::title_extra_back)
+std::atomic<int> g_fade{128};
+std::atomic<bool> g_leaving{false};
+int g_row_fade_now = 128;  // the fade of the shape kick() is drawing (a row of the game's), applied to its vertex alpha there
 bool g_extra_due = false, g_extra_drawn = false;    // the extra row is drawn right after the game's last row, once a picture
 Vertex g_cursor_colour{};                              // the game's cursor's vertex colour (it blinks), for the one drawn on the extra row
 // a sprite of the title menu's texture: false to leave it out
@@ -1296,7 +1301,7 @@ bool sprite(const State &s, int needed, int &lift_by) {
         g_now.frame = trace::g_frame + 1, g_now.cursor_y = y0, g_now.cursor_x = x0;
         g_cursor_colour = s.queue[0];
         lift();
-        return !g_selected.load(std::memory_order_relaxed);
+        return !g_selected.load(std::memory_order_relaxed) && !g_leaving.load(std::memory_order_relaxed);
     }
     if (u0 == cfg.row_u && (u1 / 16 - u0) > 64) {  // a row: wider than the cursor
         std::lock_guard<std::mutex> hold(g_lock);
@@ -1313,6 +1318,8 @@ bool sprite(const State &s, int needed, int &lift_by) {
         if (g_now.first_row_y < 0 || y0 < g_now.first_row_y) g_now.first_row_y = y0;
         if (std::abs(y0 - g_seen.last_row_y) <= 1 && !g_extra_drawn && !cfg.text.empty() && g_show.load(std::memory_order_relaxed)) g_extra_due = true;
         lift();
+        // (a row faded out is still drawn, with no alpha: the extra row is drawn after the game's last one)
+        g_row_fade_now = g_fade.load(std::memory_order_relaxed);
     }
     return true;
 }
@@ -1362,7 +1369,7 @@ void draw_extra(State &s, int needed) {
         quad(x, g.u, g.v, g.w);
         x += g.w;
     }
-    if (g_selected.load(std::memory_order_relaxed)) quad(seen.cursor_x, cfg.cursor_u, cfg.cursor_v, 32, &g_cursor_colour);
+    if (g_selected.load(std::memory_order_relaxed) && !g_leaving.load(std::memory_order_relaxed)) quad(seen.cursor_x, cfg.cursor_u, cfg.cursor_v, 32, &g_cursor_colour);
     s.queue[0] = saved[0], s.queue[1] = saved[1], s.queue[2] = saved[2];
 }
 void frame_end() {
@@ -1546,6 +1553,10 @@ void title_extra_state(bool shown, bool selected) {
     titlemenu::g_show.store(shown, std::memory_order_relaxed);
     titlemenu::g_selected.store(selected, std::memory_order_relaxed);
 }
+void title_extra_fade(int fade, bool leaving) {
+    titlemenu::g_fade.store(std::clamp(fade, 0, 128), std::memory_order_relaxed);
+    titlemenu::g_leaving.store(leaving, std::memory_order_relaxed);
+}
 
 // The shape in s.queue onto the picture: the drawing the GS does for a kick (also the title menu's extra row, titlemenu::draw_extra)
 static void draw_queue(State &s, int needed) {
@@ -1592,10 +1603,15 @@ static void draw_queue(State &s, int needed) {
     if (draw) {
         // Rainbow palettes: the tinted colours are drawn, the game's stay in the queue (a strip's next triangle reuses them)
         Vertex untinted[3];
-        const bool tinted = rainbow::wanted(s, prim);
+        bool tinted = rainbow::wanted(s, prim);
         if (tinted) [[unlikely]] {
             untinted[0] = s.queue[0], untinted[1] = s.queue[1], untinted[2] = s.queue[2];
             rainbow::tint(s.queue, needed, s);
+        }
+        if (titlemenu::g_row_fade_now < 128) [[unlikely]] {  // a title row fading out (titlemenu::g_fade): its alpha less
+            if (!tinted) untinted[0] = s.queue[0], untinted[1] = s.queue[1], untinted[2] = s.queue[2], tinted = true;
+            for (int i = 0; i < needed; ++i) s.queue[i].a = static_cast<std::uint8_t>(s.queue[i].a * titlemenu::g_row_fade_now / 128);
+            titlemenu::g_row_fade_now = 128;
         }
         if (move_x || move_y) [[unlikely]] {
             const Vertex game[3] = {s.queue[0], s.queue[1], s.queue[2]};

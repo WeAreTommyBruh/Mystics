@@ -104,6 +104,8 @@ TitleMenuSeen title_menu_seen();
 // from the pad side each picture: the title menu is up (the extra row is drawn), the extra row is chosen (the game's cursor is left out
 // and drawn before the extra row)
 void title_extra_state(bool shown, bool selected);
+// the extra row was confirmed: the game's rows drawn with this alpha (128 whole, 0 left out), no cursor while leaving
+void title_extra_fade(int fade, bool leaving);
 // The extra row of a game's own options page (ps2/video.hpp config_row): from the pad side each picture, the page is up and the extra row
 // is chosen; the GS answers with the picture the page was last seen settled in (its rows where the game puts them, not sliding in).
 void config_row_state(bool shown, bool selected);

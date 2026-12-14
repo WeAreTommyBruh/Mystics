@@ -261,6 +261,20 @@ quickmenu::Menu g_menu;
 // it; it is drawn and fed like the quick menu (the game runs under it and gets no input), F1 keeps the quick menu
 gamemenu::Menu g_game;
 bool any_menu_open() { return g_menu.is_open() || g_game.is_open(); }
+// SETTINGS on the title screen goes as CONTINUE does: the game's other rows fade out (system.cpp title), the chosen one stays a moment,
+// then the picture fades to black and the settings open over black. Closed, the title comes back out of black.
+constexpr int kTitleHold = 84, kTitleFade = 48;  // pictures (1/60 s) as the game's CONTINUE: until the fade starts, and the fade
+Uint32 g_title_leave_at = 0;  // SDL ticks SETTINGS was confirmed (0: it was not)
+Uint32 g_title_back_at = 0;   // SDL ticks the settings opened from the title closed (0: they did not)
+bool g_game_from_title = false;  // the open settings came from the title: they are drawn over black
+// how dark the whole picture is now (0 the game as it is, 1 black)
+double screen_dark() {
+    const Uint32 now = SDL_GetTicks();
+    if (g_title_leave_at) return std::clamp(((now - g_title_leave_at) * 60.0 / 1000.0 - kTitleHold) / kTitleFade, 0.0, 1.0);
+    if (g_game.is_open() && g_game_from_title) return 1.0;
+    if (g_title_back_at) return std::clamp(1.0 - (now - g_title_back_at) * 60.0 / 1000.0 / kTitleFade, 0.0, 1.0);
+    return 0.0;
+}
 void close_game_menu(const char *why);
 std::atomic<bool> g_menu_hold{false};
 std::atomic<bool> g_menu_parked{false};          // the emulation thread is waiting in hold_for_menu
@@ -1664,7 +1678,8 @@ bool g_game_content = true;  // the game-look menu's page changed since it was d
 
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
-    g_overlay_on = any_menu_open() || !g_note_text.empty();
+    const double dark = screen_dark();
+    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0;
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1710,6 +1725,9 @@ void menu_paint(bool show_again = true) {
                 std::fclose(f);
             }
         }
+    } else if (dark > 0) {  // the title going to or coming from the settings: black over the whole picture
+        g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
+        g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), static_cast<std::uint32_t>(std::lround(dark * 255)) << 24);
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
@@ -2484,8 +2502,8 @@ void with_game_parked(Work work) {
     g_menu_hold.store(false, std::memory_order_release);
 }
 
-void open_game_menu(const char *why) {
-    if (any_menu_open()) return;
+bool open_game_menu(const char *why) {
+    if (any_menu_open()) return false;
     if (!gamemenu::assets_ready()) {
         std::vector<std::string> names;
         std::string word;
@@ -2501,7 +2519,7 @@ void open_game_menu(const char *why) {
         if (!ok) {
             std::fprintf(stderr, "[gamemenu] the game's menu art cannot be used (%s): the quick menu's settings open instead\n", reason.c_str());
             open_menu(why);
-            return;
+            return false;
         }
     }
     reload_keys_if_changed();
@@ -2529,12 +2547,18 @@ void open_game_menu(const char *why) {
     }
     std::fprintf(stderr, "[gamemenu] the settings open (%s) at frame %llu\n", why, static_cast<unsigned long long>(ps2::frames_run()));
     menu_paint();
+    return true;
 }
 
 void close_game_menu(const char *why) {
     if (!g_game.is_open()) return;
     g_game.close();
     g_block_input[0] = g_block_input[1] = true;  // the button that closed it must not reach the game
+    if (g_game_from_title) {  // back to the title, out of black; the game takes buttons again
+        g_game_from_title = false;
+        g_title_back_at = SDL_GetTicks() | 1u;
+        ps2::title_extra_back();
+    }
     menu_paint();
     SDL_ShowCursor(SDL_DISABLE);
     apply_mouse_mode();
@@ -2545,10 +2569,36 @@ void game_menu_draw(int w, int h) {
     gamemenu::Prompts prompts;
     prompts.device = g_device;
     prompts.pad_style = pad_style_now();
+    prompts.filter = g_sharp_next;
+    {  // the game's picture in the window: the largest of its shape that fits (as the presenting does), the page's height
+        const double shape = ps2::g_options.widescreen ? ps2::display_aspect() : 4.0 / 3.0;
+        prompts.picture_height = static_cast<int>(std::lround(std::min<double>(w, h * shape) / shape));
+    }  // Text and menus: the menu shows the choice at once (the game's own art from the next start)
     const std::uint64_t frame = static_cast<std::uint64_t>(SDL_GetTicks()) * 60 / 1000;
     const bool content = g_game_content;
     g_game_content = false;
-    g_game.draw(w, h, prompts, frame, g_menu_picture, content);
+    if (!g_game_from_title) {
+        g_game.draw(w, h, prompts, frame, g_menu_picture, content);
+    } else {  // over black, the whole window (the title went dark as for CONTINUE)
+        static quickmenu::Picture menu;
+        g_game.draw(w, h, prompts, frame, menu, content);
+        quickmenu::Picture &out = g_menu_picture;
+        out.width = w, out.height = h, out.x = out.y = 0;
+        out.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0xFF000000u);
+        for (int y = 0; y < menu.height; ++y) {
+            const int oy = menu.y + y;
+            if (oy < 0 || oy >= h) continue;
+            for (int x = 0; x < menu.width; ++x) {
+                const int ox = menu.x + x;
+                if (ox < 0 || ox >= w) continue;
+                const std::uint32_t px = menu.rgba[static_cast<std::size_t>(y) * static_cast<std::size_t>(menu.width) + static_cast<std::size_t>(x)];
+                const unsigned a = px >> 24;
+                const auto mul = [a](unsigned c) { return c * a / 255; };
+                out.rgba[static_cast<std::size_t>(oy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(ox)] =
+                    mul(px & 0xFF) | mul(px >> 8 & 0xFF) << 8 | mul(px >> 16 & 0xFF) << 16 | 0xFF000000u;
+            }
+        }
+    }
     // PS2_MENU_PPM=<folder>: each new page drawing as menu_NNN.ppm there (with the hand and bar of that moment)
     if (const std::string folder = ps2::os::env("PS2_MENU_PPM"); content && !folder.empty()) {
         static int number = 0;
@@ -2943,7 +2993,10 @@ bool menu_event(const SDL_Event &e) {
 
 void show_notice() {
     // Cross on the SETTINGS row under the game's title menu (the runtime draws it in the game's letters) opens the settings
-    if (pcsettings::player_mode() && ps2::take_title_extra_open() && !any_menu_open()) open_game_menu("SETTINGS on the title screen");
+    if (pcsettings::player_mode() && ps2::take_title_extra_open()) {
+        if (any_menu_open()) ps2::title_extra_back();
+        else g_title_leave_at = SDL_GetTicks() | 1u;  // poll() opens the settings once the title has gone dark
+    }
     // Settings in the game's own CONFIG page (ps2/video.hpp config_row)
     if (pcsettings::player_mode() && ps2::take_config_row_open() && !any_menu_open()) open_game_menu("Settings in the game's CONFIG page");
     // PS2_OPEN_GAME_MENU=seconds: the game-look settings open once that long after the start (tests)
@@ -3136,6 +3189,22 @@ void poll() {
             painted = SDL_GetTicks();
             menu_paint(false);
         }
+    }
+    if (g_title_leave_at && (SDL_GetTicks() - g_title_leave_at) * 60 / 1000 >= static_cast<Uint32>(kTitleHold + kTitleFade)) {
+        g_title_leave_at = 0;
+        g_game_from_title = true;  // (before it opens: its first drawing is over black already)
+        if (!open_game_menu("SETTINGS on the title screen")) {
+            g_game_from_title = false;
+            ps2::title_extra_back();
+        }
+    }
+    if (g_title_back_at && screen_dark() <= 0) {
+        g_title_back_at = 0;
+        menu_paint(false);  // the overlay off
+    }
+    if ((g_title_leave_at || g_title_back_at) && !any_menu_open()) {  // the fade, a step every picture of the screen
+        static Uint32 faded = 0;
+        if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint(false);
     }
     if (g_game.is_open()) {  // its hand and bar move as the game's do (about 30 drawings a second)
         static Uint32 painted = 0;
