@@ -25,6 +25,9 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #ifdef __linux__
 #include <csignal>
 #include <cerrno>
@@ -39,7 +42,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
+#include <cstring>
+#include <cwchar>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -75,6 +81,93 @@ static void set_window_icon(SDL_Window *window) {
     SDL_FreeSurface(icon);
 }
 #endif
+
+// --- Return to title screen (quickmenu Command::to_title): the program ends as for Quit, then starts again with the arguments,
+// environment and working folder it was first given, so it boots to the game's title screen with the card written and released.
+// The environment must be the first one: the run set PS2_SCALE, PS2_GPU_BACKEND and the rest from the settings, and those would
+// otherwise win over the settings file at the next start (and leave out its renderer check). Linux and macOS replace the program in
+// place (the card's lock file is opened O_CLOEXEC, so it is free); Windows starts a new process that waits for this one to end first.
+namespace restart {
+std::vector<std::string> g_args;
+std::string g_folder;
+#ifdef _WIN32
+std::wstring g_environment;  // the block as GetEnvironmentStringsW gave it (NUL-separated, two NULs at the end)
+std::wstring g_command_line;
+#else
+std::vector<std::string> g_environment;
+#endif
+std::atomic<bool> g_asked{false};
+
+void relaunch() {
+    if (!g_asked.load()) return;
+    std::fflush(nullptr);
+#ifdef _WIN32
+    wchar_t program[32768];
+    const DWORD n = GetModuleFileNameW(nullptr, program, 32768);
+    if (n == 0 || n >= 32768) return;
+    std::wstring environment = g_environment;
+    if (environment.size() >= 2) environment.pop_back();  // the block's final NUL: one more entry goes after the last
+    environment += L"PS2_WAIT_PID=" + std::to_wstring(GetCurrentProcessId());
+    environment.push_back(L'\0');
+    environment.push_back(L'\0');
+    std::wstring line = g_command_line;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof startup;
+    PROCESS_INFORMATION process{};
+    const std::wstring folder = ps2::os::path(g_folder).wstring();
+    if (CreateProcessW(program, line.data(), nullptr, nullptr, FALSE, CREATE_UNICODE_ENVIRONMENT, environment.data(),
+                       folder.empty() ? nullptr : folder.c_str(), &startup, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+#else
+    std::vector<char *> argv, envp;
+    for (std::string &a : g_args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    for (std::string &e : g_environment) envp.push_back(e.data());
+    envp.push_back(nullptr);
+    if (!g_folder.empty() && chdir(g_folder.c_str()) != 0) {}
+    std::string program = "/proc/self/exe";
+#ifdef __APPLE__
+    char buffer[4096];
+    uint32_t size = sizeof buffer;
+    program = _NSGetExecutablePath(buffer, &size) == 0 ? std::string(buffer) : g_args.empty() ? std::string() : g_args[0];
+#endif
+    execve(program.c_str(), argv.data(), envp.data());
+    std::fprintf(stderr, "[menu] could not start the game again (%s)\n", std::strerror(errno));
+#endif
+}
+}  // namespace restart
+
+#ifndef _WIN32
+extern "C" char **environ;
+#endif
+
+void remember_start(int argc, char **argv) {
+#ifdef _WIN32
+    // started by Return to title screen: the run that started this one still holds the memory card until it ends
+    if (const char *pid = std::getenv("PS2_WAIT_PID")) {
+        if (const HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(std::strtoul(pid, nullptr, 10)))) {
+            WaitForSingleObject(h, 15000);
+            CloseHandle(h);
+        }
+        SetEnvironmentVariableW(L"PS2_WAIT_PID", nullptr);
+        _putenv("PS2_WAIT_PID=");
+    }
+    if (wchar_t *block = GetEnvironmentStringsW()) {
+        const wchar_t *p = block;
+        while (*p) p += std::wcslen(p) + 1;
+        restart::g_environment.assign(block, static_cast<std::size_t>(p - block) + 1);
+        FreeEnvironmentStringsW(block);
+    }
+    restart::g_command_line = GetCommandLineW();
+#else
+    for (char **e = environ; e && *e; ++e) restart::g_environment.emplace_back(*e);
+#endif
+    for (int i = 0; i < argc; ++i) restart::g_args.emplace_back(argv[i]);
+    std::error_code error;
+    restart::g_folder = ps2::os::utf8(std::filesystem::current_path(error));
+}
 
 namespace {
 
@@ -1913,6 +2006,13 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::real_time_lighting:
     case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
+    case Command::to_title:
+        std::fprintf(stderr, "[menu] Return to title screen: the memory card is written, the game starts again\n");
+        restart::g_asked.store(true);
+        ps2::flush_memory_card();
+        ps2::halt("return to the title screen from the quick menu");
+        close_menu("Return to title screen");
+        return;
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
         ps2::flush_memory_card();  // right away, as when the window is closed
@@ -3249,5 +3349,6 @@ int run_window(const std::function<int()> &emulate) {
     pcsettings::renderer_started();  // a normal end (_Exit skips atexit)
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
+    restart::relaunch();  // Return to title screen: the program starts again (Linux: in place; Windows: a new process, then this one ends)
     std::_Exit(result);
 }

@@ -119,7 +119,11 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
 #ifndef __ANDROID__
                                        Command::update_settings,
 #endif
-                                       Command::debug_settings, Command::quit};
+                                       Command::debug_settings,
+#ifndef __ANDROID__
+                                       Command::to_title,  // starts the program again: not on a phone (an app is not started that way)
+#endif
+                                       Command::quit};
 constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::menu_size, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::real_time_lighting, Command::ambient_occlusion,
@@ -284,6 +288,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
                                     (v.sharp_next != v.sharp_now ? " (next start)" : "")};
     case Command::volume: return {"Volume", std::to_string(v.volume * 10) + "%"};
     case Command::change_keys: return {"Keyboard and mouse controls >", ""};
+    case Command::to_title: return {quit_armed ? "Back to the title?  Press again" : "Return to title screen", ""};
     case Command::quit: return {quit_armed ? "Quit the game?  Press again to quit" : "Quit game", ""};
     default: return {"", ""};
     }
@@ -537,7 +542,7 @@ Command Menu::choose() {
         defaults_armed_ = false;
         return c;
     }
-    if (c != Command::quit) return c;
+    if (c != Command::quit && c != Command::to_title) return c;
     if (quit_armed_) return c;
     quit_armed_ = true;  // asks once
     return Command::none;
@@ -754,7 +759,11 @@ const char *section_before(bool main_page, Command c) {
     case Command::resume: return "Game";
     case Command::display_settings: return "Settings";
     case Command::debug_settings: return "Debug";
+#ifdef __ANDROID__
     case Command::quit: return "";
+#else
+    case Command::to_title: return "";
+#endif
     case Command::resolution: return "Screen";
     case Command::button_hints: return "Controls";
     case Command::renderer: return "Rendering";
@@ -784,6 +793,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     // the line under the entries: the controller, or what the highlighted entry needs said
     std::string note = controller;
     bool note_warns = true;
+    if (page_ == Page::main && command(selected_) == Command::to_title) note = "Saves the memory card and starts the game again (unsaved progress is lost)";
     if (page_ == Page::gameplay && command(selected_) == Command::party_size) note = "Battles with fewer members; the others sit out (from the next battle)";
     if (page_ == Page::gameplay && command(selected_) == Command::solo_battles) note = "Only the first member of the party fights (Party size 1)";
     if (page_ == Page::gameplay && command(selected_) == Command::duo_battles) note = "Only the first two members of the party fight (Party size 2)";
@@ -798,7 +808,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
     // as wide as this page's own entries need (a small tool window), the highlighted value with its "< >" and a submenu's arrow included
     int chars = std::max(static_cast<int>(kHint.size()), static_cast<int>(std::min<std::size_t>(note.size(), 62)));
     for (int i = 0; i < count(); ++i) {
-        const auto [name, value] = player_entry(command(i), values, quit_armed_);
+        const auto [name, value] = player_entry(command(i), values, quit_armed_ && i == selected_);
         chars = std::max(chars, 3 + static_cast<int>(name.size()) + (value.empty() ? 1 : 3 + static_cast<int>(value.size()) + 4));
     }
     // in font pixels first, then as big as fits in about 3/4 of the window: the game's own windows are large and few
@@ -846,7 +856,7 @@ void Menu::draw_player(int window_width, int window_height, const Values &values
             c.fill(pad * s, y, out.width - 2 * pad * s, bar_h * s, t.bar);
             c.pointer((pad + bar_pad) * s, y + 2 * s, s, t.bar_text);
         }
-        auto [name, value] = player_entry(cmd, values, quit_armed_);
+        auto [name, value] = player_entry(cmd, values, quit_armed_ && lit);
         if (name.size() > 2 && name.compare(name.size() - 2, 2, " >") == 0) {  // a submenu: its arrow at the right end, as a tool menu has
             name.resize(name.size() - 2);
             c.arrow(value_right - 4 * s, y + 2 * s, s, lit ? t.bar_text : t.text);

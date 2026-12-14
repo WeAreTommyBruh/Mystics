@@ -16,6 +16,7 @@ namespace quickmenu {
 
 enum class Command {
     none, resume, save, load, look, scale, sharp_2d, fullscreen, keys, quit,
+    to_title,      // the player's main page: the game starts again at its title screen (asked once, like Quit; window.cpp restart)
     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)

@@ -703,6 +703,9 @@ static int run_threads_headless(const std::function<int()> &emulate) {
 }
 
 int main(int argc, char **argv) {
+#ifdef PS2_WINDOW
+    remember_start(argc, argv);  // what Return to title screen starts again with: the untouched arguments and environment
+#endif
     // first: what can go wrong from here on is reported (crash::install), and this thread keeps stack for the report
 #ifdef _WIN32
     ps2::host::reserve_crash_stack();
