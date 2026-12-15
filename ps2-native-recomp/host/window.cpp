@@ -275,6 +275,17 @@ constexpr int kTitleHold = 84, kTitleFade = 48;  // pictures (1/60 s) as the gam
 Uint32 g_title_leave_at = 0;  // SDL ticks SETTINGS was confirmed (0: it was not)
 Uint32 g_title_back_at = 0;   // SDL ticks the settings opened from the title closed (0: they did not)
 bool g_game_from_title = false;  // the open settings came from the title: they are drawn over black
+// Debug & cheats opens from the field as the game's own field menu does (measured on Circle): the field fades to black in 8 pictures,
+// stays black 4, then the menu fades in over 21 (fast, then slower), over black. Leaving: the menu fades out in 15, black 4, the field
+// fades back in 8. The game waits throughout.
+constexpr int kFieldOut = 8, kFieldHold = 4, kFieldIn = 21, kMenuOut = 15;
+bool g_game_from_field = false;  // the open menu came from the field: drawn over black, with the fades above
+Uint32 g_field_open_at = 0;      // SDL ticks it opened from the field
+Uint32 g_field_close_at = 0;     // SDL ticks it began to close (0: not closing); it is open (and takes no input) until the fade ends
+double field_frames(Uint32 since) {  // (since can be a tick ahead: the times are marked with | 1)
+    const Uint32 now = SDL_GetTicks();
+    return now > since ? (now - since) * 60.0 / 1000.0 : 0.0;
+}
 // how dark the whole picture is now (0 the game as it is, 1 black)
 double screen_dark() {
     const Uint32 now = SDL_GetTicks();
@@ -285,6 +296,7 @@ double screen_dark() {
 }
 void close_game_menu(const char *why);
 std::atomic<bool> g_menu_hold{false};
+std::atomic<bool> g_field_hold{false};  // Debug & cheats from the field: the game waits from the press until the field is back
 std::atomic<bool> g_menu_parked{false};          // the emulation thread is waiting in hold_for_menu
 std::atomic<Uint32> g_game_shown_ticks{0};        // when the game last sent a picture (it carries the panel: no extra present needed)
 bool g_threads = false;                           // the game runs on its own thread (run_window)
@@ -635,6 +647,16 @@ void plug_virtual(int n, bool on) {
 
 // runs before SDL reads its events, which apply the values set here (and bring the plug and unplug events)
 void play_pad_script() {
+    {  // while the game waits for a menu its frames stand still: the script's clock goes on in pictures of 1/60 s
+        static Uint32 last = 0, rest = 0;
+        const Uint32 t = SDL_GetTicks();
+        if (last && (g_menu_hold.load() || g_field_hold.load())) {
+            rest += (t - last) * 60;
+            g_script_extra += rest / 1000;
+            rest %= 1000;
+        } else rest = 0;
+        last = t;
+    }
     const std::uint64_t now = ps2::frames_run() + g_script_extra;
     for (auto h = g_holds.begin(); h != g_holds.end();) {
         if (now < h->until) {
@@ -1774,7 +1796,7 @@ void draw_menu_sdl() {
 void menu_show_again() {
     g_menu_redraw = false;
     // the game is running and sending pictures: its next one carries the panel (a picture of our own now would race the game's)
-    if (!g_menu_hold.load(std::memory_order_acquire) && SDL_GetTicks() - g_game_shown_ticks.load(std::memory_order_relaxed) < 150) return;
+    if (!g_menu_hold.load(std::memory_order_acquire) && !g_field_hold.load(std::memory_order_acquire) && SDL_GetTicks() - g_game_shown_ticks.load(std::memory_order_relaxed) < 150) return;
 #ifdef PS2_GPU
     if (g_gpu_present) {
         ps2::gs::gpu::present_again();
@@ -2603,6 +2625,15 @@ bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::cate
 
 void close_game_menu(const char *why) {
     if (!g_game.is_open()) return;
+    if (g_game_from_field && !g_field_close_at) {  // the menu fades out first; poll() closes it once the field is back
+        g_field_close_at = SDL_GetTicks() | 1u;
+        std::fprintf(stderr, "[gamemenu] the debug menu fades out (%s)\n", why);
+        menu_paint();
+        return;
+    }
+    g_game_from_field = false;
+    g_field_close_at = g_field_open_at = 0;
+    g_field_hold.store(false, std::memory_order_release);
     g_game.close();
     g_block_input[0] = g_block_input[1] = true;  // the button that closed it must not reach the game
     if (g_game_from_title) {  // back to the title, out of black; the game takes buttons again
@@ -2628,14 +2659,35 @@ void game_menu_draw(int w, int h) {
     const std::uint64_t frame = static_cast<std::uint64_t>(SDL_GetTicks()) * 60 / 1000;
     const bool content = g_game_content;
     g_game_content = false;
-    if (!g_game_from_title) {
+    // from the field: how far the fades are (black over the frozen field, then the menu's brightness)
+    double black = 1.0, shown = 1.0;
+    if (g_game_from_field) {
+        if (g_field_close_at) {
+            const double t = field_frames(g_field_close_at);
+            shown = std::clamp(1.0 - t / kMenuOut, 0.0, 1.0);
+            black = std::clamp(1.0 - (t - kMenuOut - kFieldHold) / kFieldOut, 0.0, 1.0);
+        } else {
+            const double t = field_frames(g_field_open_at);
+            black = std::clamp(t / kFieldOut, 0.0, 1.0);
+            const double x = std::clamp((t - kFieldOut - kFieldHold) / kFieldIn, 0.0, 1.0);
+            shown = 1.0 - (1.0 - x) * (1.0 - x);
+        }
+    }
+    if (!g_game_from_title && !g_game_from_field) {
         g_game.draw(w, h, prompts, frame, g_menu_picture, content);
-    } else {  // over black, the whole window (the title went dark as for CONTINUE)
+    } else {  // over black, the whole window (the title went dark as for CONTINUE; the field as for its menu)
         static quickmenu::Picture menu;
         g_game.draw(w, h, prompts, frame, menu, content);
         quickmenu::Picture &out = g_menu_picture;
         out.width = w, out.height = h, out.x = out.y = 0;
-        out.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0xFF000000u);
+        out.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h),
+                        static_cast<std::uint32_t>(std::lround(black * 255.0)) << 24);
+        if (shown <= 0.0) menu.height = 0;
+        static const bool log_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: each drawing's fade
+        if (log_fade && g_game_from_field)
+            std::fprintf(stderr, "[fade] %u ms black %.2f menu %.2f%s\n", SDL_GetTicks(), black, shown,
+                         g_field_close_at ? " (closing)" : "");
+        const unsigned bright = static_cast<unsigned>(std::lround(shown * 255.0));
         for (int y = 0; y < menu.height; ++y) {
             const int oy = menu.y + y;
             if (oy < 0 || oy >= h) continue;
@@ -2643,7 +2695,7 @@ void game_menu_draw(int w, int h) {
                 const int ox = menu.x + x;
                 if (ox < 0 || ox >= w) continue;
                 const std::uint32_t px = menu.rgba[static_cast<std::size_t>(y) * static_cast<std::size_t>(menu.width) + static_cast<std::size_t>(x)];
-                const unsigned a = px >> 24;
+                const unsigned a = (px >> 24) * bright / 255;
                 const auto mul = [a](unsigned c) { return c * a / 255; };
                 out.rgba[static_cast<std::size_t>(oy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(ox)] =
                     mul(px & 0xFF) | mul(px >> 8 & 0xFF) << 8 | mul(px >> 16 & 0xFF) << 16 | 0xFF000000u;
@@ -2786,6 +2838,9 @@ bool game_capture_event(const SDL_Event &e) {
 
 // Keys, buttons and the mouse while the game-look settings are open: all of them are the menu's
 bool game_menu_event(const SDL_Event &e) {
+    if (g_game_from_field && (g_field_close_at || field_frames(g_field_open_at) < kFieldOut + kFieldHold)) {  // fading: nothing moves
+        return e.type != SDL_QUIT && e.type != SDL_WINDOWEVENT;
+    }
     if (g_game.capturing()) return game_capture_event(e);
     if (g_game.page() == gamemenu::Page::debug && cheat_row() >= 0 && debug_number_event(e)) {  // a number typed into a debug line
         g_game.set_key_note(gamemenu::font_safe(g_debug_note));
@@ -2886,13 +2941,41 @@ bool game_menu_event(const SDL_Event &e) {
     }
 }
 
+    // only while walking about on the field, and it opens as the game's own field menu does (the fades above)
+bool open_faded(const std::string &why, gamemenu::Page first);
+// Debug & cheats: only while walking about on the field, and it opens as the game's own field menu does (the fades above)
+bool open_quick(const std::string &why) {
+    if (!cheats::on_field()) {
+        std::fprintf(stderr, "[gamemenu] %s: Debug & cheats opens on the field only\n", why.c_str());
+        return false;
+    }
+    return open_faded(why, gamemenu::Page::debug);
+}
+
+// The game-look menu with the field menu's fades (to black, then the menu in; closing the other way); the game waits throughout
+bool open_faded(const std::string &why, gamemenu::Page first) {
+    if (any_menu_open()) return false;
+    g_game_from_field = true;  // (before it opens: its first drawing is the start of the fade)
+    g_field_hold.store(true, std::memory_order_release);  // the field stops at once, as for the game's own menu (no enemy walks in)
+    g_field_open_at = SDL_GetTicks() | 1u;
+    g_field_close_at = 0;
+    if (open_game_menu(why.c_str(), first)) {
+        g_field_open_at = SDL_GetTicks() | 1u;  // (again: the first opening reads the menu's art from the disc first)
+        menu_paint();
+        return true;
+    }
+    g_game_from_field = false;
+    g_field_open_at = 0;
+    g_field_hold.store(false, std::memory_order_release);
+    return false;
+}
+
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
 bool menu_event(const SDL_Event &e) {
     using quickmenu::Command;
     if (g_game.is_open()) return game_menu_event(e);
     if (!g_menu.is_open()) {
         // F1 and Select + Start open Debug & cheats in the game's own look (Settings is on it too); the old quick menu is gone
-        const auto open_quick = [](const std::string &why) { open_game_menu(why.c_str(), gamemenu::Page::debug); };
         if (e.type == SDL_KEYDOWN && !e.key.repeat && is_menu_key(e.key.keysym.scancode)) {
             open_quick(std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode));
             return true;
@@ -2903,8 +2986,7 @@ bool menu_event(const SDL_Event &e) {
             const bool both = pad && ((b == SDL_CONTROLLER_BUTTON_START && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK)) ||
                                       (b == SDL_CONTROLLER_BUTTON_BACK && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_START)));
             if (b == SDL_CONTROLLER_BUTTON_GUIDE || both) {
-                open_quick(b == SDL_CONTROLLER_BUTTON_GUIDE ? "the controller's Guide button" : "Select + Start on the controller");
-                return true;
+                return open_quick(b == SDL_CONTROLLER_BUTTON_GUIDE ? "the controller's Guide button" : "Select + Start on the controller");
             }
         }
         return false;
@@ -3058,7 +3140,7 @@ void show_notice() {
         else g_title_leave_at = SDL_GetTicks() | 1u;  // poll() opens the settings once the title has gone dark
     }
     // Settings in the game's own CONFIG page (ps2/video.hpp config_row)
-    if (pcsettings::player_mode() && ps2::take_config_row_open() && !any_menu_open()) open_game_menu("Settings in the game's CONFIG page");
+    if (pcsettings::player_mode() && ps2::take_config_row_open() && !any_menu_open()) open_faded("Settings in the game's CONFIG page", gamemenu::Page::categories);
     // PS2_OPEN_GAME_MENU=seconds: the game-look settings open once that long after the start (tests)
     static const Uint32 game_open_at = [] {
         const std::string v = ps2::os::env("PS2_OPEN_GAME_MENU");
@@ -3240,7 +3322,7 @@ void poll() {
     freecam_update();
     poll_port(0);
     poll_port(1);
-    if (touch::take_menu_tap()) open_game_menu("the Menu button of the touch controls was tapped", gamemenu::Page::debug);
+    if (touch::take_menu_tap() && !any_menu_open()) open_quick("the Menu button of the touch controls was tapped");
     touch_paint();
     show_notice();
     if (g_menu.is_open() && g_menu.on_debug_page()) {  // its values (HP, money) change as the game runs
@@ -3264,7 +3346,14 @@ void poll() {
     }
     if ((g_title_leave_at || g_title_back_at) && !any_menu_open()) {  // the fade, a step every picture of the screen
         static Uint32 faded = 0;
-        if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint(false);
+        if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint();  // shown again: a held game sends no pictures
+    }
+    if (g_game_from_field && g_game.is_open()) {
+        if (g_field_close_at && field_frames(g_field_close_at) >= kMenuOut + kFieldHold + kFieldOut) close_game_menu("the fade ended");
+        else if (g_field_close_at || field_frames(g_field_open_at) < kFieldOut + kFieldHold + kFieldIn) {  // a step every picture
+            static Uint32 faded = 0;
+            if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint();  // shown again: a held game sends no pictures
+        }
     }
     if (g_game.is_open()) {  // its hand and bar move as the game's do (about 30 drawings a second)
         static Uint32 painted = 0;
@@ -3599,10 +3688,11 @@ void on_vblank() {
 
 // The quick menu with threads: the emulation thread waits here, at the end of its frame, until the menu closes.
 void hold_for_menu() {
-    if (!g_menu_hold.load(std::memory_order_acquire)) return;
+    const auto held = [] { return g_menu_hold.load(std::memory_order_acquire) || g_field_hold.load(std::memory_order_acquire); };
+    if (!held()) return;
     const double since = audio_seconds();
     g_menu_parked.store(true, std::memory_order_release);
-    while (g_menu_hold.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    while (held()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     g_menu_parked.store(false, std::memory_order_release);
     if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
     g_last = 0;
@@ -3937,7 +4027,7 @@ bool open_window(bool fullscreen) {
 #ifndef __ANDROID__
         check_for_updates();
 #endif
-        g_note_text = "F1 or Select + Start: Debug & cheats and Settings";
+        g_note_text = "On the field, F1 or Select + Start: Debug & cheats";
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = true;
     }
@@ -4039,7 +4129,7 @@ void watchdog() {
         const std::uint64_t frame = ps2::frames_run();
         const auto now = std::chrono::steady_clock::now();
         const int stalled = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - since).count());
-        if (g_menu_hold.load()) since = now;  // the game waits for the quick menu: no stall
+        if (g_menu_hold.load() || g_field_hold.load()) since = now;  // the game waits for the quick menu: no stall
         if (frame != seen) {
             if (reported) std::fprintf(stderr, "[watchdog] the game runs again at frame %llu after %d s\n", static_cast<unsigned long long>(frame), stalled);
             seen = frame;

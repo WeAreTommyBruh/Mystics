@@ -18,6 +18,9 @@ struct Row {
     std::string section;  // a heading over this line (the first line of a group), else empty
 };
 
+// The player walks about on the field (not on the title, in a battle, a menu or a scene): the only time the menu opens
+bool on_field();
+
 // The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.
 std::vector<Row> rows();
 std::string help(int row);

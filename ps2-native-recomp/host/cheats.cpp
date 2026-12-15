@@ -487,6 +487,15 @@ void restore_party() {
 
 bool available(const std::string &serial) { return serial == "SLUS_204.14"; }
 
+// The field's own test before it reads the player's buttons (0x2BBA20-0x2BBAC8, where Circle opens the field menu): the flags word
+// gp-0x1150 must have none of 0x1, 0x4, 0x8 (its menu is open), 0x10, 0x40, 0x80 (other times the field takes no buttons). The title screen walks the
+// field too: its state word 0x422F7C is 100-102 there.
+constexpr std::uint32_t kFieldBusy = 0x1 | 0x4 | 0x8 | 0x10 | 0x40 | 0x80, kTitleState = 0x422F7C;  // (kFieldFlags: the word)
+bool on_field() {
+    const std::uint32_t title = read32(kTitleState);
+    return game_loaded() && read32(kFieldState) == kFieldWalking && (read32(kFieldFlags) & kFieldBusy) == 0 && !(title >= 100 && title <= 102);
+}
+
 std::vector<Row> rows() {
     std::vector<Row> r(kRows);
     const bool loaded = game_loaded();
