@@ -52,7 +52,7 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 
 ## Settings
 
-Press **F1** in the game to open the settings menu. Everything is saved between launches.
+Open the settings from **SETTINGS** on the title screen, or from **Settings** at the bottom of the game's own CONFIG page. While walking around the field, **F1** (or Select + Start on a controller) opens **Debug & cheats**, which has a Settings row too. Everything is saved between launches. **Esc** closes the game.
 
 *(dev build only)* means the feature is not in a release yet: build the newest source from `main` to get it.
 
@@ -67,7 +67,7 @@ Press **F1** in the game to open the settings menu. Everything is saved between 
 | Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
-| Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. *(dev build only)* |
+| Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |
 
 ### Display and graphics
@@ -76,20 +76,19 @@ Press **F1** in the game to open the settings menu. Everything is saved between 
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Menu size | Make the settings menu bigger or smaller (also Ctrl + mouse wheel). |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
-| Ambient occlusion | Soft shadows where surfaces meet. *(dev build only)* |
+| Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
 | Real-time lighting | Extra light and shading on 3D surfaces. |
 | HD textures | Use an HD texture pack (see below). |
 
 ### Debug and cheats
 
-From the settings menu you can teleport to any area, start any of the 119 boss fights, change HP, MP, stats and money, and give yourself any item.
+From Debug & cheats (F1 on the field) you can teleport to any area, start any of the 119 boss fights, change HP, MP, stats and money, and give yourself any item.
 
 ## Updates
 
-The game checks for updates when it starts. Open **F1 → Updates** to check again.
+The game checks for updates when it starts. Open **Settings → System → Check for updates** to check again.
 
 - **Stable** follows the published releases.
 - **Dev build** follows the newest source code. Features marked *(dev build only)* in this page are only there so far.
