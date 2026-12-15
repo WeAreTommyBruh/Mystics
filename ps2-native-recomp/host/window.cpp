@@ -4033,14 +4033,9 @@ bool open_window(bool fullscreen) {
         if (SDL_IsGameController(i)) open_pad(i);
     SDL_ShowCursor(SDL_DISABLE);  // no pointer over the game (the title bar and the window's edge still show it)
     g_notice_text = kStartNotice;
-    if (pcsettings::player_mode()) {  // the title shows the game's name only: the way to the settings is a note over the picture
 #ifndef __ANDROID__
-        check_for_updates();
+    if (pcsettings::player_mode()) check_for_updates();
 #endif
-        g_note_text = "On the field, F1 or Select + Start: Debug & cheats";
-        g_note_until = SDL_GetTicks() + 8000;
-        g_start_note = true;
-    }
     if (pcsettings::current().renderer_fell_back) {  // settings.cpp check_renderer_start
         g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1, Settings: Performance";
         g_note_until = SDL_GetTicks() + 10000;
