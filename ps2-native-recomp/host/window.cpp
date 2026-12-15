@@ -1724,6 +1724,42 @@ bool title_word_draw(int w, int h, quickmenu::Picture &out) {
     static const bool wide_ui = ps2::os::env("PS2_WIDE_UI") == "1";
     const double squeeze = ps2::g_options.widescreen && wide_ui ? (4.0 / 3.0) / ps2::display_aspect() : 1.0;
     const double px = pic_w / 640.0 * squeeze, py = pic_h / 224.0;
+    static std::vector<std::uint32_t> word;
+    int ww = 0, wh = 0;
+    if (place.texels > 0 && ps2::title_extra_word(word, ww, wh)) {  // the game's own letters: drawn as the game draws its rows (a texel a
+        // pixel across, `texels` of them down the row's height), filtered smoothly as the window enlarges them
+        const double x0 = pic_x + (320.0 + (place.word_x - 320.0) * squeeze) * pic_w / 640.0, y0 = pic_y + place.y * py;
+        const double tx = px, ty = place.height * py / place.texels;  // window pixels a texel
+        const int ox0 = std::max(0, static_cast<int>(std::floor(x0))), ox1 = std::min(w, static_cast<int>(std::ceil(x0 + ww * tx)));
+        const int oy0 = std::max(0, static_cast<int>(std::floor(y0))), oy1 = std::min(h, static_cast<int>(std::ceil(y0 + wh * ty)));
+        const auto at = [&](int x, int y) -> std::uint32_t {
+            if (x < 0 || y < 0 || x >= ww || y >= wh) return 0;
+            return word[static_cast<std::size_t>(y) * static_cast<std::size_t>(ww) + static_cast<std::size_t>(x)];
+        };
+        for (int oy = oy0; oy < oy1; ++oy)
+            for (int ox = ox0; ox < ox1; ++ox) {
+                const double u = (ox + 0.5 - x0) / tx - 0.5, v = (oy + 0.5 - y0) / ty - 0.5;
+                const int iu = static_cast<int>(std::floor(u)), iv = static_cast<int>(std::floor(v));
+                const double fu = u - iu, fv = v - iv;
+                double r = 0, g = 0, b = 0, a = 0;  // premultiplied
+                const std::uint32_t t[4] = {at(iu, iv), at(iu + 1, iv), at(iu, iv + 1), at(iu + 1, iv + 1)};
+                const double k[4] = {(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv};
+                for (int i = 0; i < 4; ++i) {
+                    const double ta = (t[i] >> 24) / 255.0 * k[i];
+                    r += (t[i] & 0xFF) * ta, g += ((t[i] >> 8) & 0xFF) * ta, b += ((t[i] >> 16) & 0xFF) * ta, a += ta;
+                }
+                a *= place.alpha;
+                if (a <= 0.002) continue;
+                const double shade = place.grey * place.alpha;  // colours premultiplied by the texel alpha already; the vertex colour too
+                r *= shade, g *= shade, b *= shade;
+                std::uint32_t &d = out.rgba[static_cast<std::size_t>(oy) * static_cast<std::size_t>(w) + static_cast<std::size_t>(ox)];
+                const double da = (d >> 24) / 255.0;  // the word under the black of a fade already there
+                const double na = da + a * (1 - da);
+                const auto mix = [&](double c) { return static_cast<std::uint32_t>(std::clamp(std::lround(c * (1 - da) / na), 0l, 255l)); };
+                d = mix(r) | mix(g) << 8 | mix(b) << 16 | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+            }
+        return true;
+    }
     // the title's words: capitals about 6 of their 16-line row's lines tall and 13 pixels apart (NEW GAME, CONTINUE); the font's capitals
     // fill about 11 of its cells' 16 texels
     const double height = place.height * 0.39 / 0.6875, advance = 13.0;
@@ -3426,22 +3462,24 @@ void poll() {
         }
     }
     {  // the title screen's SETTINGS word (title_word_draw): shown while the game's menu is up, drawn again when it moves or fades
-        static const bool own_letters = !ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty();
         const ps2::TitleExtraPlace place = ps2::title_extra_place();
-        const bool want = pcsettings::player_mode() && !own_letters && place.shown && !any_menu_open() && g_note_text.empty();
+        const bool want = pcsettings::player_mode() && place.shown && !any_menu_open() && g_note_text.empty();
         static bool tried = false;
-        if (want && !gamemenu::assets_ready() && !tried) {
+        if (want && !gamemenu::assets_ready() && !tried && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty()) {
             tried = true;
             std::string reason;
             if (!load_menu_art(reason)) std::fprintf(stderr, "[title] the game's menu font cannot be read (%s): no SETTINGS word\n", reason.c_str());
         }
-        const bool on = want && gamemenu::assets_ready();
+        static std::vector<std::uint32_t> probe;
+        int pw = 0, ph = 0;
+        const bool own = ps2::title_extra_word(probe, pw, ph);  // the game's own letters (title_extra_text), else its menu font
+        const bool on = want && (own || gamemenu::assets_ready());
         int w = 0, h = 0;
         window_pixels(w, h);
         static std::string drawn;
         const std::string now = on ? std::to_string(place.x) + "," + std::to_string(place.y) + "," + std::to_string(place.height) + "," +
                                          std::to_string(std::lround(place.alpha * 255)) + "," + std::to_string(std::lround(place.grey * 255)) + "," +
-                                         std::to_string(w) + "x" + std::to_string(h) + "," + std::to_string(ps2::display_aspect()) + "," + std::to_string(g_sharp_next)
+                                         std::to_string(w) + "x" + std::to_string(h) + "," + std::to_string(ps2::display_aspect()) + "," + std::to_string(g_sharp_next) + (own ? ",own" : "")
                                    : "";
         g_title_word_on = on;
         if (now != drawn) {

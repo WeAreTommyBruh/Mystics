@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace ps2 {
 // Display-only options, independent of emulated GS state and save states.
@@ -43,9 +44,13 @@ TitleExtra title_extra();
 struct TitleExtraPlace {
     bool shown = false;
     int x = 0, y = 0, height = 0;
+    int word_x = 0, texels = 0;  // title_extra_word: where its first column goes (texels are pixels across), its height in lines: `height`
     double alpha = 1.0, grey = 1.0;
 };
 TitleExtraPlace title_extra_place();
+// the word in the game's own letters (title_extra_text): RGBA, `texels` rows for the row's height; false when there is none (the host
+// writes it in the game's menu font then)
+bool title_extra_word(std::vector<std::uint32_t> &rgba, int &width, int &height);
 // Rainbow palettes (a standalone game's `rainbow_palettes` and Settings): the GS knows a palette uploaded to graphics memory by a hash of
 // its colours (FNV-1a 64 of the bytes sent). Textured triangles read through a known palette get their vertex colours tinted by a hue that
 // moves over time and along the picture, so that model shimmers through the rainbow (Legaia 2: Lang's palettes). Display-only; changes at

@@ -111,9 +111,12 @@ void title_extra_fade(int fade, bool leaving);
 struct TitleExtraPlace {
     bool shown = false;
     int x = 0, y = 0, height = 0;  // the word's left edge (where the game's words start), its row's top line and height
+    int word_x = 0, texels = 0;    // where title_extra_word's first column goes, and the texels of its rows' height
     double alpha = 1.0, grey = 1.0;
 };
 TitleExtraPlace title_extra_place();
+// the extra row's word made from the game's own letters (PS2_TITLE_EXTRA_TEXT), RGBA in texels of its texture; false before it is
+bool title_extra_word(std::vector<std::uint32_t> &rgba, int &width, int &height);
 // The extra row of a game's own options page (ps2/video.hpp config_row): from the pad side each picture, the page is up and the extra row
 // is chosen; the GS answers with the picture the page was last seen settled in (its rows where the game puts them, not sliding in).
 void config_row_state(bool shown, bool selected);

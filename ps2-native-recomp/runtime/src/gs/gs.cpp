@@ -1299,6 +1299,67 @@ std::atomic<bool> g_show{false}, g_selected{false};  // from the pad side (syste
 // it keeps when CONTINUE is chosen (system.cpp title, ps2::title_extra_back)
 std::atomic<int> g_fade{128};
 std::atomic<bool> g_leaving{false};
+std::vector<std::uint32_t> g_word;  // the extra row's word (title_extra_word): RGBA, texels of the menu's texture, as high as its rows
+int g_word_w = 0, g_word_h = 0;
+int g_word_left = 0;  // where its first column goes: texels right of the row's left edge
+void build_word(int band);
+// The title menu's texture, read back from graphics memory (RGBA, the GS's 0x80 alpha as 255) the first time a row of it is drawn: the
+// extra row's word is made from its letters (title_extra_word)
+std::vector<std::uint32_t> g_tex;
+int g_tex_w = 0, g_tex_h = 0;
+std::uint64_t g_tex0 = 0;
+void read_texture(std::uint64_t tex0, std::uint64_t texclut_reg) {
+    if (tex0 == g_tex0 && !g_tex.empty()) return;
+#ifdef PS2_GPU
+    if (gpu_on() && !cpu_raster()) gpu::download(g_memory);  // the uploads are the GPU's: its graphics memory read back, once
+#endif
+    const std::uint32_t tbp = static_cast<std::uint32_t>(tex0 & 0x3FFFu), tbw = static_cast<std::uint32_t>((tex0 >> 14) & 0x3Fu), psm = static_cast<std::uint32_t>((tex0 >> 20) & 0x3Fu);
+    const int w = 1 << ((tex0 >> 26) & 0xFu), h = 1 << ((tex0 >> 30) & 0xFu);
+    const std::uint32_t cbp = static_cast<std::uint32_t>(tex0 >> 37) & 0x3FFFu, cpsm = static_cast<std::uint32_t>(tex0 >> 51) & 0xFu;
+    const std::uint32_t csm = static_cast<std::uint32_t>(tex0 >> 55) & 1u, csa = static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu;
+    const bool eight = psm == PSMT8 || psm == PSMT8H, four = psm == PSMT4 || psm == PSMT4HL || psm == PSMT4HH;
+    const auto colour = [&](std::uint32_t raw, bool sixteen) -> std::uint32_t {
+        if (!sixteen) return raw;
+        const std::uint32_t r = (raw & 31u) << 3, g = ((raw >> 5) & 31u) << 3, b = ((raw >> 10) & 31u) << 3, a = raw & 0x8000u ? 0x80u : 0u;
+        return r | g << 8 | b << 16 | a << 24;
+    };
+    std::uint32_t clut[256] = {};
+    if (eight || four) {
+        const std::uint32_t entries = eight ? 256u : 16u, cfmt = cpsm == 0 ? PSMCT32 : cpsm;
+        const bool sixteen = cfmt != PSMCT32;
+        for (std::uint32_t i = 0; i < entries; ++i) {
+            std::uint32_t x, y, bw = 1;
+            if (csm) {
+                const std::uint32_t texclut = static_cast<std::uint32_t>(texclut_reg);
+                bw = texclut & 0x3Fu, x = ((texclut >> 6) & 0x3Fu) * 16 + i, y = (texclut >> 12) & 0x3FFu;
+            } else if (eight) {
+                const std::uint32_t j = (i & ~0x18u) | ((i & 0x08u) << 1) | ((i & 0x10u) >> 1);
+                x = j & 15u, y = j >> 4;
+            } else {  // a 16-colour palette: 8 x 2, csa picks which of the 8 x 2 blocks
+                x = (i & 7u) + (csa % 2) * 8, y = (i >> 3) + (csa / 2) * 2;
+            }
+            clut[i] = colour(read_pixel(cfmt, cbp, bw, x, y), sixteen);
+        }
+    }
+    g_tex.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const std::uint32_t v = read_pixel(psm, tbp, tbw, static_cast<std::uint32_t>(x), static_cast<std::uint32_t>(y));
+            std::uint32_t k = eight || four ? clut[v & (eight ? 0xFFu : 0xFu)] : colour(v, psm == PSMCT16 || psm == PSMCT16S);
+            const std::uint32_t a = std::min<std::uint32_t>(k >> 24, 0x80u) * 255 / 0x80;
+            g_tex[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)] = (k & 0xFFFFFFu) | a << 24;
+        }
+    g_tex_w = w, g_tex_h = h, g_tex0 = tex0;
+    g_word.clear();
+    std::fprintf(stderr, "[title] the menu's texture read: %dx%d tbp %X tbw %u psm %X cbp %X cpsm %X csm %u csa %u\n", w, h, tbp, tbw, psm, cbp, cpsm, csm, csa);
+    if (const char *dump = std::getenv("PS2_TITLE_TEX_DUMP")) {  // a PAM picture of it, with its alpha
+        if (std::FILE *f = os::open(dump, "wb")) {
+            std::fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", w, h);
+            std::fwrite(g_tex.data(), 4, g_tex.size(), f);
+            std::fclose(f);
+        }
+    }
+}
 int g_row_fade_now = 128;  // the fade of the shape kick() is drawing (a row of the game's), applied to its vertex alpha there
 bool g_extra_due = false, g_extra_drawn = false;    // the extra row is drawn right after the game's last row, once a picture
 Vertex g_cursor_colour{};                              // the game's cursor's vertex colour (it blinks), for the one drawn on the extra row
@@ -1332,6 +1393,7 @@ bool sprite(const State &s, int needed, int &lift_by) {
     }
     if (u0 == cfg.row_u && (u1 / 16 - u0) > 64) {  // a row: wider than the cursor
         std::lock_guard<std::mutex> hold(g_lock);
+        if (c.tex0 != g_tex0 && !cfg.text.empty()) read_texture(c.tex0, s.texclut);  // now: the game puts other art in the same place later in the picture
         // texels per line, from the row's own top and bottom vertex (Legaia 2 draws its 32-texel rows into 16-line fields)
         int top = 0, bottom = 0;
         for (int i = 1; i < needed; ++i) {
@@ -1342,6 +1404,7 @@ bool sprite(const State &s, int needed, int &lift_by) {
         const int texels = dy > 0 ? (static_cast<int>(s.queue[bottom].v) - static_cast<int>(s.queue[top].v)) * h / dy : h;
         if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h, g_now.row_alpha = s.queue[0].a, g_now.row_grey = s.queue[0].r;
         if (y0 >= g_now.last_row_y && h > 0 && texels > 0 && texels <= 4 * h) g_now.row_texels = texels;
+        if (g_word.empty() && !cfg.text.empty() && texels > 0 && texels <= 4 * h) build_word(texels);
         if (g_now.first_row_y < 0 || y0 < g_now.first_row_y) g_now.first_row_y = y0;
         if (std::abs(y0 - g_seen.last_row_y) <= 1 && !g_extra_drawn && g_show.load(std::memory_order_relaxed)) g_extra_due = true;
         lift();
@@ -1354,6 +1417,107 @@ bool sprite(const State &s, int needed, int &lift_by) {
 // The extra row, in the game's own letters: quads cut from the menu's texture, drawn with the game's last row's registers and vertex
 // colours one row spacing below it, and the game's cursor before it when it is chosen. Goes through draw_queue, so the 16:9 UI moves it
 // with the rest of the menu.
+// The extra row's word from the game's own letters (PS2_TITLE_EXTRA_TEXT: a box around each, u:v:width, v the top of its row). A box's
+// bright texels are its letter; the game's black outlines run into one another between letters, so each letter keeps the outline
+// around its own strokes (the texture's, where no other letter's strokes are) and lets it fade where it reaches past that, and the
+// letters are set 3 texels apart as the game's words have them.
+void build_word(int band) {
+    const Config &cfg = config();
+    g_word.clear(), g_word_w = g_word_h = 0;
+    if (cfg.text.empty() || g_tex.empty() || band <= 0) return;
+    const auto texel = [&](int x, int y) -> std::uint32_t {
+        if (x < 0 || y < 0 || x >= g_tex_w || y >= g_tex_h) return 0;
+        return g_tex[static_cast<std::size_t>(y) * static_cast<std::size_t>(g_tex_w) + static_cast<std::size_t>(x)];
+    };
+    const auto bright = [&](std::uint32_t t) { return static_cast<int>(std::max({t & 0xFFu, (t >> 8) & 0xFFu, (t >> 16) & 0xFFu})); };
+    constexpr int kStroke = 12, kSeed = 128, kReach = 4, kGap = 3, kFirst = 14;  // kFirst: the game's words start 14 texels into the row
+    struct Letter {
+        int x0, x1, v;                       // the box searched (texture texels) and its row's top
+        std::vector<std::uint8_t> mine;      // over [x0 - kReach, x1 + kReach) x band: this letter's strokes
+        int s0 = 1 << 30, s1 = -1;           // its strokes' left and right texels
+    };
+    std::vector<Letter> letters;
+    for (const Glyph &g : cfg.text) {
+        Letter l{g.u, g.u + g.w, g.v, {}, 1 << 30, -1};
+        const int lw = l.x1 - l.x0 + 2 * kReach;
+        l.mine.assign(static_cast<std::size_t>(lw) * static_cast<std::size_t>(band), 0);
+        std::vector<std::pair<int, int>> todo;
+        for (int y = 0; y < band; ++y)
+            for (int x = l.x0; x < l.x1; ++x)
+                if (bright(texel(x, l.v + y)) >= kSeed) todo.emplace_back(x, y);
+        while (!todo.empty()) {  // the strokes: the bright texels joined to the box's brightest, through their soft edges
+            const auto [x, y] = todo.back();
+            todo.pop_back();
+            if (x < l.x0 - 1 || x > l.x1 || y < 0 || y >= band) continue;
+            std::uint8_t &m = l.mine[static_cast<std::size_t>(y) * static_cast<std::size_t>(lw) + static_cast<std::size_t>(x - l.x0 + kReach)];
+            if (m || bright(texel(x, l.v + y)) < kStroke) continue;
+            m = 1;
+            l.s0 = std::min(l.s0, x), l.s1 = std::max(l.s1, x);
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (dx || dy) todo.emplace_back(x + dx, y + dy);
+        }
+        if (l.s1 >= l.s0) letters.push_back(std::move(l));
+    }
+    if (letters.empty()) return;
+    // where each letter goes in the word: its strokes kGap texels after the last one's
+    std::vector<int> at(letters.size());
+    int pen = kReach;
+    for (std::size_t i = 0; i < letters.size(); ++i) {
+        at[i] = pen - letters[i].s0;  // word column = texture column + at[i]
+        pen += letters[i].s1 - letters[i].s0 + 1 + kGap;
+    }
+    g_word_w = pen - kGap + kReach, g_word_h = band;
+    g_word_left = kFirst - kReach;
+    std::vector<float> outline(static_cast<std::size_t>(g_word_w) * static_cast<std::size_t>(band), 0.0f);
+    std::vector<std::uint32_t> strokes(outline.size(), 0);
+    for (std::size_t i = 0; i < letters.size(); ++i) {
+        const Letter &l = letters[i];
+        const int lw = l.x1 - l.x0 + 2 * kReach;
+        const auto is_mine = [&](int x, int y) {
+            const int i2 = x - l.x0 + kReach;
+            return i2 >= 0 && i2 < lw && y >= 0 && y < band && l.mine[static_cast<std::size_t>(y) * static_cast<std::size_t>(lw) + static_cast<std::size_t>(i2)];
+        };
+        for (int y = 0; y < band; ++y)
+            for (int x = l.s0 - kReach; x <= l.s1 + kReach; ++x) {
+                const int wx = x + at[i];
+                if (wx < 0 || wx >= g_word_w) continue;
+                const std::size_t o = static_cast<std::size_t>(y) * static_cast<std::size_t>(g_word_w) + static_cast<std::size_t>(wx);
+                const std::uint32_t t = texel(x, l.v + y);
+                if (is_mine(x, y)) {
+                    strokes[o] = t;
+                    continue;
+                }
+                double d = 1e9;  // to the nearest of this letter's strokes
+                for (int yy = std::max(0, y - kReach); yy <= std::min(band - 1, y + kReach); ++yy)
+                    for (int xx = x - kReach; xx <= x + kReach; ++xx)
+                        if (is_mine(xx, yy)) d = std::min(d, std::hypot(static_cast<double>(xx - x), static_cast<double>(yy - y)));
+                // the texture's own outline as far as this letter's reaches (2 texels, fading out by 3.5); another letter's strokes
+                // there are outline too
+                const double fade = std::clamp((3.5 - d) / 1.5, 0.0, 1.0);
+                const double a = (bright(t) >= kStroke ? 1.0 : (t >> 24) / 255.0) * fade;
+                outline[o] = std::max(outline[o], static_cast<float>(a));
+            }
+    }
+    g_word.assign(outline.size(), 0);
+    for (std::size_t o = 0; o < outline.size(); ++o) {
+        const std::uint32_t s2 = strokes[o];
+        const double sa = (s2 >> 24) / 255.0, oa = outline[o];
+        const double na = sa + oa * (1 - sa);
+        if (na <= 0) continue;
+        const auto ch = [&](int shift) { return static_cast<std::uint32_t>(std::lround(((s2 >> shift) & 0xFFu) * sa / na)) << shift; };  // over black
+        g_word[o] = ch(0) | ch(8) | ch(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+    }
+    std::fprintf(stderr, "[title] the extra row's word: %zu letters, %dx%d texels\n", letters.size(), g_word_w, g_word_h);
+    if (const char *dump = std::getenv("PS2_TITLE_WORD_DUMP")) {
+        if (std::FILE *f = os::open(dump, "wb")) {
+            std::fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", g_word_w, g_word_h);
+            std::fwrite(g_word.data(), 4, g_word.size(), f);
+            std::fclose(f);
+        }
+    }
+}
+
 void draw_extra(State &s, int needed) {
     g_extra_due = false;
     g_extra_drawn = true;
@@ -1390,13 +1554,7 @@ void draw_extra(State &s, int needed) {
             draw_queue(s, 3);
         }
     };
-    // the letters start where the game's words do: their outlines 12 texels into their rows (Legaia 2), and follow one another as
-    // their cuts say (advance: port/standalone.ini title_extra_text)
-    int x = seen.row_x + 12;
-    for (const Glyph &g : cfg.text) {
-        quad(x, g.u, g.v, g.w);
-        x += g.advance;
-    }
+    // (the word itself is drawn by the host over the picture: title_extra_word)
     if (g_selected.load(std::memory_order_relaxed) && !g_leaving.load(std::memory_order_relaxed)) quad(seen.cursor_x, cfg.cursor_u, cfg.cursor_v, 32, &g_cursor_colour);
     s.queue[0] = saved[0], s.queue[1] = saved[1], s.queue[2] = saved[2];
 }
@@ -1577,6 +1735,12 @@ TitleMenuSeen title_menu_seen() {
     std::lock_guard<std::mutex> hold(titlemenu::g_lock);
     return titlemenu::g_seen;
 }
+bool title_extra_word(std::vector<std::uint32_t> &rgba, int &width, int &height) {
+    std::lock_guard<std::mutex> hold(titlemenu::g_lock);
+    if (titlemenu::g_word.empty()) return false;
+    rgba = titlemenu::g_word, width = titlemenu::g_word_w, height = titlemenu::g_word_h;
+    return true;
+}
 TitleExtraPlace title_extra_place() {
     TitleExtraPlace p;
     if (!titlemenu::config().on || !titlemenu::g_show.load(std::memory_order_relaxed)) return p;
@@ -1586,6 +1750,7 @@ TitleExtraPlace title_extra_place() {
     const int spacing = seen.last_row_y - seen.first_row_y;
     p.shown = true;
     p.x = seen.row_x + 14, p.y = seen.last_row_y + spacing - spacing / 2, p.height = seen.row_height;  // as draw_extra places its row
+    p.word_x = seen.row_x + titlemenu::g_word_left, p.texels = seen.row_texels;
     p.alpha = std::min(seen.row_alpha, 0x80) / 128.0 * titlemenu::g_fade.load(std::memory_order_relaxed) / 128.0;
     p.grey = std::min(seen.row_grey, 0x80) / 128.0;
     return p;
