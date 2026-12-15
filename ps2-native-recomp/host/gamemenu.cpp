@@ -316,6 +316,58 @@ void text_fit(Canvas &c, std::string t, double x, double y, std::uint32_t colour
     text(c, t, x, y, colour, advance);
 }
 
+bool draw_title_word(const std::string &t, double height, double advance, double px, double py, double grey, double alpha, int filter,
+                     quickmenu::Picture &out) {
+    if (!g_assets.ready || t.empty() || px <= 0 || py <= 0) return false;
+    // a cell is 16 texels: 16 pixels across and 7.5 lines down in the game's pages, its letters 10 pixels apart; here as tall as asked,
+    // and as much wider as the letters are further apart
+    const double fx = advance / kAdvance, fy = height / 7.5;
+    const double width = (static_cast<double>(t.size()) - 1) * advance + 16 * fx;
+    // the letters alone first (white: the font's few coloured texels at its corners left out), then a black outline around them as the
+    // title's own words have, about one of the game's pixels wide; the picture has room for it on every side (out.x, out.y: where the
+    // letters' box starts in it, negative)
+    const int pad = std::max(1, static_cast<int>(std::lround(0.7 * px)));
+    quickmenu::Picture letters;
+    letters.width = std::max(1, static_cast<int>(std::ceil(width * px))), letters.height = std::max(1, static_cast<int>(std::ceil(height * py)));
+    letters.rgba.assign(static_cast<std::size_t>(letters.width) * static_cast<std::size_t>(letters.height), 0);
+    Canvas c;
+    c.out = &letters;
+    c.sx = px, c.sy = py;
+    c.unclip();
+    g_filter = std::clamp(filter, 0, 3);
+    double x = 0;
+    for (char ch : t) {
+        if (const auto cellk = cell(ch)) {
+            const double ty = cellk->low ? fy : 0;
+            sprite<int>(c, g_assets.font, cellk->u, cellk->v, cellk->u + 16, cellk->v + 15, x, ty, x + 16 * fx, ty + 7.5 * fy, Colour{0x80, 0x80, 0x80, 0x80});
+        }
+        x += advance;
+    }
+    out.width = letters.width + 2 * pad, out.height = letters.height + 2 * pad;
+    out.x = out.y = -pad;
+    out.rgba.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height), 0);
+    const auto at = [&](int lx, int ly) -> double {  // the letters' alpha, 0 outside
+        if (lx < 0 || ly < 0 || lx >= letters.width || ly >= letters.height) return 0;
+        return (letters.rgba[static_cast<std::size_t>(ly) * static_cast<std::size_t>(letters.width) + static_cast<std::size_t>(lx)] >> 24) / 255.0;
+    };
+    const std::uint32_t light = static_cast<std::uint32_t>(std::lround(std::clamp(grey, 0.0, 1.0) * 0xF0));
+    for (int oy = 0; oy < out.height; ++oy)
+        for (int ox = 0; ox < out.width; ++ox) {
+            const int lx = ox - pad, ly = oy - pad;
+            double edge = 0;  // the outline: the most of a letter within pad pixels (a round brush)
+            for (int dy = -pad; dy <= pad && edge < 1; ++dy)
+                for (int dx = -pad; dx <= pad; ++dx)
+                    if (dx * dx + dy * dy <= pad * pad + pad) edge = std::max(edge, at(lx + dx, ly + dy));
+            const double la = at(lx, ly), na = (la + edge * (1 - la)) * std::clamp(alpha, 0.0, 1.0);
+            if (na <= 0) continue;
+            const double whole = la + edge * (1 - la);
+            const std::uint32_t v = static_cast<std::uint32_t>(std::lround(light * (whole > 0 ? la / whole : 0)));  // white over black
+            out.rgba[static_cast<std::size_t>(oy) * static_cast<std::size_t>(out.width) + static_cast<std::size_t>(ox)] =
+                v | v << 8 | v << 16 | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+        }
+    return true;
+}
+
 // the game's colours (its CONFIG page): light text, grey for what is not chosen or not available, the help line light
 constexpr std::uint32_t kLight = 0x7878787F, kGrey = 0x40404040, kHeading = 0x80703C7F;
 
@@ -342,6 +394,11 @@ const char *page_title(Page p) {
 }  // namespace
 
 // ---------------------------------------------------------------- the font's letters for any text
+
+bool title_word(const std::string &t, double height, double advance, double px, double py, double grey, double alpha, int filter,
+                quickmenu::Picture &out) {
+    return draw_title_word(t, height, advance, px, py, grey, alpha, filter, out);
+}
 
 bool font_has(const std::string &t, std::string *missing) {
     bool all = true;

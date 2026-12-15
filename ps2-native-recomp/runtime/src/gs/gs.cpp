@@ -1340,10 +1340,10 @@ bool sprite(const State &s, int needed, int &lift_by) {
         }
         const int dy = static_cast<int>(s.queue[bottom].y) - static_cast<int>(s.queue[top].y);
         const int texels = dy > 0 ? (static_cast<int>(s.queue[bottom].v) - static_cast<int>(s.queue[top].v)) * h / dy : h;
-        if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h;
+        if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h, g_now.row_alpha = s.queue[0].a, g_now.row_grey = s.queue[0].r;
         if (y0 >= g_now.last_row_y && h > 0 && texels > 0 && texels <= 4 * h) g_now.row_texels = texels;
         if (g_now.first_row_y < 0 || y0 < g_now.first_row_y) g_now.first_row_y = y0;
-        if (std::abs(y0 - g_seen.last_row_y) <= 1 && !g_extra_drawn && !cfg.text.empty() && g_show.load(std::memory_order_relaxed)) g_extra_due = true;
+        if (std::abs(y0 - g_seen.last_row_y) <= 1 && !g_extra_drawn && g_show.load(std::memory_order_relaxed)) g_extra_due = true;
         lift();
         // (a row faded out is still drawn, with no alpha: the extra row is drawn after the game's last one)
         g_row_fade_now = g_fade.load(std::memory_order_relaxed);
@@ -1576,6 +1576,19 @@ bool rainbow_on() { return rainbow::g_on.load(std::memory_order_relaxed); }
 TitleMenuSeen title_menu_seen() {
     std::lock_guard<std::mutex> hold(titlemenu::g_lock);
     return titlemenu::g_seen;
+}
+TitleExtraPlace title_extra_place() {
+    TitleExtraPlace p;
+    if (!titlemenu::config().on || !titlemenu::g_show.load(std::memory_order_relaxed)) return p;
+    std::lock_guard<std::mutex> hold(titlemenu::g_lock);
+    const TitleMenuSeen &seen = titlemenu::g_seen;
+    if (seen.first_row_y < 0 || seen.last_row_y <= seen.first_row_y || seen.row_height <= 0) return p;
+    const int spacing = seen.last_row_y - seen.first_row_y;
+    p.shown = true;
+    p.x = seen.row_x + 14, p.y = seen.last_row_y + spacing - spacing / 2, p.height = seen.row_height;  // as draw_extra places its row
+    p.alpha = std::min(seen.row_alpha, 0x80) / 128.0 * titlemenu::g_fade.load(std::memory_order_relaxed) / 128.0;
+    p.grey = std::min(seen.row_grey, 0x80) / 128.0;
+    return p;
 }
 void title_extra_state(bool shown, bool selected) {
     titlemenu::g_show.store(shown, std::memory_order_relaxed);

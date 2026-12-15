@@ -38,6 +38,14 @@ struct TitleExtra {
     bool shown = false, selected = false;
 };
 TitleExtra title_extra();
+// where the extra row's word is drawn (the game's frame: 640 pixels, its lines) and how bright, following the game's own rows; the host
+// draws the word over the picture when PS2_TITLE_EXTRA_TEXT gives no letters from the game's texture
+struct TitleExtraPlace {
+    bool shown = false;
+    int x = 0, y = 0, height = 0;
+    double alpha = 1.0, grey = 1.0;
+};
+TitleExtraPlace title_extra_place();
 // Rainbow palettes (a standalone game's `rainbow_palettes` and Settings): the GS knows a palette uploaded to graphics memory by a hash of
 // its colours (FNV-1a 64 of the bytes sent). Textured triangles read through a known palette get their vertex colours tinted by a hue that
 // moves over time and along the picture, so that model shimmers through the rainbow (Legaia 2: Lang's palettes). Display-only; changes at

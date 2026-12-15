@@ -96,6 +96,7 @@ bool interlaced_odd_field();
 struct TitleMenuSeen {
     std::uint64_t frame = 0;  // the picture they were seen in (0: never)
     int cursor_x = 0, cursor_y = 0, first_row_y = -1, last_row_y = -1, row_x = 0, row_height = 0, row_texels = 0;
+    int row_alpha = 0x80, row_grey = 0x80;  // the last row's vertex colour: the game fades its rows in and out with it
 };
 void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
 void set_rainbow(bool on);
@@ -106,6 +107,13 @@ TitleMenuSeen title_menu_seen();
 void title_extra_state(bool shown, bool selected);
 // the extra row was confirmed: the game's rows drawn with this alpha (128 whole, 0 left out), no cursor while leaving
 void title_extra_fade(int fade, bool leaving);
+// where the extra row's word goes (frame pixels and lines, after the menu's lift) and how bright: the host draws the word over the picture
+struct TitleExtraPlace {
+    bool shown = false;
+    int x = 0, y = 0, height = 0;  // the word's left edge (where the game's words start), its row's top line and height
+    double alpha = 1.0, grey = 1.0;
+};
+TitleExtraPlace title_extra_place();
 // The extra row of a game's own options page (ps2/video.hpp config_row): from the pad side each picture, the page is up and the extra row
 // is chosen; the GS answers with the picture the page was last seen settled in (its rows where the game puts them, not sliding in).
 void config_row_state(bool shown, bool selected);

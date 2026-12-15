@@ -1706,13 +1706,56 @@ void player_command(quickmenu::Command c, int step) {
 void game_menu_draw(int w, int h);
 bool g_game_content = true;  // the game-look menu's page changed since it was drawn (else only its hand and bar move)
 
+// The title screen's SETTINGS row (port/standalone.ini title_extra): the runtime finds the game's menu rows and says where the word goes and
+// how bright the game's rows are (ps2::title_extra_place); the word is drawn here over the picture in the game's menu font, as tall as
+// the title's own words and as far apart, moved and squeezed as the 16:9 UI moves the menu. With PS2_TITLE_EXTRA_TEXT set the runtime
+// draws letters cut from the title's texture instead.
+bool g_title_word_on = false;  // poll(): the word is to be shown (the menu up, no menu or note of ours over it, the art read)
+quickmenu::Picture g_title_word;
+// the word onto a picture of the whole window; false when it is not shown
+bool title_word_draw(int w, int h, quickmenu::Picture &out) {
+    if (!g_title_word_on) return false;
+    const ps2::TitleExtraPlace place = ps2::title_extra_place();
+    if (!place.shown || place.alpha <= 0) return false;
+    // the game's picture in the window: the largest of its shape that fits, in the middle (as the presenting does)
+    const double shape = ps2::g_options.widescreen ? ps2::display_aspect() : 4.0 / 3.0;
+    const double pic_h = std::min<double>(w, h * shape) / shape, pic_w = pic_h * shape;
+    const double pic_x = (w - pic_w) / 2, pic_y = (h - pic_h) / 2;
+    static const bool wide_ui = ps2::os::env("PS2_WIDE_UI") == "1";
+    const double squeeze = ps2::g_options.widescreen && wide_ui ? (4.0 / 3.0) / ps2::display_aspect() : 1.0;
+    const double px = pic_w / 640.0 * squeeze, py = pic_h / 224.0;
+    // the title's words: capitals about 6 of their 16-line row's lines tall and 13 pixels apart (NEW GAME, CONTINUE); the font's capitals
+    // fill about 11 of its cells' 16 texels
+    const double height = place.height * 0.39 / 0.6875, advance = 13.0;
+    if (!gamemenu::title_word("SETTINGS", height, advance, px, py, place.grey, place.alpha, 3, g_title_word)) return false;
+    const double x = pic_x + (320.0 + (place.x - 320.0) * squeeze) * pic_w / 640.0;
+    const double y = pic_y + (place.y + (place.height - height) / 2) * py;
+    const int ox = static_cast<int>(std::lround(x)) + g_title_word.x, oy = static_cast<int>(std::lround(y)) + g_title_word.y;
+    for (int yy = 0; yy < g_title_word.height; ++yy) {
+        const int ty = oy + yy;
+        if (ty < 0 || ty >= h) continue;
+        for (int xx = 0; xx < g_title_word.width; ++xx) {
+            const int tx = ox + xx;
+            if (tx < 0 || tx >= w) continue;
+            const std::uint32_t s = g_title_word.rgba[static_cast<std::size_t>(yy) * static_cast<std::size_t>(g_title_word.width) + static_cast<std::size_t>(xx)];
+            if (!(s >> 24)) continue;
+            std::uint32_t &d = out.rgba[static_cast<std::size_t>(ty) * static_cast<std::size_t>(w) + static_cast<std::size_t>(tx)];
+            // the word under the black of a fade already there: black alpha d over the word
+            const double da = (d >> 24) / 255.0, sa = (s >> 24) / 255.0, na = da + sa * (1 - da);
+            const auto mix = [&](int shift) { return static_cast<std::uint32_t>(std::lround(((s >> shift) & 0xFF) * sa * (1 - da) / na)) << shift; };
+            d = mix(0) | mix(8) | mix(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+        }
+    }
+    return true;
+}
+
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
     const double dark = screen_dark();
     static const bool log_title_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: the title's fade, each drawing
     if (log_title_fade && (g_title_leave_at || g_title_back_at))
         std::fprintf(stderr, "[fade] %u ms title dark %.2f%s\n", SDL_GetTicks(), dark, g_title_back_at ? " (back)" : "");
-    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0;
+    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0 || (g_title_word_on && ps2::title_extra_place().shown);
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -1758,9 +1801,18 @@ void menu_paint(bool show_again = true) {
                 std::fclose(f);
             }
         }
-    } else if (dark > 0) {  // the title going to or coming from the settings: black over the whole picture
+    } else if (dark > 0 || (g_note_text.empty() && g_title_word_on)) {  // black over the whole picture as the title goes to or comes from the
+        // settings, and the title's SETTINGS word under it
         g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
         g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), static_cast<std::uint32_t>(std::lround(dark * 255)) << 24);
+        if (!title_word_draw(w, h, g_menu_picture) && dark <= 0) {
+            g_menu_picture.width = 0;  // nothing to show after all
+            g_overlay_on = false;
+#ifdef PS2_GPU
+            if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
+#endif
+            return;
+        }
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
@@ -2574,6 +2626,22 @@ void reset_game_page(gamemenu::Page page) {
     std::fprintf(stderr, "[gamemenu] page %d back to its defaults\n", static_cast<int>(page));
 }
 
+// the game's menu art from the disc, read while the game waits (once read it stays)
+bool load_menu_art(std::string &reason) {
+    if (gamemenu::assets_ready()) return true;
+    std::vector<std::string> names;
+    std::string word;
+    for (char ch : pcsettings::standalone().menu_assets + ",") {
+        if (ch == ',') {
+            if (!word.empty()) names.push_back(word);
+            word.clear();
+        } else if (ch != ' ') word += ch;
+    }
+    bool ok = false;
+    with_game_parked([&] { ok = gamemenu::load_assets(names, reason); });  // the disc is the game's: read while it waits
+    return ok;
+}
+
 bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::categories) {
     if (any_menu_open()) return false;
     if (!gamemenu::assets_ready()) {
@@ -3355,6 +3423,30 @@ void poll() {
             g_field_open_at = 0;
             g_game_from_title = false;
             ps2::title_extra_back();
+        }
+    }
+    {  // the title screen's SETTINGS word (title_word_draw): shown while the game's menu is up, drawn again when it moves or fades
+        static const bool own_letters = !ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty();
+        const ps2::TitleExtraPlace place = ps2::title_extra_place();
+        const bool want = pcsettings::player_mode() && !own_letters && place.shown && !any_menu_open() && g_note_text.empty();
+        static bool tried = false;
+        if (want && !gamemenu::assets_ready() && !tried) {
+            tried = true;
+            std::string reason;
+            if (!load_menu_art(reason)) std::fprintf(stderr, "[title] the game's menu font cannot be read (%s): no SETTINGS word\n", reason.c_str());
+        }
+        const bool on = want && gamemenu::assets_ready();
+        int w = 0, h = 0;
+        window_pixels(w, h);
+        static std::string drawn;
+        const std::string now = on ? std::to_string(place.x) + "," + std::to_string(place.y) + "," + std::to_string(place.height) + "," +
+                                         std::to_string(std::lround(place.alpha * 255)) + "," + std::to_string(std::lround(place.grey * 255)) + "," +
+                                         std::to_string(w) + "x" + std::to_string(h) + "," + std::to_string(ps2::display_aspect()) + "," + std::to_string(g_sharp_next)
+                                   : "";
+        g_title_word_on = on;
+        if (now != drawn) {
+            drawn = now;
+            menu_paint(false);
         }
     }
     if (g_title_back_at && screen_dark() <= 0) {

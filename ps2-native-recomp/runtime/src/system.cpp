@@ -929,6 +929,12 @@ TitleExtra title_extra() {
     std::lock_guard<std::mutex> hold(title::g_lock);
     return title::g_extra;
 }
+TitleExtraPlace title_extra_place() {
+    const gs::TitleExtraPlace g = gs::title_extra_place();
+    TitleExtraPlace p;
+    p.shown = g.shown, p.x = g.x, p.y = g.y, p.height = g.height, p.alpha = g.alpha, p.grey = g.grey;
+    return p;
+}
 bool take_title_extra_open() {
     std::lock_guard<std::mutex> hold(title::g_lock);
     const bool open = title::g_open;

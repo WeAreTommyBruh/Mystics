@@ -74,6 +74,11 @@ struct Prompts {
 // the game's art, from the player's disc: false (and why) when it cannot be read
 bool load_assets(const std::vector<std::string> &names, std::string &why);
 bool assets_ready();
+// A word in the game's menu font, for the title screen's SETTINGS row: its letters `height` lines tall and `advance` pixels apart (the
+// game's frame: 640 pixels, 224 lines), drawn into a picture of its own at `px` picture pixels a pixel and `py` a line, with the vertex
+// colour grey (1 the font's own) and alpha. The picture's x, y are left at 0. False when the game's art is not read yet.
+bool title_word(const std::string &text, double height, double advance, double px, double py, double grey, double alpha, int filter,
+                quickmenu::Picture &out);
 // every character of the text has a letter in the game's font (keys' names are written out: font_safe)
 bool font_has(const std::string &text, std::string *missing = nullptr);
 // the text with what the font lacks written another way ("Left Bracket" for '[', accents left off, '?' for the rest)
