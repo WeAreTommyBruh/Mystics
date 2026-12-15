@@ -1709,6 +1709,9 @@ bool g_game_content = true;  // the game-look menu's page changed since it was d
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
     const double dark = screen_dark();
+    static const bool log_title_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: the title's fade, each drawing
+    if (log_title_fade && (g_title_leave_at || g_title_back_at))
+        std::fprintf(stderr, "[fade] %u ms title dark %.2f%s\n", SDL_GetTicks(), dark, g_title_back_at ? " (back)" : "");
     g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0;
     if (!g_overlay_on) {
 #ifdef PS2_GPU
@@ -2625,7 +2628,7 @@ bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::cate
 
 void close_game_menu(const char *why) {
     if (!g_game.is_open()) return;
-    if (g_game_from_field && !g_field_close_at) {  // the menu fades out first; poll() closes it once the field is back
+    if ((g_game_from_field || g_game_from_title) && !g_field_close_at) {  // the menu fades out first; poll() closes it once the field is back
         g_field_close_at = SDL_GetTicks() | 1u;
         std::fprintf(stderr, "[gamemenu] the debug menu fades out (%s)\n", why);
         menu_paint();
@@ -2661,15 +2664,16 @@ void game_menu_draw(int w, int h) {
     g_game_content = false;
     // from the field: how far the fades are (black over the frozen field, then the menu's brightness)
     double black = 1.0, shown = 1.0;
-    if (g_game_from_field) {
+    if (g_game_from_field || g_game_from_title) {  // (from the title the picture is black already: only the menu fades)
+        const int before = g_game_from_title ? 0 : kFieldOut + kFieldHold;
         if (g_field_close_at) {
             const double t = field_frames(g_field_close_at);
             shown = std::clamp(1.0 - t / kMenuOut, 0.0, 1.0);
-            black = std::clamp(1.0 - (t - kMenuOut - kFieldHold) / kFieldOut, 0.0, 1.0);
+            if (g_game_from_field) black = std::clamp(1.0 - (t - kMenuOut - kFieldHold) / kFieldOut, 0.0, 1.0);
         } else {
             const double t = field_frames(g_field_open_at);
-            black = std::clamp(t / kFieldOut, 0.0, 1.0);
-            const double x = std::clamp((t - kFieldOut - kFieldHold) / kFieldIn, 0.0, 1.0);
+            if (g_game_from_field) black = std::clamp(t / kFieldOut, 0.0, 1.0);
+            const double x = std::clamp((t - before) / kFieldIn, 0.0, 1.0);
             shown = 1.0 - (1.0 - x) * (1.0 - x);
         }
     }
@@ -2684,7 +2688,7 @@ void game_menu_draw(int w, int h) {
                         static_cast<std::uint32_t>(std::lround(black * 255.0)) << 24);
         if (shown <= 0.0) menu.height = 0;
         static const bool log_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: each drawing's fade
-        if (log_fade && g_game_from_field)
+        if (log_fade)
             std::fprintf(stderr, "[fade] %u ms black %.2f menu %.2f%s\n", SDL_GetTicks(), black, shown,
                          g_field_close_at ? " (closing)" : "");
         const unsigned bright = static_cast<unsigned>(std::lround(shown * 255.0));
@@ -2838,7 +2842,7 @@ bool game_capture_event(const SDL_Event &e) {
 
 // Keys, buttons and the mouse while the game-look settings are open: all of them are the menu's
 bool game_menu_event(const SDL_Event &e) {
-    if (g_game_from_field && (g_field_close_at || field_frames(g_field_open_at) < kFieldOut + kFieldHold)) {  // fading: nothing moves
+    if ((g_game_from_field || g_game_from_title) && (g_field_close_at || field_frames(g_field_open_at) < kFieldOut + kFieldHold)) {  // fading: nothing moves
         return e.type != SDL_QUIT && e.type != SDL_WINDOWEVENT;
     }
     if (g_game.capturing()) return game_capture_event(e);
@@ -3335,7 +3339,12 @@ void poll() {
     if (g_title_leave_at && (SDL_GetTicks() - g_title_leave_at) * 60 / 1000 >= static_cast<Uint32>(kTitleHold + kTitleFade)) {
         g_title_leave_at = 0;
         g_game_from_title = true;  // (before it opens: its first drawing is over black already)
-        if (!open_game_menu("SETTINGS on the title screen")) {
+        g_field_open_at = SDL_GetTicks() | 1u;
+        g_field_close_at = 0;
+        if (open_game_menu("SETTINGS on the title screen")) {
+            g_field_open_at = SDL_GetTicks() | 1u;  // (the first opening reads the menu's art from the disc first)
+        } else {
+            g_field_open_at = 0;
             g_game_from_title = false;
             ps2::title_extra_back();
         }
@@ -3348,8 +3357,9 @@ void poll() {
         static Uint32 faded = 0;
         if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint();  // shown again: a held game sends no pictures
     }
-    if (g_game_from_field && g_game.is_open()) {
-        if (g_field_close_at && field_frames(g_field_close_at) >= kMenuOut + kFieldHold + kFieldOut) close_game_menu("the fade ended");
+    if ((g_game_from_field || g_game_from_title) && g_game.is_open()) {
+        if (g_field_close_at && field_frames(g_field_close_at) >= kMenuOut + kFieldHold + (g_game_from_field ? kFieldOut : 0))
+            close_game_menu("the fade ended");
         else if (g_field_close_at || field_frames(g_field_open_at) < kFieldOut + kFieldHold + kFieldIn) {  // a step every picture
             static Uint32 faded = 0;
             if (SDL_GetTicks() - faded >= 16) faded = SDL_GetTicks(), menu_paint();  // shown again: a held game sends no pictures
