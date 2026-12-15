@@ -1049,6 +1049,7 @@ struct Run {
     int width;           // the frame buffer's width in pixels
     int bottom;          // the scissor's last line + 1 (the picture's height, when the scissor is the whole picture)
     bool art = false;    // textured and blended: a picture with see-through parts (the title's logo and copyright lines), not a fade or a panel
+    bool textured = false;
 };
 struct Element {
     int x0, x1, y0, y1;
@@ -1060,6 +1061,12 @@ std::vector<Element> g_elements;                      // last picture's, for a r
 std::uint32_t g_run_generation = ~0u;
 int g_run = -1;
 std::int8_t g_run_anchor = 0;
+// A logo screen (anchor 3): the picture is one textured run over the whole of it and nothing else but untextured fills (Legaia 2's
+// Sony, Fresh Games and Prokion screens: the 640x448 logo texture drawn as two triangles). It is drawn 4:3 in the middle, and the sides
+// are filled with the picture's own outer column of texels stretched across them, so the logo's background runs on to the window's
+// edges, fades included. The title's red background is drawn the same way but has its logo and menu over it: it stays full width.
+bool g_logo_fill = false;              // the primitive just squeezed is a logo screen's: draw_queue fills the sides
+std::uint64_t g_logo_left = 0, g_logo_right = 0;  // the scissors of the two sides
 
 // The end of a picture (each vertical blank, on the thread that draws): join the runs into elements and choose where each goes.
 void frame_end() {
@@ -1076,6 +1083,17 @@ void frame_end() {
         const bool art = r.art && !thin && (r.y1 - r.y0) * 10 < r.bottom * 9;
         return (r.x1 - r.x0) * 10 >= r.width * 9 && (!thin || edge) && !art;
     };
+    int logo = -1;
+    {
+        int textured = 0;
+        bool all_full = n > 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const Run &run = g_runs[i];
+            if ((run.x1 - run.x0) * 10 < run.width * 9 || (run.y1 - run.y0) * 10 < run.bottom * 9) all_full = false;
+            if (run.textured) ++textured, logo = static_cast<int>(i);
+        }
+        if (!all_full || textured != 1) logo = -1;
+    }
     for (std::size_t i = 0; i < n; ++i) {
         if (full(g_runs[i])) continue;
         for (std::size_t j = i + 1; j < n; ++j)
@@ -1115,12 +1133,12 @@ void frame_end() {
         if (bar)
             for (std::size_t j = 0; j < n && !piece; ++j)
                 piece = j != i && find(static_cast<int>(j)) == r && g_runs[j].x0 == run.x0 && g_runs[j].x1 == run.x1 && g_runs[j].y0 != run.y0;
-        g_anchor[run.key] = full(run) || piece ? 2 : left && !right ? -1 : right && !left ? 1 : 0;
+        g_anchor[run.key] = static_cast<int>(i) == logo ? 3 : full(run) || piece ? 2 : left && !right ? -1 : right && !left ? 1 : 0;
         if (static_cast<int>(i) == r && !full(run)) g_elements.push_back(Element{lo[r], hi[r], top[r], low[r], static_cast<std::int8_t>(left && !right ? -1 : right && !left ? 1 : 0)});
         if (log)
             std::fprintf(stderr, "[wide-ui] run %zu x %d-%d y %d-%d element %d (x %d-%d y %d-%d, picture height %d): %s\n", i, run.x0, run.x1, run.y0,
                          run.y1, r, lo[r], hi[r], top[r], low[r], height,
-                         g_anchor[run.key] == 2 ? "as it is" : g_anchor[run.key] < 0 ? "left side" : g_anchor[run.key] > 0 ? "right side" : "middle");
+                         g_anchor[run.key] == 3 ? "logo screen, 4:3 with filled sides" : g_anchor[run.key] == 2 ? "as it is" : g_anchor[run.key] < 0 ? "left side" : g_anchor[run.key] > 0 ? "right side" : "middle");
     }
     g_runs.clear();
     g_run_generation = ~0u;
@@ -1177,7 +1195,8 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
         const std::uint64_t size = (static_cast<std::uint64_t>(((x1 - x0) >> 5) & 0x3FFu) << 10) | static_cast<std::uint64_t>(((y1 - y0) >> 5) & 0x3FFu);
         const std::uint64_t key = (c.tex0 * 0x9E3779B97F4A7C15ull) ^ (attr << 40) ^ (static_cast<std::uint64_t>(((x0 - ofx) >> 8) & 0xFFFu) << 20) ^
                                   static_cast<std::uint64_t>(((y0 - static_cast<int>((c.xyoffset >> 32) & 0xFFFFu)) >> 8) & 0xFFFFFu) ^ (size * 0xC2B2AE3D27D4EB4Full);
-        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16, static_cast<int>((c.scissor >> 48) & 0x7FFu) + 1, (attr & 0x50u) == 0x50u});
+        g_runs.push_back(Run{key, 1 << 30, -(1 << 30), 1 << 30, -(1 << 30), fw / 16, static_cast<int>((c.scissor >> 48) & 0x7FFu) + 1, (attr & 0x50u) == 0x50u,
+                                (attr & 0x10u) != 0});
         g_run = static_cast<int>(g_runs.size()) - 1;
         const auto known = g_anchor.find(key);
         g_run_anchor = 0;
@@ -1200,7 +1219,7 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     const int py0 = (y0 - ofy) / 16, py1 = (y1 - ofy) / 16, lines = sh / 16;
     const bool banner = (py1 - py0) * 5 <= lines && py0 > 4 && py1 < lines - 4;
     const bool art = (attr & 0x50u) == 0x50u && (py1 - py0) * 5 > lines && (y1 - y0) * 10 < sh * 9;  // as in frame_end's `full`
-    if ((x1 - x0) * 10 >= fw * 9 && !banner && !art && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
+    if (g_run_anchor != 3 && (x1 - x0) * 10 >= fw * 9 && !banner && !art && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
     const float scale = wide_ui_scale();
     const int edge = g_run_anchor < 0 ? ofx : g_run_anchor > 0 ? ofx + fw : ofx + fw / 2;
     for (int i = 0; i < needed; ++i) {
@@ -1230,6 +1249,11 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     const int nx0 = std::clamp(edge_px + static_cast<int>(std::floor((sx0 - edge_px) * scale)), 0, 2047);
     const int nx1 = std::clamp(edge_px + static_cast<int>(std::ceil((sx1 + 1 - edge_px) * scale)) - 1, nx0, 2047);
     scissor = (c.scissor & ~0x07FF07FFull) | static_cast<std::uint64_t>(nx0) | (static_cast<std::uint64_t>(nx1) << 16);
+    g_logo_fill = g_run_anchor == 3 && (attr & 0x100u) && needed >= 2;
+    if (g_logo_fill) {
+        g_logo_left = nx0 > sx0 ? (c.scissor & ~0x07FF07FFull) | static_cast<std::uint64_t>(sx0) | (static_cast<std::uint64_t>(nx0 - 1) << 16) : 0;
+        g_logo_right = nx1 < sx1 ? (c.scissor & ~0x07FF07FFull) | static_cast<std::uint64_t>(nx1 + 1) | (static_cast<std::uint64_t>(sx1) << 16) : 0;
+    }
     if (!g_wide_ui_moved++) std::fprintf(stderr, "[gs] 16:9 UI: 2D drawn %.3f as wide, element by element (PS2_WIDE_UI)\n", scale);
     return true;
 }
@@ -1242,6 +1266,7 @@ static void draw_queue(State &s, int needed);
 namespace titlemenu {
 struct Glyph {
     int u, v, w;  // a letter of the menu's texture: its left texel, the top of its row, its width (the rows are as high as the menu's)
+    int advance;  // how far the next letter starts: the width less the outline it shares with the next one, as in the game's words
 };
 struct Config {
     bool on = false;
@@ -1258,7 +1283,9 @@ const Config &config() {
             std::istringstream in(text);
             for (std::string word; in >> word;) {
                 Glyph g{};
-                if (std::sscanf(word.c_str(), "%d:%d:%d", &g.u, &g.v, &g.w) == 3) c.text.push_back(g);
+                const int got = std::sscanf(word.c_str(), "%d:%d:%d:%d", &g.u, &g.v, &g.w, &g.advance);
+                if (got < 4) g.advance = g.w;
+                if (got >= 3) c.text.push_back(g);
             }
         }
         return c;
@@ -1363,11 +1390,12 @@ void draw_extra(State &s, int needed) {
             draw_queue(s, 3);
         }
     };
-    // the letters start where the game's words do: 14 texels into their rows (Legaia 2), less the glyph boxes' one-texel margin
-    int x = seen.row_x + 13;
+    // the letters start where the game's words do: their outlines 12 texels into their rows (Legaia 2). Each letter is cut with its
+    // whole outline, and the next one starts on the outline they share (advance), as the letters of the game's own words do
+    int x = seen.row_x + 12;
     for (const Glyph &g : cfg.text) {
         quad(x, g.u, g.v, g.w);
-        x += g.w;
+        x += g.advance;
     }
     if (g_selected.load(std::memory_order_relaxed) && !g_leaving.load(std::memory_order_relaxed)) quad(seen.cursor_x, cfg.cursor_u, cfg.cursor_v, 32, &g_cursor_colour);
     s.queue[0] = saved[0], s.queue[1] = saved[1], s.queue[2] = saved[2];
@@ -1567,6 +1595,22 @@ static void draw_queue(State &s, int needed) {
             // Invalidate the renderer's setup around the temporary scissor. It belongs to the same widescreen UI run.
             Context &c = s.ctx[((s.prmodecont & 1u ? s.prim : s.prmode) >> 9) & 1u];
             const std::uint64_t game_scissor = c.scissor;
+            if (wideui::g_logo_fill) {  // a logo screen: each side first, the picture's outer texel column across it (wideui::g_logo_fill)
+                wideui::g_logo_fill = false;
+                std::uint32_t lo = ~0u, hi = 0;
+                for (int i = 0; i < needed; ++i) lo = std::min(lo, s.queue[i].u), hi = std::max(hi, s.queue[i].u);
+                for (const auto &[side, u] : {std::pair{wideui::g_logo_left, lo + 8}, std::pair{wideui::g_logo_right, hi > 8 ? hi - 8 : hi}}) {
+                    if (!side) continue;
+                    Vertex fill[3];
+                    for (int i = 0; i < needed; ++i) fill[i] = s.queue[i], fill[i].u = u;
+                    c.scissor = side;
+                    ++g_setup_generation;
+                    if (cpu_raster()) raster::draw(s, fill, needed);
+#ifdef PS2_GPU
+                    if (gpu_on()) gpu::draw(s, fill, needed);
+#endif
+                }
+            }
             c.scissor = scissor;
             ++g_setup_generation;
             if (cpu_raster()) raster::draw(s, squeezed, needed);
