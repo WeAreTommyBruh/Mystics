@@ -378,7 +378,9 @@ void frame(PadSample &pad, unsigned &apply) {
     const bool up = ld32(config().addr) == config().value && seen.frame && seen.frame + 8 >= g_frames && seen.last_row_y >= 0;
     std::lock_guard<std::mutex> hold(g_lock);
     bool selected = up && g_extra.selected;
-    if (up && !selected && (pressed & kDown) && seen.cursor_y >= seen.last_row_y) selected = true, g_kept |= kDown;
+    // Down on the lowest row the game offers (NEW GAME when CONTINUE is greyed out for want of a save) chooses the extra row
+    const int last = seen.last_lit_row_y >= 0 ? seen.last_lit_row_y : seen.last_row_y;
+    if (up && !selected && (pressed & kDown) && seen.cursor_y >= last) selected = true, g_kept |= kDown;
     else if (selected) {
         g_kept |= pressed & (kUp | kDown | kStart | kCircle | kCross);
         if (pressed & (kUp | kCircle)) selected = false;

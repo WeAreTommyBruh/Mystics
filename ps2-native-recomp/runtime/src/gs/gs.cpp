@@ -1402,7 +1402,14 @@ bool sprite(const State &s, int needed, int &lift_by) {
         }
         const int dy = static_cast<int>(s.queue[bottom].y) - static_cast<int>(s.queue[top].y);
         const int texels = dy > 0 ? (static_cast<int>(s.queue[bottom].v) - static_cast<int>(s.queue[top].v)) * h / dy : h;
-        if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h, g_now.row_alpha = s.queue[0].a, g_now.row_grey = s.queue[0].r;
+        if (y0 > g_now.last_row_y) g_now.last_row_y = y0, g_now.row_x = x0, g_now.row_height = h;
+        if (static_cast<int>(s.queue[0].a) >= g_now.row_alpha || g_now.rows == 0) g_now.row_alpha = s.queue[0].a, g_now.row_grey = s.queue[0].r;
+        {
+            int i = 0;
+            while (i < g_now.rows && g_now.row_y[i] != y0) ++i;
+            if (i == g_now.rows && i < 8) g_now.row_y[i] = y0, g_now.row_a[i] = 0, ++g_now.rows;
+            if (i < 8) g_now.row_a[i] = std::max(g_now.row_a[i], static_cast<int>(s.queue[0].a));
+        }
         if (y0 >= g_now.last_row_y && h > 0 && texels > 0 && texels <= 4 * h) g_now.row_texels = texels;
         if (g_word.empty() && !cfg.text.empty() && texels > 0 && texels <= 4 * h) build_word(texels);
         if (g_now.first_row_y < 0 || y0 < g_now.first_row_y) g_now.first_row_y = y0;
@@ -1560,8 +1567,16 @@ void draw_extra(State &s, int needed) {
 }
 void frame_end() {
     std::lock_guard<std::mutex> hold(g_lock);
-    if (g_now.frame) g_seen = g_now;
+    if (g_now.frame) {
+        int most = 0;
+        for (int i = 0; i < g_now.rows; ++i) most = std::max(most, g_now.row_a[i]);
+        g_now.last_lit_row_y = -1;
+        for (int i = 0; i < g_now.rows; ++i)  // lit: near the brightest (the game fades all its rows in and out together)
+            if (g_now.row_a[i] * 4 >= most * 3) g_now.last_lit_row_y = std::max(g_now.last_lit_row_y, g_now.row_y[i]);
+        g_seen = g_now;
+    }
     g_now = TitleMenuSeen{};
+    g_now.row_alpha = 0;
     g_extra_drawn = false;
 }
 }  // namespace titlemenu
