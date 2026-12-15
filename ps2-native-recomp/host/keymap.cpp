@@ -169,7 +169,8 @@ const char *sharp_2d_word(int sharp) {
 std::string with_sharp_2d(const std::string &file_text, int sharp) { return with_line(file_text, "sharp2d", std::string("sharp_2d = ") + sharp_2d_word(sharp)); }
 
 bool is_reserved(int input) {
-    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11;
+    return input == SDL_SCANCODE_F1 || input == SDL_SCANCODE_F2 || input == SDL_SCANCODE_F5 || input == SDL_SCANCODE_F8 || input == SDL_SCANCODE_F9 || input == SDL_SCANCODE_F11 ||
+           input == SDL_SCANCODE_ESCAPE;  // Esc quits the game (window.cpp)
 }
 
 Config defaults() {
@@ -178,7 +179,7 @@ Config defaults() {
     set(DpadUp, {SDL_SCANCODE_UP}), set(DpadDown, {SDL_SCANCODE_DOWN}), set(DpadLeft, {SDL_SCANCODE_LEFT}), set(DpadRight, {SDL_SCANCODE_RIGHT});
     set(LeftUp, {SDL_SCANCODE_W}), set(LeftDown, {SDL_SCANCODE_S}), set(LeftLeft, {SDL_SCANCODE_A}), set(LeftRight, {SDL_SCANCODE_D});
     set(RightUp, {SDL_SCANCODE_I}), set(RightDown, {SDL_SCANCODE_K}), set(RightLeft, {SDL_SCANCODE_J}), set(RightRight, {SDL_SCANCODE_L});
-    set(Cross, {SDL_SCANCODE_SPACE, SDL_SCANCODE_RETURN, SDL_SCANCODE_KP_ENTER});
+    set(Cross, {SDL_SCANCODE_SPACE, SDL_SCANCODE_KP_ENTER});
     set(Circle, {SDL_SCANCODE_E, kMouseMiddle});
     set(Square, {kMouseLeft});
     set(Triangle, {kMouseRight});
@@ -188,7 +189,7 @@ Config defaults() {
     set(R2, {SDL_SCANCODE_R});
     set(L3, {SDL_SCANCODE_X});
     set(R3, {SDL_SCANCODE_C});
-    set(Start, {SDL_SCANCODE_ESCAPE});
+    set(Start, {SDL_SCANCODE_RETURN});  // (Esc quits the game)
     set(Select, {SDL_SCANCODE_TAB, SDL_SCANCODE_BACKSPACE});
     set(Roll, {SDL_SCANCODE_LCTRL, kMouseX1});
     set(Rage, {SDL_SCANCODE_V});
@@ -315,6 +316,8 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
         // that still have them from the old default are not honoured; any other key written there is
         if (squash(value) == "h" && it->second == Help) continue;
         if (squash(value) == "m" && it->second == Menu) continue;
+        // 'start = Esc' was the old default: Esc quits the game now, and Start keeps its new default (Enter, taken off Cross below)
+        if (squash(value) == "esc" && it->second == Start) continue;
         const bool none = squash(value) == "none" || value.empty();
         std::size_t from = 0;
         while (!none && from <= value.size()) {
@@ -327,7 +330,7 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             if (!lookup(token, input)) {
                 bad("'" + token + "' is not a key or mouse button, that one is ignored");
             } else if (is_reserved(input)) {
-                bad("'" + token + "' is one of the program's own keys (F1, F2, F5, F8, F9, F11), that one is ignored");
+                bad("'" + token + "' is one of the program's own keys (Esc, F1, F2, F5, F8, F9, F11), that one is ignored");
             } else if (std::find(inputs.begin(), inputs.end(), input) == inputs.end()) {
                 inputs.push_back(input);
             }
@@ -337,6 +340,12 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             continue;
         }
         config.inputs[it->second] = inputs;
+    }
+    // Enter was Cross's as well as Start's new default in files written before Esc quit the game: Start keeps it
+    const std::vector<int> &start = config.inputs[Start];
+    if (std::find(start.begin(), start.end(), SDL_SCANCODE_RETURN) != start.end()) {
+        std::vector<int> &cross = config.inputs[Cross];
+        cross.erase(std::remove(cross.begin(), cross.end(), SDL_SCANCODE_RETURN), cross.end());
     }
 }
 

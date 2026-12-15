@@ -3262,6 +3262,14 @@ void poll() {
             window_pixels(w, h);
             if (touch::event(e, w, h)) continue;
         }
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_ESCAPE && !any_menu_open() &&
+            pcsettings::player_mode()) {  // Esc quits the game at once (in a menu it goes back)
+            std::fprintf(stderr, "[window] Esc: the game closes\n");
+            SDL_Event quit{};
+            quit.type = SDL_QUIT;
+            SDL_PushEvent(&quit);
+            continue;
+        }
         if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F6 && !any_menu_open()) {
             freecam_set((g_free.mode + 1) % 2);  // off, look around
             continue;
