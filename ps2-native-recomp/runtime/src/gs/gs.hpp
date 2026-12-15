@@ -96,7 +96,11 @@ bool interlaced_odd_field();
 struct TitleMenuSeen {
     std::uint64_t frame = 0;  // the picture they were seen in (0: never)
     int cursor_x = 0, cursor_y = 0, first_row_y = -1, last_row_y = -1, row_x = 0, row_height = 0, row_texels = 0;
-    int row_alpha = 0x80, row_grey = 0x80;  // the last row's vertex colour: the game fades its rows in and out with it
+    int row_alpha = 0x80, row_grey = 0x80;  // the brightest row's vertex colour: the game fades its rows in and out with it
+    // the lowest row that can be chosen: the game draws a row it does not offer (CONTINUE without a save) at a quarter of the others'
+    // alpha, and its cursor does not go there
+    int last_lit_row_y = -1;
+    int rows = 0, row_y[8] = {}, row_a[8] = {};  // each row's top line and alpha this picture
 };
 void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count);
 void set_rainbow(bool on);
