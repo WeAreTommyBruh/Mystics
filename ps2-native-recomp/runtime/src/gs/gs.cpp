@@ -1221,7 +1221,7 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
     const bool art = (attr & 0x50u) == 0x50u && (py1 - py0) * 5 > lines && (y1 - y0) * 10 < sh * 9;  // as in frame_end's `full`
     if (g_run_anchor != 3 && (x1 - x0) * 10 >= fw * 9 && !banner && !art && (!(attr & 0x10u) || (attr & 0x40u) || (y1 - y0) * 10 < sh * 9)) return false;
     const float scale = wide_ui_scale();
-    const int edge = g_run_anchor < 0 ? ofx : g_run_anchor > 0 ? ofx + fw : ofx + fw / 2;
+    const int edge = g_run_anchor < 0 ? ofx : g_run_anchor == 1 ? ofx + fw : ofx + fw / 2;  // (3, a logo screen: the middle)
     for (int i = 0; i < needed; ++i) {
         out[i] = s.queue[i];
         out[i].x = static_cast<std::uint32_t>(std::clamp(edge + static_cast<int>(std::lround((static_cast<int>(s.queue[i].x) - edge) * scale)), 0, 0xFFFF));
@@ -1390,8 +1390,8 @@ void draw_extra(State &s, int needed) {
             draw_queue(s, 3);
         }
     };
-    // the letters start where the game's words do: their outlines 12 texels into their rows (Legaia 2). Each letter is cut with its
-    // whole outline, and the next one starts on the outline they share (advance), as the letters of the game's own words do
+    // the letters start where the game's words do: their outlines 12 texels into their rows (Legaia 2), and follow one another as
+    // their cuts say (advance: port/standalone.ini title_extra_text)
     int x = seen.row_x + 12;
     for (const Glyph &g : cfg.text) {
         quad(x, g.u, g.v, g.w);
