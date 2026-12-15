@@ -780,7 +780,7 @@ constexpr int kSectionUnits = 17, kDividerUnits = 7;  // the space a heading (di
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    const char *title = "Settings - Dev build";
+    const char *title = "Settings";
     switch (page_) {
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;

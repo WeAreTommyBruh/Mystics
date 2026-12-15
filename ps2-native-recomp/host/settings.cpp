@@ -236,8 +236,8 @@ void load_settings() {
                 if (value == display_mode_name(i)) g_settings.display = i;
         }
         else if (name == "vsync") g_settings.vsync = value != "off";
-        else if (name == "button_hints") g_settings.hints = value == "on";
-        else if (name == "button_icons") g_settings.xbox_icons = value == "xbox";
+        else if (name == "rainbow_lang") g_settings.rainbow_lang = value == "on";
+        else if (name == "ambient_occlusion") g_settings.ambient_occlusion = value == "on";
         else if (name == "menu_size") g_settings.menu_size = value == "auto" ? 0.0 : std::clamp(std::atof(value.c_str()), 0.0, 8.0);
         else if (name == "filter") {
             for (int i = 0; i < keymap::kLookCount; ++i)
@@ -250,8 +250,6 @@ void load_settings() {
         else if (name == "ssaa") g_settings.ssaa = value == "on";
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
-        else if (name == "rainbow_lang") g_settings.rainbow_lang = value == "on";
-        else if (name == "party_size") g_settings.party_size = std::clamp(std::atoi(value.c_str()), 1, 3);
         else if (name == "exp_multiplier") {
             const auto dot = value.find('.');
             const auto whole = std::string_view(value).substr(0, dot);
@@ -267,7 +265,6 @@ void load_settings() {
         }
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
         else if (name == "smooth_motion") g_settings.smooth_motion = value == "on";
-        else if (name == "ambient_occlusion") g_settings.ambient_occlusion = value == "on";
         else if (name == "depth_of_field") g_settings.depth_of_field = value == "on";
         else if (name == "real_time_lighting") g_settings.real_time_lighting = value == "on";
         else if (name == "voices") g_settings.japanese_voices = value == "japanese";
@@ -647,7 +644,7 @@ bool prepare(int &argc, char **&argv) {
         if (g_standalone.scene_party_from && g_standalone.scene_party_to) ps2::keep_scene_party(g_standalone.scene_party_from, g_standalone.scene_party_to);
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
-    if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");
+    (void)mods_enabled;
     // the Japanese voices (Settings > Gameplay > Voices): host/main.cpp gives the Japanese disc to host/undub.cpp once the disc is open
     g_settings.japanese_disc = find_japanese_disc();
     g_settings.japanese_voices_now = s.japanese_voices && !g_settings.japanese_disc.empty();

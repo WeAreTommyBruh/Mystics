@@ -52,9 +52,7 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 
 ## Settings
 
-Press **F1** in the game to open the settings menu. Everything is saved between launches.
-
-*(dev build only)* means the feature is not in a release yet: build the newest source from `main` to get it.
+Open the settings from **SETTINGS** on the title screen, or from **Settings** at the bottom of the game's own CONFIG page. While walking around the field, **F1** (or Select + Start on a controller) opens **Debug & cheats**, which has a Settings row too. Everything is saved between launches. **Esc** closes the game.
 
 ### Gameplay
 
@@ -63,11 +61,9 @@ Press **F1** in the game to open the settings menu. Everything is saved between 
 | Random encounters | Turn random battles off. Story battles still happen. |
 | Always escape | Running away from a battle always works (when the battle allows it). |
 | EXP multiplier | Earn 0x to 10x the normal battle EXP. |
-| Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. *(dev build only)* |
-| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
-| Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. *(dev build only)* |
+| Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |
 
 ### Display and graphics
@@ -75,47 +71,33 @@ Press **F1** in the game to open the settings menu. Everything is saved between 
 | Setting | What it does |
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
-| Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Menu size | Make the settings menu bigger or smaller (also Ctrl + mouse wheel). |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
-| Ambient occlusion | Soft shadows where surfaces meet. *(dev build only)* |
+| Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
 | Real-time lighting | Extra light and shading on 3D surfaces. |
 | HD textures | Use an HD texture pack (see below). |
 
 ### Debug and cheats
 
-From the settings menu you can teleport to any area, start any of the 119 boss fights, change HP, MP, stats and money, and give yourself any item.
+From Debug & cheats (F1 on the field) you can teleport to any area, start any of the 119 boss fights, change HP, MP, stats and money, and give yourself any item.
 
 ## Updates
 
-The game checks for updates when it starts. Open **F1 → Updates** to check again.
+The game checks for updates when it starts. Open **Settings → System → Check for updates** to check again.
 
 - **Stable** follows the published releases.
-- **Dev build** follows the newest source code. Features marked *(dev build only)* in this page are only there so far.
+- **Preview** follows the newest source code.
 
 To update, download the new source and build again with your disc.
 
-## Mods and HD textures
+## HD textures
 
-- **Mods** go in `userdata/mods/`. See the [modding guide](docs/MODDING.md). *(dev build only)*
 - **HD texture packs** go in `userdata/textures/`. Then turn on **HD textures** in the settings and restart.
 - A **PCSX2 texture pack** can be converted (needs Python with Pillow):
 
 ```sh
 python3 port/map-textures.py "PCSX2 pack folder" "PCSX2 dumps folder" "native dump/textures_index.tsv" converted-pack
 ```
-
-## Android *(experimental, dev build only)*
-
-There is an early Android version. It reaches the intro on a Snapdragon 888 phone but runs well below 60 fps.
-To build it you need Linux, the Android SDK and NDK, and JDK 17:
-
-```bash
-ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
-```
-
-Install `Mystics-arm64.apk`, open it and tap **Choose disc image** to pick your `.iso`. Like the PC build, don't share the APK.
 
 ## Questions
 
