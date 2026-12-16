@@ -97,6 +97,9 @@ When a newer version is out, the title screen shows **New update available** and
 Select). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
 source and build again with your disc.
 
+The title screen shows the version you are running in its top left corner: the release (for example `v0.1.8`), or `dev` and the
+commit for a build between releases.
+
 ## Saves
 
 The memory card is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Each of the 12 save slots is also kept

@@ -1794,6 +1794,16 @@ SDL_Rect g_update_button{};  // the title's Update button in window pixels while
 // katakana line ends about x 632, line 127, and NEW GAME starts at line 140 in the middle), in the menu font, as tall as the menu's words.
 constexpr char kTitleName[] = "Mystics";
 constexpr double kTitleNameRight = 628.0, kTitleNameTop = 129.0;
+// The version the title shows in its top left corner, over the sky (the logo starts about line 20): the release tag and commit
+// build.sh writes into standalone.ini (source_tag, source_commit, the ones the update check compares), "v0.1.9" for a release and
+// "dev 1a2b3c4" for a build between them; empty (nothing shown) when the file names neither.
+constexpr double kTitleVersionLeft = 12.0, kTitleVersionTop = 2.0;
+std::string title_version() {
+    const pcsettings::Standalone &st = pcsettings::standalone();
+    if (!st.source_tag.empty()) return st.source_tag;
+    if (!st.source_commit.empty()) return "dev " + st.source_commit.substr(0, 7);
+    return {};
+}
 // the word onto a picture of the whole window; false when it is not shown
 void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out);
@@ -1919,7 +1929,7 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
     const double advance = 13.0;
     const auto to_x = [&](double game_x) { return pic_x + (320.0 + (game_x - 320.0) * squeeze) * pic_w / 640.0; };
-    static quickmenu::Picture name, notice, label;
+    static quickmenu::Picture name, version, notice, label;
     // a word right-aligned at right_x (game pixels), its top at line `top`: where its picture goes (title_put), false without the art
     const auto make = [&](const std::string &text, quickmenu::Picture &word, double right_x, double top, int &ox, int &oy) {
         if (!gamemenu::title_word(gamemenu::font_safe(text), height, advance, px, py, place.grey, place.alpha, 3, word)) return false;
@@ -1929,6 +1939,11 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     };
     int ox = 0, oy = 0;
     if (make(kTitleName, name, kTitleNameRight, kTitleNameTop, ox, oy)) title_put(name, ox, oy, w, h, out);
+    static const std::string version_text = title_version();
+    if (!version_text.empty() && make(version_text, version, 0.0, kTitleVersionTop, ox, oy)) {
+        ox = static_cast<int>(std::lround(to_x(kTitleVersionLeft))) - version.x;  // left-aligned
+        title_put(version, ox, oy, w, h, out);
+    }
 #ifndef __ANDROID__
     if (!g_update_available) return;
     // the corner over the sky, clear of the logo (its top is about line 28): the notice, and under it the button, framed
@@ -3830,16 +3845,27 @@ bool audio_paced() {
 
 constexpr double kSteerMs = 90.0;  // the sound the clock-paced game keeps waiting for the device: enough that a device taking large blocks does not dip it under the stretcher's gap guard (~45 ms with a 20 ms frame), which would stretch the sound for no reason
 
-// Waits until the performance counter reaches `target`: sleeps while more than 2 ms are left, then spins, for a frame edge within
-// a few microseconds (SDL_Delay alone wakes up to a millisecond late, which is the unevenness this is meant to remove).
+// Waits until the performance counter reaches `target`: sleeps, then spins the last stretch, for a frame edge within a few
+// microseconds (a sleep alone wakes late, which is the unevenness this is meant to remove). The stretch spun is how late a sleep
+// has woken here lately, never more than the 2 ms it always was: Linux wakes within about 0.1 ms, so a whole sleep took the place
+// of up to 2 ms of sched_yield a frame (that spin was 14 % of the window run's processor time in the field, 2026-12-16).
 void wait_until(std::uint64_t target) {
-    const std::uint64_t frequency = SDL_GetPerformanceFrequency();
+    static double late_ms = 2.0;  // how late a sleep wakes on this machine: the largest seen lately, then slowly less
+    const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
     for (;;) {
         const std::uint64_t now = SDL_GetPerformanceCounter();
         if (now >= target) return;
-        const double left_ms = static_cast<double>(target - now) * 1000.0 / static_cast<double>(frequency);
-        if (left_ms > 2.0) SDL_Delay(static_cast<Uint32>(left_ms - 1.5));
-        else std::this_thread::yield();
+        const double left_ms = static_cast<double>(target - now) * 1000.0 / frequency;
+        const double margin_ms = std::clamp(late_ms + 0.1, 0.25, 2.0);
+        if (left_ms <= margin_ms) {
+            std::this_thread::yield();
+            continue;
+        }
+        const double ask_ms = left_ms - margin_ms;
+        std::this_thread::sleep_for(std::chrono::microseconds(static_cast<std::int64_t>(ask_ms * 1000.0)));
+        const double slept_ms = static_cast<double>(SDL_GetPerformanceCounter() - now) * 1000.0 / frequency;
+        const double late = std::max(slept_ms - ask_ms, 0.0);
+        late_ms = late > late_ms ? late : late_ms * 0.98 + late * 0.02;
     }
 }
 
