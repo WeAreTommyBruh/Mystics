@@ -1935,7 +1935,7 @@ void title_box(int x0, int y0, int x1, int y1, std::uint32_t fill, double fill_a
 }
 
 // The title's own additions in the game's menu font, faded with its rows: the program's name under the logo, and when a newer version
-// is out, "New update available" and an Update button in the top right corner (U, Select or a click: open_update_page).
+// is out, "New update available" and an Update button in the top right corner (Triangle, U or a click: open_update_page).
 void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
     const double advance = 13.0;
@@ -1964,7 +1964,7 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
         return static_cast<int>(std::lround(pic_x + pic_w - (kTitleVersionLeft + inset) * pic_w / 640.0)) - word.x - word.width;
     };
     if (make("New update available", notice, 628.0, kTitleVersionTop, ox, oy)) title_put(notice, corner(notice, 0.0), oy, w, h, out);
-    if (!make("Update  U / Select", label, 622.0, kTitleVersionTop + 11.5, ox, oy)) return;
+    if (!make("Triangle  Update", label, 622.0, kTitleVersionTop + 11.5, ox, oy)) return;
     ox = corner(label, 6.0);
     const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
     const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
@@ -3621,12 +3621,23 @@ void poll() {
             continue;
         }
 #ifndef __ANDROID__
-        // the title's Update button (title_extras_draw): a click on it, U, or the controller's Select while it is shown
+        // the title's Update button (title_extras_draw): Triangle (the controller's, or whatever keys.ini gives it), a click on it,
+        // or U while it is shown
+        const auto triangle = [&] {
+            const auto bound = [&](int input) {
+                for (int i : g_keys.inputs[keymap::Triangle])
+                    if (i == input) return true;
+                return false;
+            };
+            if (e.type == SDL_CONTROLLERBUTTONDOWN) return e.cbutton.button == SDL_CONTROLLER_BUTTON_Y;
+            if (e.type == SDL_KEYDOWN) return !e.key.repeat && bound(e.key.keysym.scancode);
+            if (e.type == SDL_MOUSEBUTTONDOWN) return e.button.button == SDL_BUTTON_RIGHT && bound(keymap::kMouseRight);
+            return false;
+        };
         if (g_update_button.w > 0 && !any_menu_open() && g_note_text.empty() &&
-            ((e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && update_button_hit()) ||
-             (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_U) ||
-             (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK))) {
-            open_update_page(e.type == SDL_MOUSEBUTTONDOWN ? "the title's Update button" : e.type == SDL_KEYDOWN ? "U on the title" : "Select on the title");
+            (triangle() || (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && update_button_hit()) ||
+             (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_U))) {
+            open_update_page(triangle() ? "Triangle on the title" : e.type == SDL_MOUSEBUTTONDOWN ? "the title's Update button" : "U on the title");
             continue;
         }
 #endif
