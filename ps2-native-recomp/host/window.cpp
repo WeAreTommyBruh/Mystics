@@ -1810,8 +1810,6 @@ quickmenu::Picture g_title_word;
 SDL_Rect g_update_button{};  // the title's Update button in window pixels while it is drawn (title_word_draw), else empty
 // The program's name under the title's logo, at the end of its subtitle line (the game's frame: 640 pixels, 224 lines; the logo's
 // katakana line ends about x 632, line 127, and NEW GAME starts at line 140 in the middle), in the menu font, as tall as the menu's words.
-constexpr char kTitleName[] = "Mystics";
-constexpr double kTitleNameRight = 628.0, kTitleNameTop = 129.0;
 // The version the title shows in its top left corner, over the sky (the logo starts about line 20): the release tag and commit
 // build.sh writes into standalone.ini (source_tag, source_commit, the ones the update check compares), "v0.1.9" for a release and
 // "dev 1a2b3c4" for a build between them; empty (nothing shown) when the file names neither.
@@ -1947,7 +1945,7 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
     const double advance = 13.0;
     const auto to_x = [&](double game_x) { return pic_x + (320.0 + (game_x - 320.0) * squeeze) * pic_w / 640.0; };
-    static quickmenu::Picture name, version, notice, label;
+    static quickmenu::Picture version, notice, label;
     // a word right-aligned at right_x (game pixels), its top at line `top`: where its picture goes (title_put), false without the art
     const auto make = [&](const std::string &text, quickmenu::Picture &word, double right_x, double top, int &ox, int &oy) {
         if (!gamemenu::title_word(gamemenu::font_safe(text), height, advance, px, py, place.grey, place.alpha, 3, word)) return false;
@@ -1956,7 +1954,6 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
         return true;
     };
     int ox = 0, oy = 0;
-    if (make(kTitleName, name, kTitleNameRight, kTitleNameTop, ox, oy)) title_put(name, ox, oy, w, h, out);
     static const std::string version_text = title_version();
     if (!version_text.empty() && make(version_text, version, 0.0, kTitleVersionTop, ox, oy)) {
         // left-aligned at the picture's own left edge: not drawn in with the game's 4:3 art (squeeze), so in widescreen it sits in
@@ -2029,17 +2026,28 @@ void menu_paint(bool show_again = true) {
                 std::fclose(f);
             }
         }
-    } else if (dark > 0 || (g_note_text.empty() && g_title_word_on)) {  // black over the whole picture as the title goes to or comes from the
+    } else if (dark > 0 || g_title_word_on) {  // black over the whole picture as the title goes to or comes from the
         // settings, and the title's SETTINGS word under it
         g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
         g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), static_cast<std::uint32_t>(std::lround(dark * 255)) << 24);
-        if (!title_word_draw(w, h, g_menu_picture) && dark <= 0) {
+        if (!title_word_draw(w, h, g_menu_picture) && dark <= 0 && g_note_text.empty()) {
             g_menu_picture.width = 0;  // nothing to show after all
             g_overlay_on = false;
 #ifdef PS2_GPU
             if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
 #endif
             return;
+        }
+        if (!g_note_text.empty()) {  // a note (sign-in, saving) over the title's words, not in their place
+            if (g_menu_picture.width == 0) {
+                g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
+                g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
+            }
+            quickmenu::Picture note;
+            quickmenu::Menu::draw_note(w, h, g_note_text, note, pcsettings::player_mode());
+            for (int y = 0; y < note.height && note.y + y < h; ++y)
+                for (int x = 0; x < note.width && note.x + x < w; ++x)
+                    g_menu_picture.rgba[static_cast<std::size_t>(note.y + y) * w + note.x + x] = note.rgba[static_cast<std::size_t>(y) * note.width + x];
         }
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
@@ -3713,7 +3721,7 @@ void poll() {
     }
     {  // the title screen's SETTINGS word (title_word_draw): shown while the game's menu is up, drawn again when it moves or fades
         const ps2::TitleExtraPlace place = ps2::title_extra_place();
-        const bool want = pcsettings::player_mode() && place.shown && !any_menu_open() && g_note_text.empty();
+        const bool want = pcsettings::player_mode() && place.shown && !any_menu_open();  // (a note is drawn over it)
         static bool tried = false;
         if (want && !gamemenu::assets_ready() && !tried) {  // (the program's name under the logo is in it too, whatever SETTINGS is drawn with)
             tried = true;
