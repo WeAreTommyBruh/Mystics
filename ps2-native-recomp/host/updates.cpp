@@ -7,6 +7,10 @@
 #include <optional>
 #include <regex>
 #include <string_view>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 namespace updates {
 namespace {
@@ -27,20 +31,46 @@ constexpr char kCommitCommand[] = MYSTICS_CURL " -q -fsS --max-time 8 --proto =h
     " -H \"Accept: application/vnd.github.sha\" https://api.github.com/repos/WeAreTommyBruh/Mystics/commits/";
 
 std::string request(const char *command) {
+    constexpr std::size_t limit = 262144;
+    std::string output;
 #ifdef _WIN32
-    std::FILE *pipe = _popen(command, "r");
+    // Not _popen: it starts cmd.exe, and a window program (no console of its own) gets a console window for it, which showed
+    // beside the game at every start. curl runs directly with no window, its output read from a pipe.
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE read_end = nullptr, write_end = nullptr;
+    if (!CreatePipe(&read_end, &write_end, &sa, 0)) return {};
+    SetHandleInformation(read_end, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = write_end;
+    si.hStdError = nullptr;
+    si.hStdInput = nullptr;
+    PROCESS_INFORMATION pi{};
+    std::string line = command;
+    const BOOL started = CreateProcessA(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    CloseHandle(write_end);
+    if (!started) {
+        CloseHandle(read_end);
+        return {};
+    }
+    char buffer[4096];
+    DWORD got = 0;
+    while (ReadFile(read_end, buffer, sizeof buffer, &got, nullptr) && got > 0)
+        if (output.size() <= limit) output.append(buffer, got);
+    CloseHandle(read_end);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    const int status = static_cast<int>(code);
 #else
     std::FILE *pipe = popen(command, "r");
-#endif
     if (!pipe) return {};
-    std::string output;
-    constexpr std::size_t limit = 262144;
     char buffer[4096];
     while (const auto size = std::fread(buffer, 1, sizeof buffer, pipe))
         if (output.size() <= limit) output.append(buffer, size);
-#ifdef _WIN32
-    const int status = _pclose(pipe);
-#else
     const int status = pclose(pipe);
 #endif
     if (status != 0 || output.size() > limit) return {};

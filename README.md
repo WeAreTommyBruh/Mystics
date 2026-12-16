@@ -91,8 +91,8 @@ The game checks for updates when it starts. Open **Settings → System → Check
 - **Stable** follows the published releases.
 - **Dev build** follows the newest source code. Features marked *(dev build only)* in this page are only there so far.
 
-When a newer version is out, the title screen shows **New update available** and an **Update** button (click it, or press U or
-Select). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
+When a newer version is out, the title screen shows **New update available** and an **Update** button (press Triangle, click it, or press U on the
+keyboard). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
 source and build again with your disc.
 
 The title screen shows the version you are running in its top left corner: the release (for example `v0.1.8`), or `dev` and the
