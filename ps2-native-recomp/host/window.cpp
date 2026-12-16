@@ -2829,6 +2829,9 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
 }
 
 void game_sound(int effect) {
+    // A held game (the menu from the field) runs no EE code: queued sounds would all fire at once when the field comes back and
+    // jam the game's sound requests (every sound stopped after Settings from the field). Nothing could play them meanwhile anyway.
+    if (g_field_hold.load(std::memory_order_acquire) || g_menu_hold.load(std::memory_order_acquire)) return;
     if (effect >= 0) ps2::play_menu_sound(effect);
 }
 
@@ -3296,7 +3299,8 @@ bool open_quick(const std::string &why) {
 bool open_faded(const std::string &why, gamemenu::Page first) {
     if (any_menu_open()) return false;
     g_game_from_field = true;  // (before it opens: its first drawing is the start of the fade)
-    g_field_hold.store(true, std::memory_order_release);  // the field stops at once, as for the game's own menu (no enemy walks in)
+    // The game keeps running under the menu (its pad is blocked while a menu is open, so nobody walks): holding it silenced the
+    // field's music and the menu's own sounds, which the game's sound routine plays.
     g_field_open_at = SDL_GetTicks() | 1u;
     g_field_close_at = 0;
     if (open_game_menu(why.c_str(), first)) {
