@@ -9,6 +9,7 @@
 #include "ps2/vu_live.hpp"
 #include "switch_file.hpp"
 #include "undub.hpp"
+#include "save_slots.hpp"
 
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
@@ -965,6 +966,17 @@ int main(int argc, char **argv) {
     if (window && !open_window(fullscreen)) return 1;
     if (window) ps2::crash::enter_thread(ps2::crash::Thread::Gpu);  // this thread shows the pictures from now on
 #endif
+    // Legaia 2's save slots as plain files beside the card (host/save_slots.hpp): edited slot files go into the card before the
+    // game first reads it, and every save the game writes is copied out to them.
+    if (const std::string folder = mystics::save_slots::folder_for_serial(disc_serial(program_location));
+        !folder.empty() && !ps2::g_options.memcard_path.empty()) {
+        const std::string card = ps2::g_options.memcard_path;
+        mystics::save_slots::sync_at_start(card, folder);
+        ps2::g_options.on_memcard_saved = [card, folder, before = ps2::g_options.on_memcard_saved] {
+            if (before) before();
+            mystics::save_slots::sync_after_save(card, folder);
+        };
+    }
     // Vector programs the build does not know are compiled in the background while the game runs (docs/vu-live.md). On in a window,
     // off in headless runs unless PS2_VU_LIVE asks: PS2_VU_LIVE=1 (or a folder for the compiled libraries), PS2_VU_LIVE=0 switches it off.
     // The libraries go next to the game: the game folder that port.sh made (the one with the vu1 folder), else the program's own folder.

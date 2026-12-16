@@ -95,6 +95,14 @@ The game checks for updates when it starts. Open **Settings → System → Check
 
 To update, download the new source and build again with your disc.
 
+## Saves
+
+The memory card is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Each of the 12 save slots is also kept
+as a plain file in `userdata/saves/legaia2-slots/` (`slot_01.sav` to `slot_12.sav`). Edit one while the game is closed: the next
+start puts it on the card and fixes the save's checksum. `port/legaia2_save.py` imports saves from a `.ps2`, `.psu` or `.max` file and
+exports them to a `.psu` (uLaunchELF, real PS2) or into a PCSX2 card. Layout, checksum and field offsets:
+[docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md).
+
 ## Mods and HD textures
 
 - **Mods** go in `userdata/mods/`. See the [modding guide](docs/MODDING.md). *(dev build only)*
