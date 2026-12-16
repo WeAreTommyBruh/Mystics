@@ -24,6 +24,9 @@ void set_connected(int pad, bool connected);
 std::uint16_t rumble(int pad);
 void flush_cards();
 void flush_cards_now(bool hurry);
+// For ps2::memory_card_activity: the card file this run writes (empty without a card), whether the card changed since the file was
+// last written, and how many times the file was written on this run. Any thread.
+void card_activity(std::string &file, bool &unsaved, std::uint64_t &files_written);
 bool card_image(std::vector<std::uint8_t> &out, bool wait);
 // a card image (16384 pages of 528 bytes): what is wrong with it, empty when it is whole; the 16 spare bytes of a page's 512 data bytes
 std::string card_problem(const std::uint8_t *data, std::size_t size);

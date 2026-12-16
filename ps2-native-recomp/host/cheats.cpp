@@ -31,6 +31,13 @@ constexpr std::uint32_t kPartyList = 0x314808;    // four words: the party (the 
 constexpr std::uint32_t kPartyOrder = 0x3FDC9C;   // the party order (standalone.ini party_order): character numbers, -1 for none
 constexpr std::uint32_t kBattleFlags = 0x422D24;  // bit 0x200: back to the field after the battle (without it the game opens a debug program)
 constexpr std::uint32_t kFieldFlags = 0x4A4120;   // gp-0x1150: the touch sets bits 0x404
+// Cutscenes (GAME_PATCHES.md G11): the game's main loop runs "sequences" (the boot logos, the movie, the title) from a list it fills at
+// boot (0x216820). Setting kFieldState to 0 with a sequence request in kNextSequence makes the main loop leave the field and start
+// that sequence (0x216620, jump table 0x452FC0), as the boot logos' last step (0x215FC8) does to play the movie. After the movie the
+// game goes to its title screen; Start skips the movie, as at boot.
+constexpr std::uint32_t kNextSequence = 0x49EB10;   // gp-0x6760: the sequence the main loop starts next (2 the movie)
+constexpr std::uint32_t kSequenceList = 0x5E5E10;   // seven words: each sequence's first step (0x3C03F0 logos, 0x3C05B0 movie, ...)
+constexpr unsigned kFieldSequence = 0;               // kFieldState: leave for the sequence kNextSequence asks for
 
 constexpr unsigned kMaxHp = 9999, kMaxMp = 999, kMaxStat = 999, kMaxMoney = 9999999;
 
@@ -239,11 +246,22 @@ struct Stat {
 constexpr Stat kStatRows[] = {{"STR", 0x28}, {"DEF (high)", 0x2A}, {"DEF (low)", 0x2C}, {"INT", 0x2E}, {"MEN", 0x30}, {"AGL", 0x32}, {"CHA", 0x34}};
 constexpr int kStatCount = static_cast<int>(sizeof kStatRows / sizeof kStatRows[0]);
 
-enum RowId { kTeleport, kMap, kBoss, kCharacter, kHp, kMp, kFirstStat, kMaxOut = kFirstStat + kStatCount, kRestore, kMoney, kGroup, kItem, kAmount, kGiveGroup, kRows };
+enum RowId { kTeleport, kMap, kBoss, kCutscene, kCharacter, kHp, kMp, kFirstStat, kMaxOut = kFirstStat + kStatCount, kRestore, kMoney, kGroup, kItem, kAmount, kGiveGroup, kRows };
 
 constexpr int kAmounts[] = {1, 10, 99};
 
-int g_area = 0, g_map = -1, g_boss = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 1;
+// The cutscenes the debug page can play: the disc has one movie (MOVIE.PSS, the opening); the story's other scenes are the field's own
+// scripts and need their place in the story. `list` is the sequence's index in kSequenceList and `first_step` the step it must hold
+// there (a check that the list is the one this table was made from), `request` the value kNextSequence takes for it.
+struct Cutscene {
+    const char *name;
+    unsigned list, request;
+    std::uint32_t first_step;
+};
+constexpr Cutscene kCutscenes[] = {{"Opening movie (MOVIE.PSS)", 1, 2, 0x3C05B0}};
+constexpr int kCutsceneCount = static_cast<int>(sizeof kCutscenes / sizeof kCutscenes[0]);
+
+int g_area = 0, g_map = -1, g_boss = 0, g_cutscene = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 1;
 
 // Writes wait for the next vertical blank (ps2::write_ee_later), and the menu holds the game before it: what is written is kept here
 // too, laid over what is read, until the game has run a couple of frames.
@@ -437,6 +455,19 @@ std::string fight(const Boss &b) {
     return "";
 }
 
+// Plays a cutscene with the game's own sequence player (kNextSequence above): only from the field while walking about, as the other
+// lines that change where the game is, and only when the game's sequence list holds the step this table expects.
+std::string play_cutscene(int index) {
+    if (index < 0 || index >= kCutsceneCount) return "No such cutscene";
+    const Cutscene &c = kCutscenes[index];
+    if (read32(kFieldState) != kFieldWalking) return "Only while walking about (not in a battle, menu or scene)";
+    if (read32(kSequenceList + 4 * c.list) != c.first_step) return std::string(c.name) + " is not available on this disc";
+    write32(kNextSequence, c.request);
+    write32(kFieldState, kFieldSequence);
+    std::fprintf(stderr, "[cheats] cutscene: %s (sequence %u)\n", c.name, c.list);
+    return "";
+}
+
 // The stats at kStats are worked out again (0x252748: on loading a save, on changing equipment and after every battle) from floats in the
 // character's party record (+0xA4 max HP, +0xA8 HP, +0xAC max MP, +0xB0 MP, +0xB4.. the stats in kStats' order from +0x28, one float
 // each), which are saved, plus battle-only bonuses (+0xF8..) that a battle's end clears, plus the equipment. A changed value moves that
@@ -511,6 +542,8 @@ std::vector<Row> rows() {
         }
     }
     r[kBoss] = {"Boss fight", boss_label(kBosses[g_boss]), "Battle"};
+    g_cutscene = std::clamp(g_cutscene, 0, kCutsceneCount - 1);
+    r[kCutscene] = {"Play cutscene", kCutscenes[g_cutscene].name, "Cutscenes"};
     r[kCharacter] = {"Character", character_name(g_character), "Characters"};
     const std::uint32_t base = character_base();
     const auto number = [&](std::uint32_t offset) { return loaded ? std::to_string(read16(base + offset)) : std::string("-"); };
@@ -538,6 +571,7 @@ std::string help(int row) {
     case kTeleport: return "Enter: go there. The story stays where it is";
     case kMap: return "Enter: go to this map of the area you are in";
     case kBoss: return "< > choose   Enter: fight it alone, here";
+    case kCutscene: return "Enter: play. Ends on the title: save first";
     case kCharacter: return "The character the lines below change";
     case kHp: case kMp: return "Type a number to set and fill the maximum   Enter: max";
     case kMaxOut: return "HP 9999, MP 999 and every stat 999";
@@ -576,11 +610,12 @@ std::string set_number(int row, unsigned value) {
 
 std::string side(int row, int step) {
     const auto cycle = [step](int value, int count) { return count > 0 ? (value + step % count + count) % count : 0; };
-    if (!game_loaded() && row != kTeleport && row != kBoss && row != kGroup && row != kAmount && row != kCharacter) return "Load a save first";
+    if (!game_loaded() && row != kTeleport && row != kBoss && row != kCutscene && row != kGroup && row != kAmount && row != kCharacter) return "Load a save first";
     switch (row) {
     case kTeleport: g_area = cycle(g_area, kAreaCount); return "";
     case kMap: g_map = cycle(g_map, static_cast<int>(area_maps().size())); return "";
     case kBoss: g_boss = cycle(g_boss, kBossCount); return "";
+    case kCutscene: g_cutscene = cycle(g_cutscene, kCutsceneCount); return "";
     case kCharacter: g_character = cycle(g_character, 5); return "";
     case kHp: return change_pool(0x20, step * 100, kMaxHp);
     case kMp: return change_pool(0x24, step * 10, kMaxMp);
@@ -624,6 +659,11 @@ std::string choose(int row, bool &close) {
         const std::string why = fight(kBosses[g_boss]);
         close = why.empty();
         return why.empty() ? std::string("Fighting ") + kBosses[g_boss].name : why;
+    }
+    case kCutscene: {
+        const std::string why = play_cutscene(g_cutscene);
+        close = why.empty();
+        return why.empty() ? std::string("Playing ") + kCutscenes[g_cutscene].name : why;
     }
     case kHp: change_pool(0x20, kMaxHp, kMaxHp); return "HP " + std::to_string(kMaxHp);
     case kMp: change_pool(0x24, kMaxMp, kMaxMp); return "MP " + std::to_string(kMaxMp);

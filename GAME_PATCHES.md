@@ -485,6 +485,19 @@ go through `ps2::write_ee_later` (the next vertical blank). The page lays them o
   + slot × `0xB0`) and counts above 8 as a boss; that byte comes from byte `0x13C` of the monster's `.mad` file. The page's 119
   bosses were found by starting a fight with every id from 0 to 315 and reading that byte and the HP. Ids with HP 1 or 9999999
   (scripted fights) are left out. Names repeat, since several bosses are fought more than once, so the page shows the HP too.
+- **Play cutscene** plays the disc's one movie, `MOVIE.PSS` (the opening), with the game's own sequence player.
+  - The main loop runs "sequences" (boot logos, movie, title). It builds their list at boot (`0x216820`): seven words at
+    `0x5E5E10`, each a sequence's first step. Index 1 is `0x3C05B0`, the movie step, whose handler `0x2162F8` calls the movie
+    player `0x113BB0` with `\MOVIE.PSS;1`.
+  - The page writes 2 to `0x49EB10` (gp-`0x6760`, the sequence to start next) and 0 to `0x49E8A4` (gp-`0x69CC`, the field's
+    state). This is what the boot logos' last step (`0x215FC8`) does. The main loop then leaves the field and starts sequence 1
+    (`0x216620`, jump table `0x452FC0`).
+  - Start skips the movie, as at boot. Afterwards the game goes to its title screen, so unsaved progress is lost; the help line
+    says to save first.
+  - The page plays it only while walking about, and only when `0x5E5E14` holds `0x3C05B0`.
+  - Moving the title's own sequence to the movie step does not work: the movie player's allocation fails with the title's data
+    loaded and the game exits. The mode switch above frees that data first.
+  - The story's other scenes are field scripts, tied to their place in the story, and are not listed.
 - **Characters**: the stats are at `0x3FB7B0` + n × `0x48`, with n = 0 Lang, 1 Maya, 2 Kazan, 3 Sharon and 4 Ayne.
   - `+0x20` max HP, `+0x22` HP, `+0x24` max MP, `+0x26` MP.
   - `+0x28` STR, `+0x2A` DEF high, `+0x2C` DEF low, `+0x2E` INT, `+0x30` MEN, `+0x32` AGL, `+0x34` CHA.

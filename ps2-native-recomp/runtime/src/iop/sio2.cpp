@@ -78,7 +78,15 @@ struct Card {
     std::atomic<bool> dirty{false};
     std::atomic<std::uint32_t> quiet{0};  // frames since the last change; the file is written after 50
     std::uint64_t reads = 0, writes = 0, erases = 0, reported = 0;  // pages read, pages written, blocks erased (one line at the end of the run)
+    std::atomic<std::uint64_t> files_written{0};  // times the card file was written on this run (card_activity)
 };
+// A copy of Card::file for other threads (card_activity: the window's "Saving to" note), set where Card::file is
+std::mutex g_shown_file_lock;
+std::string g_shown_file;
+void show_file(const std::string &file) {
+    std::lock_guard<std::mutex> hold(g_shown_file_lock);
+    g_shown_file = file;
+}
 
 std::uint32_t g_send3[16];
 std::uint32_t g_ctrl1[4], g_ctrl2[4];
@@ -564,6 +572,7 @@ void load_card() {
     if (got == CardFile::good) c.data.swap(data);
     else c.data.assign(kCardBytes, 0xFF);
     c.present = true;
+    show_file(c.file);
     std::fprintf(stderr, "[mc] card in slot 1: %s%s\n", c.file.c_str(), got == CardFile::good ? "" : " (new, unformatted)");
 }
 
@@ -800,9 +809,20 @@ void write_card(bool hurry) {
         return;
     }
     std::fprintf(stderr, "[mc] card file written: %s\n", c.file.c_str());
+    c.files_written.fetch_add(1, std::memory_order_release);
     if (g_options.on_memcard_saved) g_options.on_memcard_saved();
 }
 
+}
+
+void card_activity(std::string &file, bool &unsaved, std::uint64_t &files_written) {
+    const Card &c = g_card;
+    {
+        std::lock_guard<std::mutex> hold(g_shown_file_lock);
+        file = c.present ? g_shown_file : std::string();
+    }
+    unsaved = c.present && c.dirty.load(std::memory_order_acquire);
+    files_written = c.files_written.load(std::memory_order_acquire);
 }
 
 // every frame: the file is written 50 frames after the card was last changed (a game writes it in many small steps)
@@ -965,6 +985,11 @@ namespace ps2 {
 // Writes the memory card file if the game changed the card since it was last written. The host calls this wherever the game can end
 // (after the emulation returns, when the window is closed, on Ctrl+C or a crash with hurry set) so that a save is never lost.
 void flush_memory_card(bool hurry) { iop::sio2::flush_cards_now(hurry); }
+MemoryCardActivity memory_card_activity() {
+    MemoryCardActivity a;
+    iop::sio2::card_activity(a.file, a.unsaved, a.files_written);
+    return a;
+}
 
 bool memory_card_image(std::vector<std::uint8_t> &out, bool wait) { return iop::sio2::card_image(out, wait); }
 

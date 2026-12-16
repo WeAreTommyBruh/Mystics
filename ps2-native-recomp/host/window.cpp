@@ -295,6 +295,7 @@ double screen_dark() {
     return 0.0;
 }
 void close_game_menu(const char *why);
+void drop_game_menu(const char *why);
 std::atomic<bool> g_menu_hold{false};
 std::atomic<bool> g_field_hold{false};  // Debug & cheats from the field: the game waits from the press until the field is back
 std::atomic<bool> g_menu_parked{false};          // the emulation thread is waiting in hold_for_menu
@@ -328,6 +329,7 @@ bool g_sharp_locked = false;
 // A short note drawn over the picture for a moment after the menu is closed ("Saved", "Loaded"): the menu asked for a quick save or load
 bool g_note_wanted = false;  // a save or load was asked by the menu: the next message about it is shown over the picture
 std::string g_note_text;  // not empty while the note is up
+bool g_save_note = false;  // the note up is the "Saving to" one (poll_save_note)
 Uint32 g_note_until = 0;
 bool g_start_note = false;
 // Speed-up (a standalone game's F3, or R3 on a controller): while it is on, frames are 1/g_speedup as long, the game does not wait for
@@ -1276,6 +1278,7 @@ void toggle_speedup() {
     else apply_interpolation();
     if (g_pipe && speed <= 1) g_pipe->flush();  // no fast-forwarded sound left over after it
     g_note_text = speed > 1 ? "Speed-up " + std::to_string(speed) + "x" : "Normal speed";
+    g_save_note = false;
     g_note_until = SDL_GetTicks() + 1500;
     menu_paint(false);
     std::fprintf(stderr, "[speed] %s at frame %llu\n", speed > 1 ? ("speed-up " + std::to_string(speed) + "x").c_str() : "normal speed",
@@ -1318,13 +1321,85 @@ constexpr std::string_view kNameLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk
 std::future<updates::Result> g_update_check;
 std::string g_update_status = "Not checked";
 bool g_checking_dev = false;
+bool g_update_available = false;  // the last check found a newer version: the title screen shows "New update available" and its button
 
 void check_for_updates() {
     g_update_status = "Checking...";
     if (g_update_check.valid()) return;
     g_checking_dev = pcsettings::current().dev_updates;
     const auto &st = pcsettings::standalone();
+    // PS2_FAKE_UPDATE=<status>: tests: the check finds that update at once, without the network (the title's notice and button)
+    if (const std::string fake = ps2::os::env("PS2_FAKE_UPDATE"); !fake.empty()) {
+        g_update_check = std::async(std::launch::async, [fake] { return updates::Result{fake, true}; });
+        return;
+    }
     g_update_check = std::async(std::launch::async, updates::check, g_checking_dev, st.source_tag, st.source_commit);
+}
+
+// The title screen's Update button (and U, Select, a click): the update's download page in the browser, the existing way to update (the
+// releases are source: the player builds the new one with their disc, or RecompLauncher does it). A note says what happened, and where
+// to get the update when no browser could be opened.
+void open_update_page(const char *from) {
+    const char *url = updates::source_page(pcsettings::current().dev_updates);
+    const bool opened = SDL_OpenURL(url) == 0;
+    std::fprintf(stderr, "[updates] %s: %s %s%s%s\n", from, opened ? "opened" : "could not open", url, opened ? "" : ": ", opened ? "" : SDL_GetError());
+    if (!opened) g_update_status = "Could not open browser";
+    g_note_text = opened ? "Opened the download page in your browser. Build the new version with your disc"
+                         : std::string("Could not open your browser. Get the update at ") + url;
+    g_save_note = false;
+    g_note_until = SDL_GetTicks() + (opened ? 6000 : 12000);
+    g_start_note = false;
+    menu_paint(false);
+}
+
+// "Saving to: <file>" over the picture while the game saves to the memory card, then "Saved to: <file>" for a moment once the file is
+// written. The path is the card file the runtime writes (ps2::memory_card_activity: the --memcard file, or the fresh card beside it
+// when that one could not be used), so it is always where the save goes. A save is "going on" from the game's first change to the card
+// until the file is written (50 frames after its last change). Other notes are left alone; the menus' own pictures come first.
+std::string save_note_path(std::string path) {
+    if (const char *home = std::getenv(
+#ifdef _WIN32
+            "USERPROFILE"
+#else
+            "HOME"
+#endif
+        ); home && *home && path.rfind(home, 0) == 0 && path.size() > std::strlen(home) && (path[std::strlen(home)] == '/' || path[std::strlen(home)] == '\\'))
+        path = "~" + path.substr(std::strlen(home));
+    for (char &ch : path)
+        if (static_cast<unsigned char>(ch) < 0x20 || static_cast<unsigned char>(ch) > 0x7E) ch = '?';  // the note's font is ASCII
+    constexpr std::size_t kMost = 60;  // longer: the start goes, the file's name stays (the note is drawn larger the shorter it is)
+    if (path.size() > kMost) path = "..." + path.substr(path.size() - (kMost - 3));
+    return path;
+}
+void poll_save_note() {
+    static std::uint64_t written_seen = 0;
+    static bool saving = false;
+    const ps2::MemoryCardActivity card = ps2::memory_card_activity();
+    const bool written = card.files_written != written_seen;
+    written_seen = card.files_written;
+    if (card.file.empty()) return;
+    const bool mine = g_save_note || g_note_text.empty();
+    std::string text;
+    Uint32 for_ms = 0;
+    if (card.unsaved) {
+        if (!saving) std::fprintf(stderr, "[mc] saving to %s\n", card.file.c_str());
+        saving = true;
+        text = "Saving to: " + save_note_path(card.file);
+        for_ms = 1500;  // kept up while the save goes on
+    } else if (written && saving) {
+        saving = false;
+        text = "Saved to: " + save_note_path(card.file);
+        for_ms = 2500;
+    } else {
+        return;  // (saving stays set until the file is written: the card is marked written just before the file is)
+    }
+    if (!mine || any_menu_open()) return;
+    const bool changed = g_note_text != text;
+    g_note_text = text;
+    g_note_until = SDL_GetTicks() + for_ms;
+    g_save_note = true;
+    g_start_note = false;
+    if (changed) menu_paint(false);
 }
 
 void poll_updates() {
@@ -1335,8 +1410,10 @@ void poll_updates() {
         return;
     }
     g_update_status = result.status;
+    g_update_available = result.available;
     if (result.available && !g_menu.is_open()) {
         g_note_text = result.status + " | F1, Settings, System: Updates";
+        g_save_note = false;
         g_note_until = SDL_GetTicks() + 8000;
         g_start_note = false;
     }
@@ -1712,8 +1789,17 @@ bool g_game_content = true;  // the game-look menu's page changed since it was d
 // draws letters cut from the title's texture instead.
 bool g_title_word_on = false;  // poll(): the word is to be shown (the menu up, no menu or note of ours over it, the art read)
 quickmenu::Picture g_title_word;
+SDL_Rect g_update_button{};  // the title's Update button in window pixels while it is drawn (title_word_draw), else empty
+// The program's name under the title's logo, at the end of its subtitle line (the game's frame: 640 pixels, 224 lines; the logo's
+// katakana line ends about x 632, line 127, and NEW GAME starts at line 140 in the middle), in the menu font, as tall as the menu's words.
+constexpr char kTitleName[] = "Mystics";
+constexpr double kTitleNameRight = 628.0, kTitleNameTop = 129.0;
 // the word onto a picture of the whole window; false when it is not shown
+void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
+                       const ps2::TitleExtraPlace &place, quickmenu::Picture &out);
+
 bool title_word_draw(int w, int h, quickmenu::Picture &out) {
+    g_update_button = {};
     if (!g_title_word_on) return false;
     const ps2::TitleExtraPlace place = ps2::title_extra_place();
     if (!place.shown || place.alpha <= 0) return false;
@@ -1758,6 +1844,7 @@ bool title_word_draw(int w, int h, quickmenu::Picture &out) {
                 const auto mix = [&](double c) { return static_cast<std::uint32_t>(std::clamp(std::lround(c * (1 - da) / na), 0l, 255l)); };
                 d = mix(r) | mix(g) << 8 | mix(b) << 16 | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
             }
+        title_extras_draw(w, h, pic_x, pic_y, pic_w, px, py, squeeze, place.height * 0.39 / 0.6875, place, out);
         return true;
     }
     // the title's words: capitals about 6 of their 16-line row's lines tall and 13 pixels apart (NEW GAME, CONTINUE); the font's capitals
@@ -1782,7 +1869,77 @@ bool title_word_draw(int w, int h, quickmenu::Picture &out) {
             d = mix(0) | mix(8) | mix(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
         }
     }
+    title_extras_draw(w, h, pic_x, pic_y, pic_w, px, py, squeeze, height, place, out);
     return true;
+}
+
+// A word's picture (gamemenu::title_word) onto the window's picture at window pixel ox, oy: under what is there (the black of a fade
+// over it), or over it (on_top: a button's own box under the word)
+void title_put(const quickmenu::Picture &word, int ox, int oy, int w, int h, quickmenu::Picture &out, bool on_top = false) {
+    for (int yy = 0; yy < word.height; ++yy) {
+        const int ty = oy + word.y + yy;
+        if (ty < 0 || ty >= h) continue;
+        for (int xx = 0; xx < word.width; ++xx) {
+            const int tx = ox + word.x + xx;
+            if (tx < 0 || tx >= w) continue;
+            const std::uint32_t s = word.rgba[static_cast<std::size_t>(yy) * static_cast<std::size_t>(word.width) + static_cast<std::size_t>(xx)];
+            if (!(s >> 24)) continue;
+            std::uint32_t &d = out.rgba[static_cast<std::size_t>(ty) * static_cast<std::size_t>(w) + static_cast<std::size_t>(tx)];
+            const double da = (d >> 24) / 255.0, sa = (s >> 24) / 255.0, na = da + sa * (1 - da);
+            const auto mix = [&](int shift) {
+                const double src = ((s >> shift) & 0xFF) * sa, dst = ((d >> shift) & 0xFF) * da;
+                const double v = on_top ? src + dst * (1 - sa) : src * (1 - da);  // (under: the black of the fade stays black)
+                return static_cast<std::uint32_t>(std::clamp(std::lround(v / na), 0l, 255l)) << shift;
+            };
+            d = mix(0) | mix(8) | mix(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+        }
+    }
+}
+
+// A filled box (colour rgb, opacity a) with a one-line frame under what is drawn after it, in window pixels
+void title_box(int x0, int y0, int x1, int y1, std::uint32_t fill, double fill_a, std::uint32_t edge, int line, int w, int h, quickmenu::Picture &out) {
+    for (int y = std::max(0, y0); y < std::min(h, y1); ++y)
+        for (int x = std::max(0, x0); x < std::min(w, x1); ++x) {
+            const bool on_edge = x < x0 + line || x >= x1 - line || y < y0 + line || y >= y1 - line;
+            const std::uint32_t c = on_edge ? edge : fill;
+            const double sa = on_edge ? 0.9 : fill_a;
+            std::uint32_t &d = out.rgba[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)];
+            const double da = (d >> 24) / 255.0, na = sa + da * (1 - sa);
+            const auto mix = [&](int shift) {
+                const double v = ((c >> shift) & 0xFF) * sa + ((d >> shift) & 0xFF) * da * (1 - sa);
+                return static_cast<std::uint32_t>(std::clamp(std::lround(v / na), 0l, 255l)) << shift;
+            };
+            d = mix(0) | mix(8) | mix(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
+        }
+}
+
+// The title's own additions in the game's menu font, faded with its rows: the program's name under the logo, and when a newer version
+// is out, "New update available" and an Update button in the top right corner (U, Select or a click: open_update_page).
+void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
+                       const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
+    const double advance = 13.0;
+    const auto to_x = [&](double game_x) { return pic_x + (320.0 + (game_x - 320.0) * squeeze) * pic_w / 640.0; };
+    static quickmenu::Picture name, notice, label;
+    // a word right-aligned at right_x (game pixels), its top at line `top`: where its picture goes (title_put), false without the art
+    const auto make = [&](const std::string &text, quickmenu::Picture &word, double right_x, double top, int &ox, int &oy) {
+        if (!gamemenu::title_word(gamemenu::font_safe(text), height, advance, px, py, place.grey, place.alpha, 3, word)) return false;
+        ox = static_cast<int>(std::lround(to_x(right_x))) - word.x - word.width;
+        oy = static_cast<int>(std::lround(pic_y + top * py));
+        return true;
+    };
+    int ox = 0, oy = 0;
+    if (make(kTitleName, name, kTitleNameRight, kTitleNameTop, ox, oy)) title_put(name, ox, oy, w, h, out);
+#ifndef __ANDROID__
+    if (!g_update_available) return;
+    // the corner over the sky, clear of the logo (its top is about line 28): the notice, and under it the button, framed
+    if (make("New update available", notice, 628.0, 2.0, ox, oy)) title_put(notice, ox, oy, w, h, out);
+    if (!make("Update  U / Select", label, 622.0, 13.5, ox, oy)) return;
+    const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
+    const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
+    title_box(x0, y0, x1, y1, 0x00281408u, 0.65 * place.alpha, 0x00E8D8C8u, std::max(1, static_cast<int>(std::lround(py * 0.5))), w, h, out);
+    title_put(label, ox, oy, w, h, out, true);
+    g_update_button = {x0, y0, x1 - x0, y1 - y0};
+#endif
 }
 
 void menu_paint(bool show_again = true) {
@@ -1851,6 +2008,20 @@ void menu_paint(bool show_again = true) {
         }
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
+    }
+    // PS2_OVERLAY_PAM=<folder>: tests: the first 400 overlay pictures that are not a menu's (the title's words, notes, fades) as
+    // overlay_NNN_<x>_<y>.pam there (RGBA, colours not premultiplied), to check them over a frame capture without a screen
+    if (static const std::string folder = ps2::os::env("PS2_OVERLAY_PAM"); !folder.empty() && !any_menu_open()) {
+        static int number = 0;
+        if (number < 400) {
+            char name[64];
+            std::snprintf(name, sizeof name, "/overlay_%03d_%d_%d.pam", number++, g_menu_picture.x, g_menu_picture.y);
+            if (std::FILE *f = ps2::os::open(folder + name, "wb")) {
+                std::fprintf(f, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n", g_menu_picture.width, g_menu_picture.height);
+                std::fwrite(g_menu_picture.rgba.data(), 4, g_menu_picture.rgba.size(), f);  // R G B A bytes, as the panel is made
+                std::fclose(f);
+            }
+        }
     }
     const quickmenu::Picture &p = g_menu_picture;
 #ifdef PS2_GPU
@@ -2243,13 +2414,14 @@ void menu_command_now(quickmenu::Command c, int step) {
         ps2::flush_memory_card();
         ps2::halt("return to the title screen from the quick menu");
         close_menu("Return to title screen");
+        drop_game_menu("Return to title screen");  // the game must not stay held behind the settings it came from
         return;
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
         ps2::flush_memory_card();  // right away, as when the window is closed
         ps2::halt("quit from the quick menu");
         close_menu("Quit the game");
-        close_game_menu("Quit the game");  // a game that waits for the menu must go on to see the halt
+        drop_game_menu("Quit the game");  // a game that waits for the menu must go on to see the halt
         return;
     }
     menu_paint();
@@ -2274,6 +2446,16 @@ void pointer_pixels(int &px, int &py) {
     px = x * pw / std::max(ww, 1);
     py = y * ph / std::max(wh, 1);
 }
+
+#ifndef __ANDROID__
+// the pointer is on the title's Update button (title_extras_draw)
+bool update_button_hit() {
+    int x = 0, y = 0;
+    pointer_pixels(x, y);
+    const SDL_Point at{x, y};
+    return g_update_button.w > 0 && SDL_PointInRect(&at, &g_update_button);
+}
+#endif
 
 bool menu_pointer_select() {
     int x = 0, y = 0;
@@ -2695,6 +2877,7 @@ bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::cate
         if (!ok) {
             std::fprintf(stderr, "[gamemenu] the game's menu art cannot be used (%s): the menu cannot open\n", reason.c_str());
             g_note_text = "The menu needs the game's disc: " + reason;
+            g_save_note = false;
             g_note_until = SDL_GetTicks() + 8000;
             g_start_note = false;
             return false;
@@ -2728,6 +2911,20 @@ bool open_game_menu(const char *why, gamemenu::Page first = gamemenu::Page::cate
     std::fprintf(stderr, "[gamemenu] the settings open (%s) at frame %llu\n", why, static_cast<unsigned long long>(ps2::frames_run()));
     menu_paint();
     return true;
+}
+
+// Quitting or going back to the title: the settings go at once, with no fade, and the game is let go whatever opened them. The fade of
+// close_game_menu waits for poll() to finish it, and that never comes once the game ends: the emulation thread would stay in
+// hold_for_menu and the window would wait for it (the freeze on Quit from Settings).
+void drop_game_menu(const char *why) {
+    const bool was_open = g_game.is_open();
+    g_game_from_field = g_game_from_title = false;
+    g_field_close_at = g_field_open_at = 0;
+    g_field_hold.store(false, std::memory_order_release);
+    if (!was_open) return;
+    g_game.close();
+    menu_paint();
+    std::fprintf(stderr, "[gamemenu] the settings close at once (%s)\n", why);
 }
 
 void close_game_menu(const char *why) {
@@ -2853,7 +3050,7 @@ void game_request(const gamemenu::Request &r) {
             game_request(g_game.back());
             return;
         }
-        if (r.command == Command::to_title || r.command == Command::quit) g_game.close();
+        if (r.command == Command::to_title || r.command == Command::quit) drop_game_menu(r.command == Command::quit ? "Quit the game" : "Return to title screen");
         menu_command(r.command, r.step);  // (it draws the menu again)
         if (r.command == Command::debug_row || r.command == Command::debug_side) g_game.set_key_note(gamemenu::font_safe(g_debug_note));
         if (r.command == Command::key_defaults) g_game.set_key_note(g_key_note);
@@ -3277,6 +3474,7 @@ void show_notice() {
             g_note_wanted = false;
             if (!g_menu.is_open()) {
                 g_note_text = n.text;
+                g_save_note = false;
                 g_note_until = SDL_GetTicks() + 2500;
                 menu_paint(false);
             }
@@ -3290,6 +3488,7 @@ void show_notice() {
     }
     if (!g_note_text.empty() && static_cast<Sint32>(SDL_GetTicks() - g_note_until) >= 0) {
         g_note_text.clear();
+        g_save_note = false;
         g_start_note = false;
         if (!g_menu.is_open()) menu_paint(false);
     }
@@ -3330,6 +3529,7 @@ void poll() {
 #ifndef __ANDROID__
     poll_updates();
 #endif
+    poll_save_note();
     SDL_Event e;
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
@@ -3338,7 +3538,7 @@ void poll() {
             ps2::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
             ps2::halt("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
-            close_game_menu("the window was closed");
+            drop_game_menu("the window was closed");
         }
 #ifdef __ANDROID__
         // Android takes the window's surface away when the app leaves the screen and may end the app there without a word: the game
@@ -3383,6 +3583,16 @@ void poll() {
             freecam_set((g_free.mode + 1) % 2);  // L1 + R1 + L3
             continue;
         }
+#ifndef __ANDROID__
+        // the title's Update button (title_extras_draw): a click on it, U, or the controller's Select while it is shown
+        if (g_update_button.w > 0 && !any_menu_open() && g_note_text.empty() &&
+            ((e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT && update_button_hit()) ||
+             (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_U) ||
+             (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK))) {
+            open_update_page(e.type == SDL_MOUSEBUTTONDOWN ? "the title's Update button" : e.type == SDL_KEYDOWN ? "U on the title" : "Select on the title");
+            continue;
+        }
+#endif
         if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
@@ -3465,10 +3675,10 @@ void poll() {
         const ps2::TitleExtraPlace place = ps2::title_extra_place();
         const bool want = pcsettings::player_mode() && place.shown && !any_menu_open() && g_note_text.empty();
         static bool tried = false;
-        if (want && !gamemenu::assets_ready() && !tried && ps2::os::env("PS2_TITLE_EXTRA_TEXT").empty()) {
+        if (want && !gamemenu::assets_ready() && !tried) {  // (the program's name under the logo is in it too, whatever SETTINGS is drawn with)
             tried = true;
             std::string reason;
-            if (!load_menu_art(reason)) std::fprintf(stderr, "[title] the game's menu font cannot be read (%s): no SETTINGS word\n", reason.c_str());
+            if (!load_menu_art(reason)) std::fprintf(stderr, "[title] the game's menu font cannot be read (%s): no title words of ours\n", reason.c_str());
         }
         static std::vector<std::uint32_t> probe;
         int pw = 0, ph = 0;
@@ -3480,11 +3690,22 @@ void poll() {
         const std::string now = on ? std::to_string(place.x) + "," + std::to_string(place.y) + "," + std::to_string(place.height) + "," +
                                          std::to_string(std::lround(place.alpha * 255)) + "," + std::to_string(std::lround(place.grey * 255)) + "," +
                                          std::to_string(w) + "x" + std::to_string(h) + "," + std::to_string(ps2::display_aspect()) + "," + std::to_string(g_sharp_next) + (own ? ",own" : "")
+#ifndef __ANDROID__
+                                         + (g_update_available ? ",update" : "")
+#endif
                                    : "";
         g_title_word_on = on;
+        if (!on) g_update_button = {};  // (the title gone: its button is no more, whether or not the overlay is drawn again)
         if (now != drawn) {
             drawn = now;
             menu_paint(false);
+#ifndef __ANDROID__
+            // the pointer over the title while its Update button is there (a click opens the page), hidden again after it
+            static bool pointer = false;
+            const bool want_pointer = on && g_update_available && !SDL_GetRelativeMouseMode();
+            if (want_pointer != pointer && !any_menu_open()) SDL_ShowCursor(want_pointer ? SDL_ENABLE : SDL_DISABLE);
+            pointer = want_pointer;
+#endif
         }
     }
     if (g_title_back_at && screen_dark() <= 0) {
@@ -3840,7 +4061,8 @@ void hold_for_menu() {
     if (!held()) return;
     const double since = audio_seconds();
     g_menu_parked.store(true, std::memory_order_release);
-    while (held()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // (a halted game goes on whatever holds it, to see the halt and end: nothing must keep the window waiting for it)
+    while (held() && !ps2::halted()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     g_menu_parked.store(false, std::memory_order_release);
     if (g_pipe) g_pipe->note_wait(audio_seconds() - since);  // the wait is no slowness of the game: no stretched sound after it
     g_last = 0;
@@ -4176,6 +4398,7 @@ bool open_window(bool fullscreen) {
 #endif
     if (pcsettings::current().renderer_fell_back) {  // settings.cpp check_renderer_start
         g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1, Settings: Performance";
+        g_save_note = false;
         g_note_until = SDL_GetTicks() + 10000;
         g_notice_text = g_note_text;
     }

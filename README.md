@@ -84,7 +84,7 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 
 ### Debug and cheats
 
-From Debug & cheats (F1 on the field) you can teleport to any area, start any of the 119 boss fights, change HP, MP, stats and money, and give yourself any item.
+From Debug & cheats (F1 on the field) you can teleport to any area, start any of the 119 boss fights, play the opening movie, change HP, MP, stats and money, and give yourself any item. The movie ends on the title screen (Start skips it), so save first.
 
 ## Updates
 
@@ -93,14 +93,17 @@ The game checks for updates when it starts. Open **Settings → System → Check
 - **Stable** follows the published releases.
 - **Dev build** follows the newest source code. Features marked *(dev build only)* in this page are only there so far.
 
-To update, download the new source and build again with your disc.
+When a newer version is out, the title screen shows **New update available** and an **Update** button (click it, or press U or
+Select). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
+source and build again with your disc.
 
 ## Saves
 
 The memory card is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Each of the 12 save slots is also kept
 as a plain file in `userdata/saves/legaia2-slots/` (`slot_01.sav` to `slot_12.sav`). Edit one while the game is closed: the next
 start puts it on the card and fixes the save's checksum. `port/legaia2_save.py` imports saves from a `.ps2`, `.psu` or `.max` file and
-exports them to a `.psu` (uLaunchELF, real PS2) or into a PCSX2 card. Layout, checksum and field offsets:
+exports them to a `.psu` (uLaunchELF, real PS2) or into a PCSX2 card. While the game saves, a note at the top shows the card file
+being written (`Saving to: ...`, then `Saved to: ...`). Layout, checksum and field offsets:
 [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md).
 
 ## Mods and HD textures
