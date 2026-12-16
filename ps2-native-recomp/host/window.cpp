@@ -1429,12 +1429,7 @@ void poll_updates() {
     }
     g_update_status = result.status;
     g_update_available = result.available;
-    if (result.available && !g_menu.is_open()) {
-        g_note_text = result.status + " | F1, Settings, System: Updates";
-        g_save_note = false;
-        g_note_until = SDL_GetTicks() + 8000;
-        g_start_note = false;
-    }
+    // (no note at start: the title screen shows the update and its button)
     if (result.available || g_menu.is_open()) menu_paint(true);
     std::fprintf(stderr, "[updates] %s: %s\n", g_checking_dev ? "dev" : "stable", result.status.c_str());
 }
@@ -1964,8 +1959,13 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
 #ifndef __ANDROID__
     if (!g_update_available) return;
     // the corner over the sky, clear of the logo (its top is about line 28): the notice, and under it the button, framed
-    if (make("New update available", notice, 628.0, 2.0, ox, oy)) title_put(notice, ox, oy, w, h, out);
-    if (!make("Update  U / Select", label, 622.0, 13.5, ox, oy)) return;
+    // right-aligned at the picture's own right edge, as the version is at its left: the screen's corner in widescreen too
+    const auto corner = [&](const quickmenu::Picture &word, double inset) {
+        return static_cast<int>(std::lround(pic_x + pic_w - (kTitleVersionLeft + inset) * pic_w / 640.0)) - word.x - word.width;
+    };
+    if (make("New update available", notice, 628.0, kTitleVersionTop, ox, oy)) title_put(notice, corner(notice, 0.0), oy, w, h, out);
+    if (!make("Update  U / Select", label, 622.0, kTitleVersionTop + 11.5, ox, oy)) return;
+    ox = corner(label, 6.0);
     const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
     const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
     title_box(x0, y0, x1, y1, 0x00281408u, 0.65 * place.alpha, 0x00E8D8C8u, std::max(1, static_cast<int>(std::lround(py * 0.5))), w, h, out);
