@@ -1475,7 +1475,7 @@ void toggle_lang() {
 void player_values(quickmenu::Values &v) {
     const pcsettings::Settings &s = pcsettings::current();
 #ifndef __ANDROID__
-    v.update_channel = s.dev_updates ? "Dev build" : "Stable";
+    v.update_channel = s.dev_updates ? "Preview" : "Stable";
     v.update_status = g_update_status;
 #endif
     v.resolution = pcsettings::resolution_name(s.resolution);
@@ -2686,7 +2686,6 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         open("Graphics", P::graphics, "Filtering, anti-aliasing, textures, effects.");
         open("Performance", P::performance, "Renderer, smooth motion, frame blend.");
         open("Audio", P::audio, "Volume and voices.");
-        open("Controls", P::controls, "Button icons and button hints.");
         open("Buttons and keys", P::keys, "Change the controller buttons and the keys.");
         open("System", P::system, "Gameplay, updates, title screen, quit.");
         action("Return to the game", Command::resume, "Close the settings.", false);
@@ -2782,7 +2781,6 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         toggle("Random battles", Command::random_encounters, !s.no_random_encounters, "Monsters attack as you walk.");
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
         choice("EXP multiplier", Command::exp_multiplier, v.exp_multiplier, "Experience from each battle.");
-        options("Party size", Command::party_size, {"3", "2", "1"}, s.party_size >= 3 ? 0 : s.party_size == 2 ? 1 : 2, "How many fight. From the next battle.");
         if (st.party_order_address)
             choice("Lang", Command::lang_party, v.lang_party.empty() ? "No party yet" : v.lang_party, "Lang in the party or the reserve.", !v.lang_party.empty());
         if (!st.rainbow_palettes.empty()) toggle("Rainbow Lang", Command::rainbow_lang, s.rainbow_lang, "Lang shimmers through the rainbow.");
@@ -3622,15 +3620,6 @@ void poll() {
             SDL_PushEvent(&quit);
             continue;
         }
-        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F6 && !any_menu_open()) {
-            freecam_set((g_free.mode + 1) % 2);  // off, look around
-            continue;
-        }
-        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK && g_pads[0] && !any_menu_open() &&
-            SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_LEFTSHOULDER) && SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) {
-            freecam_set((g_free.mode + 1) % 2);  // L1 + R1 + L3
-            continue;
-        }
 #ifndef __ANDROID__
         // the title's Update button (title_extras_draw): a click on it, U, or the controller's Select while it is shown
         if (g_update_button.w > 0 && !any_menu_open() && g_note_text.empty() &&
@@ -3693,7 +3682,6 @@ void poll() {
     }
     window_stage("reading the controllers");
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
-    freecam_update();
     poll_port(0);
     poll_port(1);
     if (touch::take_menu_tap() && !any_menu_open()) open_quick("the Menu button of the touch controls was tapped");
