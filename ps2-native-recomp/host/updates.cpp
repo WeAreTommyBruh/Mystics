@@ -12,7 +12,7 @@ namespace updates {
 namespace {
 
 constexpr char kReleasePage[] = "https://github.com/WeAreTommyBruh/Mystics/releases";
-constexpr char kDevPage[] = "https://github.com/WeAreTommyBruh/Mystics/tree/main";
+constexpr char kDevPage[] = "https://github.com/WeAreTommyBruh/Mystics/tree/dev-build";
 
 #ifdef _WIN32
 #define MYSTICS_CURL "curl.exe"
@@ -75,7 +75,7 @@ Result check(bool dev, const std::string &installed_tag, const std::string &inst
     // RecompLauncher (recomplauncher.json) installs every release and builds it again: no check of our own while it starts the game
     if (const char *launcher = std::getenv("RECOMPLAUNCHER"); launcher && std::string_view(launcher) == "1")
         return {"Updated by RecompLauncher"};
-    const std::string command = dev ? std::string(kCommitCommand) + "main" : kStableCommand;
+    const std::string command = dev ? std::string(kCommitCommand) + "dev-build" : kStableCommand;
     const std::string response = request(command.c_str());
     if (dev) {
         if (!commit_id(response)) return {"Check failed"};
