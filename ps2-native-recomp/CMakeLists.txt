@@ -718,7 +718,7 @@ if(PS2_GENERATED)
         target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp host/settings.cpp host/updates.cpp host/stretch.cpp host/touch.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         # RetroAchievements (host/achievements.cpp): the official client library, third_party/rcheevos (MIT, v12.5.0)
-        option(PS2_RETROACHIEVEMENTS "RetroAchievements support in the window build" ON)
+        option(PS2_RETROACHIEVEMENTS "RetroAchievements support in the window build" OFF)
         if(PS2_RETROACHIEVEMENTS AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/rcheevos/src/rc_client.c")
             enable_language(C)
             file(GLOB rcheevos_sources CONFIGURE_DEPENDS
