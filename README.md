@@ -100,7 +100,7 @@ source and build again with your disc.
 The title screen shows the version you are running in its top left corner: the release (for example `v0.1.8`), or `dev` and the
 commit for a build between releases.
 
-## Achievements
+## Achievements (Dev-Build Only)
 
 RetroAchievements works in softcore mode (Linux build; save states, cheats and speed-up stay usable). To sign in, make
 `userdata/retroachievements.ini` with your account:
