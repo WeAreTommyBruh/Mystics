@@ -1592,8 +1592,13 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
                 mode(s, 4u, 2u) == 3u && mode(s, 12u, 8u) == 0x44u && mode(s, 24u, 4u) == 0u;
             let exclude = layered_surface || piece_2d || !zte || mode(s, 8u, 2u) == 1u;
             let screen_effect = piece_2d && rendered_source && has(s, F_ABE) && !write_z;
+            // A glow in the world: added on (Cs * As + Cd), placed in 3D (STQ, not screen coordinates) and writing no depth, as the
+            // light around Nohl's crystal is (two 3D sprites). It counted as a 2D piece and was marked where it brightened the
+            // picture, so the lighting skipped a disc there and the ground around it was shaded: a visible halo. The surface under it
+            // keeps its own depth and mark.
+            let world_glow = has(s, F_ABE) && !write_z && !has(s, F_FST) && mode(s, 12u, 8u) == 0x48u;
             // A colour-only draw can cover the layer without supplying a new depth.
-            if ((exclude || write_z) && !screen_effect && !(unchanged && !write_z)) {
+            if ((exclude || write_z) && !screen_effect && !world_glow && !(unchanged && !write_z)) {
                 // Skip the atomic write when this sample already has the desired mark.
                 let i = fl.word * SCALE * SCALE + k;
                 let bit = 1u << (i & 31u);
