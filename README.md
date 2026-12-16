@@ -2,8 +2,6 @@
   <img src="docs/banner.png" alt="Mystics" width="640">
 </p>
 
-<h1 align="center">Mystics</h1>
-
 <p align="center">
   A fan-made PC port of <b>Legaia 2: Duel Saga</b> (PS2), made by turning the game's code into C++.
 </p>
