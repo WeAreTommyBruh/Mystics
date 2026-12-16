@@ -22,6 +22,9 @@
 #ifdef PS2_PROFILE
 #include "profile.hpp"
 #endif
+#ifdef PS2_RETROACHIEVEMENTS
+#include "achievements.hpp"
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -1081,5 +1084,8 @@ int main(int argc, char **argv) {
         log_machine();
         return run_threads_headless(emulate);
     }
+#ifdef PS2_RETROACHIEVEMENTS
+    if (achievements::start_offline()) ps2::g_options.on_vblank = [] { achievements::offline_frame(); };  // tests: PS2_RA_SET
+#endif
     return emulate();
 }

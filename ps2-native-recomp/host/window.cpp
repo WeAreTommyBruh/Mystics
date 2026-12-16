@@ -3,6 +3,9 @@
 #include "stick_map.hpp"
 #ifndef __ANDROID__
 #include "updates.hpp"
+#ifdef PS2_RETROACHIEVEMENTS
+#include "achievements.hpp"
+#endif
 #include <future>
 #endif
 
@@ -1402,6 +1405,21 @@ void poll_save_note() {
     if (changed) menu_paint(false);
 }
 
+// RetroAchievements (host/achievements.hpp): its notes (unlocks, sign-in) one at a time, each for 5 s, never over a menu or another note
+void poll_achievements() {
+#ifdef PS2_RETROACHIEVEMENTS
+    achievements::idle();
+    if (any_menu_open() || (!g_note_text.empty() && SDL_GetTicks() < g_note_until)) return;
+    std::string text;
+    if (!achievements::next_note(text)) return;
+    g_note_text = text;
+    g_save_note = false;
+    g_start_note = false;
+    g_note_until = SDL_GetTicks() + 5000;
+    menu_paint(false);
+#endif
+}
+
 void poll_updates() {
     if (!g_update_check.valid() || g_update_check.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const auto result = g_update_check.get();
@@ -1797,7 +1815,7 @@ constexpr double kTitleNameRight = 628.0, kTitleNameTop = 129.0;
 // The version the title shows in its top left corner, over the sky (the logo starts about line 20): the release tag and commit
 // build.sh writes into standalone.ini (source_tag, source_commit, the ones the update check compares), "v0.1.9" for a release and
 // "dev 1a2b3c4" for a build between them; empty (nothing shown) when the file names neither.
-constexpr double kTitleVersionLeft = 12.0, kTitleVersionTop = 2.0;
+constexpr double kTitleVersionLeft = 20.0, kTitleVersionTop = 2.0;
 std::string title_version() {
     const pcsettings::Standalone &st = pcsettings::standalone();
     if (!st.source_tag.empty()) return st.source_tag;
@@ -1941,7 +1959,9 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     if (make(kTitleName, name, kTitleNameRight, kTitleNameTop, ox, oy)) title_put(name, ox, oy, w, h, out);
     static const std::string version_text = title_version();
     if (!version_text.empty() && make(version_text, version, 0.0, kTitleVersionTop, ox, oy)) {
-        ox = static_cast<int>(std::lround(to_x(kTitleVersionLeft))) - version.x;  // left-aligned
+        // left-aligned at the picture's own left edge: not drawn in with the game's 4:3 art (squeeze), so in widescreen it sits in
+        // the corner of the screen rather than above the logo
+        ox = static_cast<int>(std::lround(pic_x + kTitleVersionLeft * pic_w / 640.0)) - version.x;
         title_put(version, ox, oy, w, h, out);
     }
 #ifndef __ANDROID__
@@ -3545,6 +3565,7 @@ void poll() {
     poll_updates();
 #endif
     poll_save_note();
+    poll_achievements();
     SDL_Event e;
     while (timed_poll_event(e)) {
         window_stage("handling a window event");
@@ -4077,6 +4098,9 @@ void on_vblank() {
     show_speed();
     poll();
     present();
+#ifdef PS2_RETROACHIEVEMENTS
+    achievements::frame();
+#endif
     pace();
     if (frame_log().file) frame_log().frame(0.0, 0.0, queued_ms());
 }
@@ -4421,6 +4445,9 @@ bool open_window(bool fullscreen) {
     g_notice_text = kStartNotice;
 #ifndef __ANDROID__
     if (pcsettings::player_mode()) check_for_updates();
+#ifdef PS2_RETROACHIEVEMENTS
+    if (pcsettings::player_mode()) achievements::start(pcsettings::standalone().user_dir, ps2::g_options.disc_path);
+#endif
 #endif
     if (pcsettings::current().renderer_fell_back) {  // settings.cpp check_renderer_start
         g_note_text = "The last start crashed with the chosen renderer: now Vulkan | F1, Settings: Performance";
@@ -4568,6 +4595,9 @@ int run_window(const std::function<int()> &emulate) {
             ps2::post_keep_depth();  // the depth effects of the next picture shown need this frame's depth
         }
         const auto t1 = WaitLog::Clock::now();
+#ifdef PS2_RETROACHIEVEMENTS
+        achievements::frame();
+#endif
         pace();
         hold_for_menu();
         if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a frame of the emulation thread that took long, and what it waited for (docs/hitches.md)

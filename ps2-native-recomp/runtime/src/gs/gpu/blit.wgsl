@@ -394,7 +394,7 @@ fn lighting_slope(low: f32, center: f32, high: f32, depth_step: f32) -> f32 {
     let one_sided = select(a, b, abs(b) < abs(a));
     let tolerance = max(0.012, 3.0 * depth_step);
     let agreement = 1.0 - smoothstep(tolerance, 3.0 * tolerance, abs(a - b));
-    let confidence = 1.0 - smoothstep(0.04, 0.10, abs(one_sided));
+    let confidence = 1.0 - smoothstep(0.025, 0.06, abs(one_sided));  // steep: a silhouette, not a slope
     return mix(one_sided, 0.5 * (a + b), agreement) * confidence;
 }
 
@@ -424,7 +424,10 @@ fn directional_lighting(uv: vec2<f32>) -> f32 {
     // battle clouds sit at log depth about -15 (a step of 0.0028) and showed as grey patches in the sky, while the scene itself is
     // nearer than about -13 (Hunter's Wood's far edge -11.4, a step of 0.0002).
     let stability = 1.0 - smoothstep(0.0008, 0.002, depth_step);
-    return 1.0 + 0.43 * stability * (diffuse - light.z);
+    // The game's textures are already shaded: a face turned from this light is darkened half as much as a lit one is brightened, else
+    // the stump sides and ledges showed as dark outlines (Hunter's Wood, 2026-12-16).
+    let shade = diffuse - light.z;
+    return 1.0 + 0.43 * stability * select(shade, 0.5 * shade, shade < 0.0);
 }
 
 // Ambient occlusion: a pixel is in a crease when the two neighbours on opposite sides of it are, on average, nearer than it is
@@ -455,7 +458,9 @@ fn ambient(uv: vec2<f32>) -> f32 {
             if (depth_masked(da) || depth_masked(db)) { continue; }
             let crease = (da + db) * 0.5 - dc - stairs;  // > 0: the pair stands in front of this pixel
             let near = max(da, db) - dc;
-            occlusion += smoothstep(0.002, 0.02, crease) * (1.0 - smoothstep(0.02, 0.05, near));
+            // a crease must be clearly deeper than the low plants and ground detail the forests lay a little above the ground: shallower bumps
+            // left dark blotches over open ground (Hunter's Wood, 2026-12-16)
+            occlusion += smoothstep(0.005, 0.03, crease) * (1.0 - smoothstep(0.02, 0.05, near));
         }
     }
     return 1.0 - 0.55 * clamp(occlusion / 12.0, 0.0, 1.0);

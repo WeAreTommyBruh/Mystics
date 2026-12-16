@@ -100,6 +100,20 @@ source and build again with your disc.
 The title screen shows the version you are running in its top left corner: the release (for example `v0.1.8`), or `dev` and the
 commit for a build between releases.
 
+## Achievements
+
+RetroAchievements works in softcore mode (Linux build; save states, cheats and speed-up stay usable). To sign in, make
+`userdata/retroachievements.ini` with your account:
+
+```
+username = your_name
+password = your_password
+```
+
+After the first sign-in the password is replaced by a sign-in token in that file. Unlocks show as notes over the game. Without
+the file nothing is sent. The game must be started from the ISO file. As on RetroAchievements anywhere, an achievement whose goal a
+loaded save already meets does not unlock until it happens again.
+
 ## Saves
 
 The memory card is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Each of the 12 save slots is also kept
