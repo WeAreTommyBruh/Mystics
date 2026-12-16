@@ -62,6 +62,7 @@ constexpr std::uint32_t kPageBytes = 528, kPages = 0x4000, kBlockPages = 16;
 constexpr std::size_t kCardBytes = static_cast<std::size_t>(kPageBytes) * kPages;
 
 struct Card {
+    int slot = 1;  // 1 or 2, as the game's card slots are numbered
     bool present = false;
     bool looked = false;  // the card file was looked at (once per run: a game resets the IOP several times while it boots)
     std::string file;     // the file this run reads and writes: the one given with --memcard, or the fresh card beside it
@@ -82,10 +83,11 @@ struct Card {
 };
 // A copy of Card::file for other threads (card_activity: the window's "Saving to" note), set where Card::file is
 std::mutex g_shown_file_lock;
-std::string g_shown_file;
-void show_file(const std::string &file) {
+std::string g_shown_file[2];
+std::atomic<int> g_shown_slot{0};  // the card the game wrote to last (0 or 1): the one the note names
+void show_file(int index, const std::string &file) {
     std::lock_guard<std::mutex> hold(g_shown_file_lock);
-    g_shown_file = file;
+    g_shown_file[index] = file;
 }
 
 std::uint32_t g_send3[16];
@@ -97,7 +99,7 @@ Pad g_pads[2];
 // which ports the host has a controller in; kept out of save states so loading one does not unplug a pad
 bool g_plugged[2] = {true, false};
 Feel g_feel[2];
-Card g_card;
+Card g_cards[2];  // slot 1 (sio2 port 2) and slot 2 (port 3)
 Dma g_dma[2];
 
 void no_device() { g_stat |= 0xC000u | (0x10000u << (g_index & 15u)); }
@@ -309,6 +311,68 @@ void page_ecc(const std::uint8_t *data, std::uint8_t *spare) {
     std::memset(spare + 12, 0, 4);
 }
 
+// A formatted, empty 8 MB card, as scripts/mcformat.py make_card writes it (its sources: [mymc] ps2mc.format, [mcman] mcman_format2):
+// the superblock in page 0, the indirect FAT in cluster 8, the FAT in clusters 9 to 40, the root directory ("." and "..") in
+// cluster 41; every other page erased. A new card file starts as this, so a game can save to it at once without formatting it.
+void blank_card(std::vector<std::uint8_t> &card) {
+    constexpr std::uint32_t kPage = 512, kCluster = 1024, kPerCluster = 256, kFirstIfc = 8, kFatClusters = 32, kAllocOffset = 41;
+    constexpr std::uint32_t kAllocEnd = 8135, kBackup1 = 1023, kBackup2 = 1022, kClusters = 8192;
+    std::vector<std::uint8_t> data(static_cast<std::size_t>(kPages) * kPage, 0);
+    std::vector<bool> used(kPages, false);
+    const auto put32 = [&](std::size_t at, std::uint32_t v) { for (int i = 0; i < 4; ++i) data[at + i] = static_cast<std::uint8_t>(v >> (8 * i)); };
+    const auto mark = [&](std::uint32_t cluster) { used[cluster * 2] = used[cluster * 2 + 1] = true; };
+    // indirect FAT: the FAT's clusters, then 0xFFFFFFFF
+    for (std::uint32_t i = 0; i < kPerCluster; ++i) put32(kFirstIfc * kCluster + i * 4, i < kFatClusters ? kFirstIfc + 1 + i : 0xFFFFFFFFu);
+    mark(kFirstIfc);
+    // FAT: entry 0 (the root) in use and its chain's end, free up to the end of the space for files, in use after it
+    for (std::uint32_t e = 0; e < kFatClusters * kPerCluster; ++e)
+        put32((kFirstIfc + 1) * kCluster + e * 4, e == 0 || e >= kAllocEnd ? 0xFFFFFFFFu : 0x7FFFFFFFu);
+    for (std::uint32_t n = 0; n < kFatClusters; ++n) mark(kFirstIfc + 1 + n);
+    // the root directory's "." and "..", dated now on the console's clock (Japan time)
+    std::uint8_t when[8] = {};
+    {
+        const std::time_t t = std::time(nullptr) + 9 * 3600;
+        std::tm tm{};
+#ifdef _WIN32
+        gmtime_s(&tm, &t);
+#else
+        gmtime_r(&t, &tm);
+#endif
+        const int year = tm.tm_year + 1900;
+        const std::uint8_t b[8] = {0, static_cast<std::uint8_t>(tm.tm_sec), static_cast<std::uint8_t>(tm.tm_min), static_cast<std::uint8_t>(tm.tm_hour),
+                                   static_cast<std::uint8_t>(tm.tm_mday), static_cast<std::uint8_t>(tm.tm_mon + 1), static_cast<std::uint8_t>(year), static_cast<std::uint8_t>(year >> 8)};
+        std::memcpy(when, b, 8);
+    }
+    const auto dirent = [&](std::size_t at, std::uint16_t mode, std::uint32_t length, const char *name) {
+        data[at] = static_cast<std::uint8_t>(mode), data[at + 1] = static_cast<std::uint8_t>(mode >> 8);
+        put32(at + 4, length);
+        std::memcpy(&data[at + 8], when, 8);   // created
+        std::memcpy(&data[at + 24], when, 8);  // modified (cluster 0 and parent entry 0 between them)
+        std::memcpy(&data[at + 64], name, std::strlen(name));
+    };
+    dirent(kAllocOffset * kCluster, 0x8427, 2, ".");
+    dirent(kAllocOffset * kCluster + 512, 0xA426, 0, "..");
+    mark(kAllocOffset);
+    // the superblock
+    std::memcpy(&data[0], "Sony PS2 Memory Card Format ", 28);
+    std::memcpy(&data[28], "1.2.0.0", 7);
+    const std::uint16_t shorts[4] = {static_cast<std::uint16_t>(kPage), 2, kBlockPages, 0xFF00};
+    for (int i = 0; i < 4; ++i) data[40 + i * 2] = static_cast<std::uint8_t>(shorts[i]), data[41 + i * 2] = static_cast<std::uint8_t>(shorts[i] >> 8);
+    const std::uint32_t longs[6] = {kClusters, kAllocOffset, kAllocEnd, 0, kBackup1, kBackup2};
+    for (int i = 0; i < 6; ++i) put32(48 + i * 4, longs[i]);
+    put32(80, kFirstIfc);                                         // the indirect FAT's cluster list: one, then 0
+    for (int i = 0; i < 32; ++i) put32(208 + i * 4, 0xFFFFFFFFu);  // no bad blocks
+    data[336] = 2, data[337] = 0x2B;                               // a PS2 card; its flags
+    used[0] = true;
+    card.assign(kCardBytes, 0xFF);
+    for (std::uint32_t page = 0; page < kPages; ++page) {
+        if (!used[page]) continue;
+        std::uint8_t *raw = card.data() + static_cast<std::size_t>(page) * kPageBytes;
+        std::memcpy(raw, &data[static_cast<std::size_t>(page) * kPage], kPage);
+        page_ecc(raw, raw + kPage);
+    }
+}
+
 // What is wrong with a card image, empty when nothing is. A game reaches the card through mcman, which writes the ECC of every page
 // it writes and checks it on every read; so on a whole card each page that is not erased (the last spare byte 0xFF, which mcman does
 // not check either) fits its ECC, and page 0 is erased (a new card) or the superblock of a formatted 8 MB card. A file that was cut
@@ -513,19 +577,21 @@ bool restore_backup(const std::string &named, bool empty, std::vector<std::uint8
 // cannot be used is left exactly as it is, and the run uses a fresh card beside it ("<name>.fresh.ps2", loaded if an earlier run
 // made it), so the game can still save. A second run with the same --memcard gets no card at all: two runs would each write their
 // own card over the other's saves.
-void load_card() {
-    Card &c = g_card;
+// Slot 2's card is "<slot 1's card>.slot2.ps2" beside it, made blank on its first run: the game formats it when it is first saved to.
+void load_card(int index) {
+    Card &c = g_cards[index];
     if (c.present || c.looked || g_options.memcard_path.empty()) return;
     std::lock_guard<std::mutex> hold(c.lock);
     c.looked = true;
-    const std::string &named = g_options.memcard_path;
+    c.slot = index + 1;
+    const std::string named = index == 0 ? g_options.memcard_path : beside(g_options.memcard_path, "slot2");
     const std::string fresh = beside(named, "fresh");
     bool busy = false;
     std::string why;
     if (!c.owner.take(named + ".lock", busy, why)) {
         if (busy) {
             std::fprintf(stderr, "[mc] warning: another copy of the game is running with the memory card %s.\n", named.c_str());
-            std::fprintf(stderr, "[mc]          Two runs would write their saves over each other's, so this run has no card in slot 1.\n");
+            std::fprintf(stderr, "[mc]          Two runs would write their saves over each other's, so this run has no card in slot %d.\n", c.slot);
             return;
         }
         std::fprintf(stderr, "[mc] note: cannot make the lock file %s.lock (%s); the card is used without it.\n", named.c_str(), why.c_str());
@@ -558,7 +624,7 @@ void load_card() {
         c.file = fresh;
         got = read_card_file(fresh, data, why);
         if (got == CardFile::unusable || got == CardFile::damaged) {
-            std::fprintf(stderr, "[mc] warning: %s cannot be used either: %s. No card is in slot 1; nothing is written.\n", fresh.c_str(), why.c_str());
+            std::fprintf(stderr, "[mc] warning: %s cannot be used either: %s. No card is in slot %d; nothing is written.\n", fresh.c_str(), why.c_str(), c.slot);
             return;
         }
     } else if (exists(fresh)) {
@@ -570,14 +636,14 @@ void load_card() {
         std::fprintf(stderr, "[mc] note: %s holds the card as it was when the program crashed on an earlier run; %s is the last card written normally.\n",
                      c.crash_file.c_str(), c.file.c_str());
     if (got == CardFile::good) c.data.swap(data);
-    else c.data.assign(kCardBytes, 0xFF);
+    else blank_card(c.data), c.dirty = true;  // a new card, formatted and empty; written to its file shortly
     c.present = true;
-    show_file(c.file);
-    std::fprintf(stderr, "[mc] card in slot 1: %s%s\n", c.file.c_str(), got == CardFile::good ? "" : " (new, unformatted)");
+    show_file(index, c.file);
+    std::fprintf(stderr, "[mc] card in slot %d: %s%s\n", c.slot, c.file.c_str(), got == CardFile::good ? "" : " (new, blank)");
 }
 
-void memory_card(std::size_t at, std::uint32_t out_size) {
-    Card &c = g_card;
+void memory_card(int index, std::size_t at, std::uint32_t out_size) {
+    Card &c = g_cards[index];
     std::lock_guard<std::mutex> hold(c.lock);
     const std::vector<std::uint8_t> in(g_in.begin(), g_in.end());
     if (!c.present || in.size() < 2 || in[0] != 0x81) {
@@ -633,6 +699,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
         for (std::size_t i = 0; i < len && 3 + i < in.size() && c.address < kCardBytes; ++i) c.data[c.address++] = in[3 + i];
         c.dirty = true;
         c.quiet = 0;
+        g_shown_slot.store(index, std::memory_order_relaxed);
         // the answer is 2B, the terminator, the filler, and the terminator again as the last byte (ps2tek; mcman only looks at the last)
         ack(2);
         put(n - 2, 0x00);
@@ -678,7 +745,7 @@ void process() {
     for (std::uint32_t i = 0; i < out_size; ++i) g_out.push_back(0xFF);
     if (g_index == 0) g_stat = 0x1100u;
     const std::uint32_t device = g_ctrl2[port];
-    if (port == 2) memory_card(at, out_size);
+    if (port >= 2) memory_card(port - 2, at, out_size);
     else if (device == 0x5FFFFu || device == 0x00030064u || port >= 2) no_device();
     else controller(port, at, out_size);
     g_in.clear();
@@ -733,7 +800,8 @@ void reset() {
         f.rumble.store(0);
     }
     g_dma[0] = g_dma[1] = Dma{};
-    load_card();
+    load_card(0);
+    load_card(1);
 }
 
 namespace {
@@ -788,8 +856,7 @@ void test_hook(Card &c) {
 // Writes the card file if the game changed the card since the last write. In a hurry (Ctrl+C, the console or terminal closing)
 // the card lock is waited for only a moment; a card command that still holds it is in the middle of changing a page, so then
 // the file is not written at all and keeps the last whole card.
-void write_card(bool hurry) {
-    Card &c = g_card;
+void write_card(Card &c, bool hurry) {
     if (!c.present || !c.dirty || c.file.empty()) return;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (!hurry) hold.lock();
@@ -816,10 +883,11 @@ void write_card(bool hurry) {
 }
 
 void card_activity(std::string &file, bool &unsaved, std::uint64_t &files_written) {
-    const Card &c = g_card;
+    const int index = g_shown_slot.load(std::memory_order_relaxed);
+    const Card &c = g_cards[index];
     {
         std::lock_guard<std::mutex> hold(g_shown_file_lock);
-        file = c.present ? g_shown_file : std::string();
+        file = c.present ? g_shown_file[index] : std::string();
     }
     unsaved = c.present && c.dirty.load(std::memory_order_acquire);
     files_written = c.files_written.load(std::memory_order_acquire);
@@ -827,23 +895,24 @@ void card_activity(std::string &file, bool &unsaved, std::uint64_t &files_writte
 
 // every frame: the file is written 50 frames after the card was last changed (a game writes it in many small steps)
 void flush_cards() {
-    Card &c = g_card;
-    test_hook(c);
-    if (!c.dirty || c.quiet.fetch_add(1) + 1 < 50) return;
-    write_card(false);
+    test_hook(g_cards[0]);
+    for (Card &c : g_cards)
+        if (c.dirty && c.quiet.fetch_add(1) + 1 >= 50) write_card(c, false);
 }
 
 // the end of the run (the window was closed, the frame limit was reached, the game stopped, Ctrl+C): the card file is written now
 // if the card changed after the last write
 void flush_cards_now(bool hurry) {
-    write_card(hurry);
-    Card &c = g_card;
+  for (Card &c : g_cards) {
+    write_card(c, hurry);
+    if (!c.present) continue;
     const std::uint64_t used = c.reads + c.writes + c.erases;
     if (!hurry && used != c.reported) {  // what the game did with the card, so a log tells at a glance whether it ever saved
         c.reported = used;
-        std::fprintf(stderr, "[mc] card use so far: %llu page reads, %llu page writes, %llu block erases\n", static_cast<unsigned long long>(c.reads),
+        std::fprintf(stderr, "[mc] slot %d card use so far: %llu page reads, %llu page writes, %llu block erases\n", c.slot, static_cast<unsigned long long>(c.reads),
                      static_cast<unsigned long long>(c.writes), static_cast<unsigned long long>(c.erases));
     }
+  }
 }
 
 // After a crash. The card file is written 50 frames (under a second) after the game's last card write, so a card that changed
@@ -853,8 +922,7 @@ void flush_cards_now(bool hurry) {
 // middle of a page), and nothing is written without it. Nothing is printed here (the crashed thread may hold the lock of stderr):
 // returns 0 when the card had not changed, 1 when the copy was written (`where` is its name), 2 when the card was busy, 3 when
 // the copy could not be written.
-int save_card_after_crash(const char **where) {
-    Card &c = g_card;
+int save_one_after_crash(Card &c, const char **where) {
     if (!c.present || !c.dirty || c.crash_file.empty()) return 0;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     for (int i = 0; i < 100 && !hold.try_lock(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -863,11 +931,17 @@ int save_card_after_crash(const char **where) {
     if (where) *where = c.crash_file.c_str();
     return 1;
 }
+// both cards; the answer (and `where`) is slot 1's unless only slot 2's changed
+int save_card_after_crash(const char **where) {
+    const int first = save_one_after_crash(g_cards[0], where);
+    const int second = save_one_after_crash(g_cards[1], first == 0 ? where : nullptr);
+    return first != 0 ? first : second;
+}
 
 // A copy of the card as the game sees it now: the file is written 50 frames after a change, so it can be behind. With wait false the
 // card is given up after a moment when a card command holds it (the report of a hanging game must not hang too).
 bool card_image(std::vector<std::uint8_t> &out, bool wait) {
-    Card &c = g_card;
+    Card &c = g_cards[0];  // slot 1's (the save slot files and reports)
     if (!c.present) return false;
     std::unique_lock<std::mutex> hold(c.lock, std::defer_lock);
     if (wait) hold.lock();
@@ -974,8 +1048,8 @@ void state(ps2::state::Stream &s) {
         }
     }
     s.pod(g_dma);
-    s.size(g_card.address);
-    s.pod(g_card.term);
+    s.size(g_cards[0].address);  // (slot 2's place and terminator are left out: older states keep loading; between commands they do not matter)
+    s.pod(g_cards[0].term);
 }
 
 }
