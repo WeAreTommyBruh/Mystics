@@ -79,6 +79,7 @@ struct Settings {
     bool ssaa = false;       // supersampling: raise the inner resolution by one step, up to 4x
     bool no_random_encounters = false;
     bool always_escape = false;
+    bool skip_arts = false;     // Gameplay > Skip Arts: hold L3 / Tab in battle and story scenes to fast-forward them (window.cpp skip_scene)
     bool rainbow_lang = false;  // Gameplay > Rainbow Lang (standalone.ini rainbow_palettes, ps2::set_rainbow)
     int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle
     int party_size = 3;              // Gameplay > Party size: 1 to 3 members in a battle (ps2::set_party_size, GAME_PATCHES G13)

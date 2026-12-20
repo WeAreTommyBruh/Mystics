@@ -20,6 +20,9 @@ struct Row {
 
 // The player walks about on the field (not on the title, in a battle, a menu or a scene): the only time the menu opens
 bool on_field();
+// A battle or a story scene is running: the field is not walking about, or it takes no buttons, and no field menu or title is up
+// (Skip Arts, window.cpp skip_scene)
+bool scene_playing();
 
 // The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.
 std::vector<Row> rows();

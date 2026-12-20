@@ -1273,6 +1273,16 @@ void note_speedup_gap() {
     g_speedup_gap.store(static_cast<std::uint64_t>(static_cast<double>(SDL_GetPerformanceFrequency()) / hz), std::memory_order_relaxed);
 }
 
+// Skip Arts (Settings > Gameplay): while L3 (the pad's, or the keys keys.ini gives L3: X) is held in a battle or a story scene, the game runs kSkipSpeed times as fast, its
+// sound is dropped and a picture is shown once per screen refresh. The game's own code runs every frame as it always does, so
+// damage, healing, status, turn order, rewards and story flags are exactly those of a normal run, and letting go (or the scene
+// ending) is back to normal speed at once: nothing can be left half-skipped. Off (the default): L3 does nothing more.
+constexpr int kSkipSpeed = 16;
+std::atomic<bool> g_skip_held{false}, g_skipping{false};
+int current_speed() {
+    return g_skipping.load(std::memory_order_relaxed) ? kSkipSpeed : g_speedup.load(std::memory_order_relaxed);
+}
+
 void toggle_speedup() {
     const int speed = g_speedup.load(std::memory_order_relaxed) > 1 ? 1 : kSpeedup;
     note_speedup_gap();
@@ -1504,6 +1514,7 @@ void player_values(quickmenu::Values &v) {
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
+    v.skip_arts = s.skip_arts;
     v.rainbow_lang = s.rainbow_lang;
     v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
     v.party_size = s.party_size >= 3 ? "3 (all)" : s.party_size == 2 ? "2" : "1 (solo)";
@@ -1627,7 +1638,7 @@ void apply_interpolation() {
     const pcsettings::Settings &s = pcsettings::current();
     ps2::set_video_effects((s.ambient_occlusion ? 1u : 0u) | (s.depth_of_field ? 2u : 0u) | (s.real_time_lighting ? 4u : 0u));
 #ifdef PS2_GPU
-    const bool on = g_gpu_present && s.smooth_motion && s.vsync && g_speedup.load(std::memory_order_relaxed) <= 1;
+    const bool on = g_gpu_present && s.smooth_motion && s.vsync && current_speed() <= 1;
     if (g_gpu_present) ps2::gs::gpu::set_interpolation(on ? interpolation_steps() : 0);
 #endif
 }
@@ -1636,7 +1647,7 @@ void apply_interpolation() {
 // (tear-free without waiting for each refresh) where the driver offers it. With VSync off, speed-up prefers Immediate to Mailbox:
 // even a Mailbox acquire can hold up the game while the compositor returns a buffer.
 void apply_vsync() {
-    const bool fast = g_speedup.load(std::memory_order_relaxed) > 1;
+    const bool fast = current_speed() > 1;
     const bool on = pcsettings::current().vsync;
 #ifdef PS2_GPU
     if (g_gpu_present) ps2::gs::gpu::set_vsync(on, fast);
@@ -1740,6 +1751,9 @@ void player_command(quickmenu::Command c, int step) {
         }
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape,
                                   s.exp_multiplier_tenths);
+        break;
+    case Command::skip_arts:
+        s.skip_arts = !s.skip_arts;
         break;
     case Command::party_size:
         // Enter, a click or Right steps 3 -> 2 -> 1 -> 3 (the default is 3, so counting up from it did nothing); Left goes the other way
@@ -2343,7 +2357,7 @@ void menu_command_now(quickmenu::Command c, int step) {
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
-                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
+                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
         menu_paint();
@@ -2449,7 +2463,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
-    case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
+    case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::to_title:
         std::fprintf(stderr, "[menu] Return to title screen: the memory card is written, the game starts again\n");
@@ -2781,6 +2795,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         heading("Gameplay");
         toggle("Random battles", Command::random_encounters, !s.no_random_encounters, "Monsters attack as you walk.");
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
+        toggle("Skip Arts", Command::skip_arts, s.skip_arts, "Hold L3 (X key) to rush Arts and story scenes.");
         choice("EXP multiplier", Command::exp_multiplier, v.exp_multiplier, "Experience from each battle.");
         options("Party size", Command::party_size, {"3", "2", "1"}, s.party_size >= 3 ? 0 : s.party_size == 2 ? 1 : 2, "How many fight. From the next battle.");
         if (st.party_order_address)
@@ -2878,7 +2893,7 @@ void reset_game_page(gamemenu::Page page) {
         break;
     case P::keys: s.pad_map = pcsettings::default_pad_map(); break;
     case P::system:
-        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
+        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
         s.party_size = d.party_size, s.rainbow_lang = d.rainbow_lang;
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));
@@ -3568,8 +3583,42 @@ struct EventTimer {
     }
 };
 
+// Skip Arts: whether L3 is held now, and the speed it gives (window thread, every pass of poll())
+void update_skip() {
+    bool held = false;
+    if (pcsettings::player_mode() && pcsettings::current().skip_arts && !any_menu_open() && SDL_GetKeyboardFocus() == g_window) {
+        const Uint8 *keys = SDL_GetKeyboardState(nullptr);
+        for (int i : g_keys.inputs[keymap::L3])
+            if (i >= 0 && i < SDL_NUM_SCANCODES && keys[i]) held = true;
+        for (SDL_GameController *pad : g_pads)
+            if (pad && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) &&
+                !(SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER) && SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)))
+                held = true;  // (L1 + R1 + L3 is the free camera)
+    }
+    static const bool forced = !ps2::os::env("PS2_SKIP_HELD").empty();  // tests: L3 held all the time
+    if (forced && pcsettings::current().skip_arts && !any_menu_open()) held = true;
+    static const bool log = !ps2::os::env("PS2_SKIP_LOG").empty();
+    // the prompt: once each time a battle or a story scene begins, while the setting is on
+    static bool in_scene = false;
+    const bool scene = pcsettings::player_mode() && pcsettings::current().skip_arts && cheats::scene_playing();
+    if (scene && !in_scene && g_note_text.empty()) {
+        g_note_text = "Hold L3 to skip";
+        g_save_note = false;
+        g_note_until = SDL_GetTicks() + 2500;
+    }
+    in_scene = scene;
+    const bool skipping = held && scene;
+    if (skipping == g_skipping.load(std::memory_order_relaxed)) return;
+    if (skipping) note_speedup_gap();
+    g_skipping.store(skipping, std::memory_order_relaxed);
+    if (log) std::fprintf(stderr, "[skip] %s at frame %llu\n", skipping ? "on" : "off", static_cast<unsigned long long>(ps2::frames_run()));
+    apply_vsync();  // also the interpolation
+    if (g_pipe && current_speed() <= 1) g_pipe->flush();
+}
+
 void poll() {
     window_stage("window thread: starting a pass of poll()");
+    update_skip();
     if (!g_script.empty()) play_pad_script();
     ps2::quick_watchdog();
     take_key_card_answer();
@@ -3815,7 +3864,7 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
 bool shown_this_frame() {
     static std::uint64_t asked = ~0ull, next = 0;
     static bool answer = true;
-    if (g_speedup.load(std::memory_order_relaxed) <= 1) {
+    if (current_speed() <= 1) {
         asked = ~0ull;
         next = 0;
         return true;
@@ -3918,7 +3967,7 @@ std::uint64_t g_fast_next = 0;
 
 void pace() {
     if (no_limit()) return;
-    if (const int speed = g_speedup.load(std::memory_order_relaxed); speed > 1) {
+    if (const int speed = current_speed(); speed > 1) {
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const auto period = static_cast<std::uint64_t>(frequency / ((ps2::g_options.pal ? 50.0 : 60.0) * speed));
         const std::uint64_t now = SDL_GetPerformanceCounter();
@@ -3927,6 +3976,7 @@ void pace() {
         wait_until(g_fast_next);
         g_last = SDL_GetPerformanceCounter();
         if (g_audio) {
+            if (g_skipping.load(std::memory_order_relaxed)) { g_pipe->flush(); return; }  // Skip Arts: no sound while it rushes
             g_pipe->set_fast(true);  // the sound plays as fast as the game makes it, without a change of pitch
             g_pipe->frame(audio_seconds());  // how fast the game makes sound sets how fast it is played
             if (g_pipe->queued_ms() > 6.0 * kSteerMs) g_pipe->flush();  // the sound cannot keep up even played faster

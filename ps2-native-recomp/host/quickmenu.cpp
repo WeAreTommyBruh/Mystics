@@ -128,7 +128,7 @@ constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Co
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::real_time_lighting, Command::ambient_occlusion,
                                          Command::depth_of_field, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
-constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape,
+constexpr Command kGameplayCommands[] = {Command::random_encounters, Command::always_escape, Command::skip_arts,
                                          Command::exp_multiplier, Command::party_size, Command::solo_battles, Command::duo_battles, Command::lang_party, Command::rainbow_lang, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
@@ -268,6 +268,7 @@ std::pair<std::string, std::string> player_entry(Command c, const Values &v, boo
     case Command::look: return {"Screen filtering", v.look};
     case Command::random_encounters: return {"Random encounters", v.random_encounters ? "On" : "Off"};
     case Command::always_escape: return {"Always escape", v.always_escape ? "On" : "Off"};
+    case Command::skip_arts: return {"Skip Arts", v.skip_arts ? "On" : "Off"};
     case Command::exp_multiplier: return {"EXP multiplier", v.exp_multiplier};
     case Command::party_size: return {"Party size", v.party_size};
     case Command::solo_battles: return {"Solo battles (1 member)", v.solo_battles};
@@ -557,7 +558,7 @@ Command Menu::side() const {
     case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume: case Command::renderer:
     case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion:
     case Command::ambient_occlusion: case Command::depth_of_field: case Command::real_time_lighting:
-    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices: return c;
+    case Command::update_channel: case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices: return c;
     default: return Command::none;
     }
 }

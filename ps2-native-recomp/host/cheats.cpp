@@ -527,6 +527,16 @@ bool on_field() {
     return game_loaded() && read32(kFieldState) == kFieldWalking && (read32(kFieldFlags) & kFieldBusy) == 0 && !(title >= 100 && title <= 102);
 }
 
+bool scene_playing() {
+    if (!game_loaded()) return false;
+    const std::uint32_t title = read32(kTitleState);
+    if (title >= 100 && title <= 102) return false;
+    const std::uint32_t flags = read32(kFieldFlags);
+    if (flags & (0x4 | 0x8)) return false;  // the field menu (Circle sets 0x8)
+    // 0x1 / 0x2: a story script has the field (a new game's opening holds 0x103 until Lang walks at frame ~7560)
+    return read32(kFieldState) != kFieldWalking || (flags & (0x1 | 0x2 | 0x10 | 0x40 | 0x80)) != 0;
+}
+
 std::vector<Row> rows() {
     std::vector<Row> r(kRows);
     const bool loaded = game_loaded();
