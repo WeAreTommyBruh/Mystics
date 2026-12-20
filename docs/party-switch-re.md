@@ -120,3 +120,49 @@ consistent. **The model on screen is still Sharon's** and her Arts stay hers: th
 * Per-character resources loaded after setup (`0x21EE80` per id: voices/Arts) are missing for a reserve; an Art by a swapped-in member
   without a visual reload will use the wrong data or crash. Block Arts for a data-only swap.
 * Turn order and queued commands per round untraced; only one command round of one battle was tested.
+
+## Model swap, step 2 (2026-12-20): preload + exchange — partly working
+
+Code: `port/legaia2.toggles` (two toggles under halfword `0x10024`) and `runtime/src/system.cpp` namespace `party_switch`
+(`keep_reserve_hidden`, `swap_battle_place`, test hooks `PS2_PARTY_SWAP=frame:place` and `PS2_CALL=frame:addr:gp[:args]`).
+Nothing writes `0x10024` yet, so with no setting the game runs as before (toggles off, hooks idle).
+
+**Route.** A host-polled `0x125440` call does not work: run through `call_ee_later` it waits for the disc inside the nested call and
+never returns (`[ee] stuck in a game routine … 0x00125440 … pc 0x2CBA58`). Preload is used: while `0x10024` is 1, setup's party
+loop takes 4 places (`0x117DC0 slti 3→4`) and the sound-bank loop 4 (`0x117DD4 addiu 2→3`), so the list's 4th word (the first
+reserve; the touch, the debug fight and `fight()` already fill it from the order bytes) is loaded as unit 3. Only one reserve can be
+preloaded: `0x125440` takes party slots from counter `0x49F084` (gp-0x61EC) only while < 4, and enemies start at unit 4.
+
+**Hiding the reserve** (first frame of the round's party menu): party count `0x49F084` 4→3 (HUD boxes and command input then use
+three places, no box drawn over Lang); actor word `0x325240[3]` = 0 and unit 3 flags `+0x12D0` = `0x0401E000` (an empty slot; the
+host keeps both); actor `+0x28`/`+0x88` = 120000 (the model is drawn from another list whatever the flags, so it is moved off-stage).
+
+**Command-input signal.** `0x4A3C98` is NOT a command flag (setup writes it too; it stayed 1 through a whole crab battle). The battle's
+help-line pointer `0x4A43BC` (gp-0xEB4, rewritten each frame by `0x11A73C`) is: `0x42D280` "SELECT PARTY ACTION" at a round's start,
+`0x42D2A8` / `0x42DE18` / `0x42D348` during each member's input, 0 during actions. The switch is made only while it is `0x42D280`.
+
+**Exchange** (place p ↔ unit 3): swap the 0x1560 unit bytes (no pointers into the unit array; only `0x49F018` and one gp word point
+at units), set `+0x1444` back to the place's stat block, swap stat blocks p/3, actor words, list words and the order bytes
+`0x3FDC9C[p]/[3]`; the incoming actor takes the outgoing one's `+0x20..+0x2F`/`+0x80..+0x8F`, then unit 3 is hidden again.
+Unit `+0x1440` (0..4 at load; the game rewrites it) must travel with the unit: resetting it per place made the member's command
+input be skipped.
+
+**Results (headless, worktree build):**
+* Fresh Avalon (171) boss battle started like `cheats::fight` from a walking state with 0x10024=1: Maya loaded into unit 3 with her
+  model and stat block (`0x417738`), no freeze. Counter back to 3 removes her extra status box.
+* Gather Crab (13), switch Sharon→Maya at the first party menu: Maya's status box (1374/289) and **her model** at the command camera,
+  Sharon not on stage; battle won, results screen, back to walking (state 0xF). EXP to Lang/Kazan/Maya (+167 each), Sharon +0; HP/MP of
+  both kept; order bytes `00 01 02 03 04` afterwards.
+* Avalon boss, same switch: Maya gets her command (confirmation lists Lang/Maya/Kazan ATTACK), but in round 1 she is KO'd by Avalon
+  before her turn (HP 0 in the dump). Avalon then reached 0 HP, and the battle **hung** afterwards on Lang's camera (frames
+  22,000–24,000 unchanged, `0x4A43BC` = 0), so it never got to the results. A switch at round 2 hung the same way when the swapped place's turn came. Not resolved.
+
+**Not done / not verified:**
+* A swapped-in member's **Art** was not seen: she was KO'd before acting in the boss fight, and the crab died before her turn.
+  So it is still unknown whether her Arts and animations work. The hang above suggests something per-place or per-load-index is
+  still wrong for a switched unit once it acts or falls. Next step: `PS2_TRACK` the unit and the battle's action queue around
+  the hang, and compare with an unswitched KO.
+* Battle Speed 3x together with a switch: not run. Scripted/story battles: not run (a script that writes its own list puts -1 in
+  the 4th word, so nothing is preloaded and `swap_battle_place` refuses: by design, but untested).
+* Only the first reserve (order byte 3) can be switched in; the second reserve needs a second spare slot, which setup does not have.
+* No Settings row, menu or button yet. `0x10024` must be written by the host (e.g. `gameplay_flags` +0x10) once a setting exists.

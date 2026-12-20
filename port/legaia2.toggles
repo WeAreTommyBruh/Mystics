@@ -78,3 +78,7 @@
 # writes 1 at 0x10022 for two members or fewer and 1 at 0x10020 for one (ps2::set_party_size). Not 0x1001C: that is the freecam's (G7).
 002A4D44 2406FFFF 00010022 1
 002A4D40 2405FFFF 00010020 1
+# Party switch in battle (docs/party-switch-re.md): battle setup loads a fourth party place (slot 3, the first reserve in the list's
+# fourth word) and its sound bank, while the halfword 0x10024 is 1. The host keeps that unit hidden until a switch.
+00117DC0 2A220004 00010024 1
+00117DD4 24110003 00010024 1

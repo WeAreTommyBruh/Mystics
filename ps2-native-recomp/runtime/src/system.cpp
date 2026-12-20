@@ -235,8 +235,137 @@ void write_pokes() {
         if (frame == g_frames && address < kRamSize && bytes.size() <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes.data(), bytes.size());
 }
 
+// PS2_CALL=frame:hexaddr:hexgp[:hexarg,...][;...]: runs a routine of the game's once at that frame through call_ee_later (up to eight
+// argument registers). For trying out a call the host would make.
+void run_test_calls() {
+    struct Call { std::uint64_t frame; std::uint32_t address, gp; std::array<std::uint32_t, 8> args; };
+    static const std::vector<Call> calls = [] {
+        std::vector<Call> list;
+        const char *spec = std::getenv("PS2_CALL");
+        for (std::string rest = spec ? spec : ""; !rest.empty();) {
+            const std::size_t semi = rest.find(';');
+            std::string one = rest.substr(0, semi);
+            rest = semi == std::string::npos ? "" : rest.substr(semi + 1);
+            Call c{};
+            std::vector<std::string> parts;
+            for (std::size_t p; (p = one.find(':')) != std::string::npos; one = one.substr(p + 1)) parts.push_back(one.substr(0, p));
+            parts.push_back(one);
+            if (parts.size() < 3) continue;
+            c.frame = std::strtoull(parts[0].c_str(), nullptr, 10);
+            c.address = static_cast<std::uint32_t>(std::strtoul(parts[1].c_str(), nullptr, 16));
+            c.gp = static_cast<std::uint32_t>(std::strtoul(parts[2].c_str(), nullptr, 16));
+            if (parts.size() > 3) {
+                std::string a = parts[3];
+                for (int i = 0; i < 8 && !a.empty(); ++i) {
+                    const std::size_t comma = a.find(',');
+                    c.args[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(std::strtoul(a.substr(0, comma).c_str(), nullptr, 16));
+                    a = comma == std::string::npos ? "" : a.substr(comma + 1);
+                }
+            }
+            list.push_back(c);
+        }
+        return list;
+    }();
+    for (const Call &c : calls)
+        if (c.frame == g_frames) call_ee_later(c.address, c.gp, c.args);
+}
+
+// Legaia 2 in-battle party switch (docs/party-switch-re.md). With the halfword 0x10024 at 1, battle setup loads the first reserve
+// (the list's fourth word) into unit 3 (code toggles 0x117DC0 / 0x117DD4); keep_reserve_hidden puts the party count back to 3 once
+// setup is done so the HUD and turns use three places. swap_battle_place exchanges place `place` with unit 3: the unit bytes, the
+// actor pointer, the stat block (the results read block i and list[i]), the list words and where the two actors stand.
+namespace party_switch {
+constexpr std::uint32_t kUnits = 0x49F018, kUnitSize = 0x1560, kActors = 0x325240, kBlocks = 0x417528, kBlockSize = 0xB0;
+constexpr std::uint32_t kList = 0x314808, kOrder = 0x3FDC9C, kPartyCount = 0x49F084, kSwitch = 0x10024, kFieldState = 0x49E8A4;
+// The battle's current help line (gp-0xEB4, rewritten every frame): "SELECT PARTY ACTION" only while the round's party menu is up
+constexpr std::uint32_t kBanner = 0x4A43BC, kPartyMenuText = 0x42D280;
+constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000;
+constexpr std::uint32_t kReserve = 3;
+
+std::uint32_t rd(std::uint32_t a) { std::uint32_t v; std::memcpy(&v, PS2_RAM + a, 4); return v; }
+void wr(std::uint32_t a, std::uint32_t v) { std::memcpy(PS2_RAM + a, &v, 4); }
+void swap_bytes(std::uint32_t a, std::uint32_t b, std::uint32_t n) {
+    std::vector<std::uint8_t> t(PS2_RAM + a, PS2_RAM + a + n);
+    std::memmove(PS2_RAM + a, PS2_RAM + b, n);
+    std::memcpy(PS2_RAM + b, t.data(), n);
+}
+
+bool in_battle() { const std::uint32_t s = rd(kFieldState); return s == 0xA || s == 0xB; }
+bool party_menu_up() { return rd(kBanner) == kPartyMenuText; }
+
+// The reserve's unit is loaded and the count is 4 only between setup and the first command: put it back to 3 (once per battle).
+// The hidden unit's actor pointer, kept here while its word in kActors is 0 (the battle skips a place whose actor is 0)
+std::uint32_t g_reserve_actor = 0, g_reserve_flags = 0;
+std::uint32_t reserve_unit() { return (rd(kUnits) & 0x1FFFFFFu) + kReserve * kUnitSize; }
+// Unit 3 looks like an empty place to the battle (flags of a slot never loaded, no actor) while it waits in the reserve
+// An actor (0x325240 word, unit +0x12C0) stands at floats +0x20/+0x24/+0x28; +0x80.. holds its home spot. The model is drawn from
+// another list whatever the flags say, so the waiting member is moved far behind the stage.
+constexpr float kOffStage = 120000.0f;
+void put_off_stage(std::uint32_t actor) {
+    std::memcpy(PS2_RAM + actor + 0x28, &kOffStage, 4);
+    std::memcpy(PS2_RAM + actor + 0x88, &kOffStage, 4);
+}
+void hide_reserve() {
+    g_reserve_actor = rd(kActors + 4 * kReserve);
+    if (const std::uint32_t a = g_reserve_actor & 0x1FFFFFFu) put_off_stage(a);
+    g_reserve_flags = rd(reserve_unit() + kUnitFlags);
+    wr(kActors + 4 * kReserve, 0);
+    wr(reserve_unit() + kUnitFlags, kEmptyFlags);
+}
+void unhide_reserve() {
+    wr(kActors + 4 * kReserve, g_reserve_actor);
+    wr(reserve_unit() + kUnitFlags, g_reserve_flags);
+}
+void keep_reserve_hidden() {
+    if (!in_battle()) { g_reserve_actor = 0; return; }
+    if (rd(kSwitch) != 1) return;
+    if (rd(kPartyCount) == 4 && party_menu_up()) {
+        wr(kPartyCount, 3);
+        hide_reserve();
+    }
+}
+
+bool swap_battle_place(std::uint32_t place) {
+    if (place > 2 || !in_battle() || !party_menu_up()) return false;
+    const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
+    if (!units || !g_reserve_actor || static_cast<std::int32_t>(rd(kList + 4 * kReserve)) < 0) return false;
+    unhide_reserve();
+    const std::uint32_t ua = units + place * kUnitSize, ub = units + kReserve * kUnitSize;
+    const std::uint32_t aa = rd(kActors + 4 * place) & 0x1FFFFFFu, ab = rd(kActors + 4 * kReserve) & 0x1FFFFFFu;
+    swap_bytes(ua, ub, kUnitSize);
+    for (const std::uint32_t u : {ua, ub}) {  // the stat block stays with the place (+0x1440, the index its data was loaded under, goes with the unit)
+        const std::uint32_t slot = (u - units) / kUnitSize;
+        wr(u + kUnitBlock, kBlocks + slot * kBlockSize);
+    }
+    swap_bytes(kBlocks + place * kBlockSize, kBlocks + kReserve * kBlockSize, kBlockSize);
+    swap_bytes(kActors + 4 * place, kActors + 4 * kReserve, 4);
+    swap_bytes(kList + 4 * place, kList + 4 * kReserve, 4);
+    if (PS2_RAM[kOrder + place] == static_cast<std::uint8_t>(rd(kList + 4 * kReserve)) && PS2_RAM[kOrder + 3] == static_cast<std::uint8_t>(rd(kList + 4 * place)))
+        std::swap(PS2_RAM[kOrder + place], PS2_RAM[kOrder + 3]);  // the party order follows, so the field and the next battle keep the switch
+    std::memcpy(PS2_RAM + ab + 0x20, PS2_RAM + aa + 0x20, 0x10);  // the member coming in stands where the one going out stood
+    std::memcpy(PS2_RAM + ab + 0x80, PS2_RAM + aa + 0x80, 0x10);
+    hide_reserve();
+    std::fprintf(stderr, "[party] place %u: unit %u <-> reserve, list %d/%d\n", place, place, static_cast<std::int32_t>(rd(kList + 4 * place)),
+                 static_cast<std::int32_t>(rd(kList + 4 * kReserve)));
+    return true;
+}
+
+// PS2_PARTY_SWAP=frame:place (test hook): asked for at that frame, made at the next round's party menu
+void test_swap() {
+    static const char *spec = std::getenv("PS2_PARTY_SWAP");
+    static bool done = false;
+    if (!spec || done) return;
+    static const std::uint64_t frame = std::strtoull(spec, nullptr, 10);
+    static const char *colon = std::strchr(spec, ':');
+    if (g_frames >= frame && colon && swap_battle_place(static_cast<std::uint32_t>(std::atoi(colon + 1)))) done = true;
+}
+}  // namespace party_switch
+
 void write_ee_requests() {
     write_pokes();
+    run_test_calls();
+    party_switch::keep_reserve_hidden();
+    party_switch::test_swap();
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
     write_scene_party();
     for (const auto *list : {&g_ee_writes, &g_ee_kept})
