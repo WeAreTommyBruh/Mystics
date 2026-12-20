@@ -28,7 +28,8 @@ No game files are included here. You build the game yourself from your disc.
 
 ## How to install
 
-1. Download this project: the source zip from the latest release, or
+1. Download this project: `Mystics-<version>-Windows-x64.zip` or `Mystics-<version>-Linux-x64.tar.gz` from the
+   [latest release](https://github.com/WeAreTommyBruh/Mystics/releases), or
    `git clone https://github.com/WeAreTommyBruh/Mystics.git`
 2. Put your `.iso` in the `disc` folder.
 3. Run the build for your system (below). It takes about 10 to 30 minutes.
@@ -52,7 +53,7 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 
 Open the settings from **SETTINGS** on the title screen, or from **Settings** at the bottom of the game's own CONFIG page. While walking around the field, **F1** (or Select + Start on a controller) opens **Debug & cheats**, which has a Settings row too. Everything is saved between launches. **Esc** closes the game.
 
-*(dev build only)* means the feature is not in a release yet: build the newest source from `main` to get it.
+*(dev build only)* means the feature is not in a release yet: build the newest source from the `dev-build` branch to get it.
 
 ### Gameplay
 
@@ -95,7 +96,7 @@ When a newer version is out, the title screen shows **New update available** and
 keyboard). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
 source and build again with your disc.
 
-The title screen shows the version you are running in its top left corner: the release (for example `v0.1.8`), or `dev` and the
+The title screen shows the version you are running in its top left corner: the release (for example `v0.1.9`), or `dev` and the
 commit for a build between releases.
 
 ## Achievements (Dev-Build Only)
@@ -114,7 +115,8 @@ loaded save already meets does not unlock until it happens again.
 
 ## Saves
 
-The memory card is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Each of the 12 save slots is also kept
+The memory card in slot 1 is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Slot 2 has its own card,
+`userdata/saves/legaia2.slot2.ps2`, made blank (already formatted) the first time you start, so you can save to either slot. Each of the 12 save slots on the slot 1 card is also kept
 as a plain file in `userdata/saves/legaia2-slots/` (`slot_01.sav` to `slot_12.sav`). Edit one while the game is closed: the next
 start puts it on the card and fixes the save's checksum. `port/legaia2_save.py` imports saves from a `.ps2`, `.psu` or `.max` file and
 exports them to a `.psu` (uLaunchELF, real PS2) or into a PCSX2 card. While the game saves, a note at the top shows the card file
