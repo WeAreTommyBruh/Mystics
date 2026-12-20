@@ -21,7 +21,7 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape, skip_arts,
+    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape, skip_arts, battle_speed,
     exp_multiplier,
     party_size,    // how many members a battle takes (ps2::set_party_size, GAME_PATCHES G13)
     solo_battles,  // Party size 1 as a switch of its own (off: 3)
@@ -57,6 +57,7 @@ struct Values {
     std::string key_note;
     // the settings menu (player layout)
     bool random_encounters = true, always_escape = false, skip_arts = false, rainbow_lang = false;
+    std::string battle_speed = "1x";
     std::string exp_multiplier, party_size, solo_battles, duo_battles;
     // the names page: each character's name as the game has it, and the name being typed on the highlighted line
     std::vector<std::string> names;

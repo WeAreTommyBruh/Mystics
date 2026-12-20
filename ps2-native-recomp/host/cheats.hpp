@@ -23,6 +23,8 @@ bool on_field();
 // A battle or a story scene is running: the field is not walking about, or it takes no buttons, and no field menu or title is up
 // (Skip Arts, window.cpp skip_scene)
 bool scene_playing();
+// A battle is running (field state 0xA / 0xB) and the game is not waiting for the player's command or target (0x4A3C98 = 1 then)
+bool battle_action();
 
 // The page's lines as they are now (read from the game's RAM while the menu holds it), and the help line of the highlighted one.
 std::vector<Row> rows();

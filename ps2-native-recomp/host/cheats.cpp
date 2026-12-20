@@ -527,6 +527,12 @@ bool on_field() {
     return game_loaded() && read32(kFieldState) == kFieldWalking && (read32(kFieldFlags) & kFieldBusy) == 0 && !(title >= 100 && title <= 102);
 }
 
+bool battle_action() {
+    if (!game_loaded()) return false;
+    const std::uint32_t state = read32(kFieldState);
+    return (state == kFieldBattle || state == kFieldBattle + 1) && read32(0x4A3C98) == 0;
+}
+
 bool scene_playing() {
     if (!game_loaded()) return false;
     const std::uint32_t title = read32(kTitleState);

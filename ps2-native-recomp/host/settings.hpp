@@ -79,6 +79,7 @@ struct Settings {
     bool ssaa = false;       // supersampling: raise the inner resolution by one step, up to 4x
     bool no_random_encounters = false;
     bool always_escape = false;
+    int battle_speed = 1;       // Gameplay > Battle Speed: 1x, 2x or 3x during battles, 1x while the game waits for a command (window.cpp update_skip)
     bool skip_arts = false;     // Gameplay > Skip Arts: hold L3 / Tab in battle and story scenes to fast-forward them (window.cpp skip_scene)
     bool rainbow_lang = false;  // Gameplay > Rainbow Lang (standalone.ini rainbow_palettes, ps2::set_rainbow)
     int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle

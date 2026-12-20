@@ -1279,8 +1279,12 @@ void note_speedup_gap() {
 // ending) is back to normal speed at once: nothing can be left half-skipped. Off (the default): L3 does nothing more.
 constexpr int kSkipSpeed = 16;
 std::atomic<bool> g_skip_held{false}, g_skipping{false};
+// Battle Speed (Settings > Gameplay): 2 or 3 while a battle plays out, 1 elsewhere and while the game waits for a command or target,
+// so menus and inputs keep their own pace. Like Skip Arts it only runs the game's frames faster.
+std::atomic<int> g_battle_speed{1};
 int current_speed() {
-    return g_skipping.load(std::memory_order_relaxed) ? kSkipSpeed : g_speedup.load(std::memory_order_relaxed);
+    if (g_skipping.load(std::memory_order_relaxed)) return kSkipSpeed;
+    return std::max(g_speedup.load(std::memory_order_relaxed), g_battle_speed.load(std::memory_order_relaxed));
 }
 
 void toggle_speedup() {
@@ -1515,6 +1519,7 @@ void player_values(quickmenu::Values &v) {
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
     v.skip_arts = s.skip_arts;
+    v.battle_speed = std::to_string(s.battle_speed) + "x";
     v.rainbow_lang = s.rainbow_lang;
     v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
     v.party_size = s.party_size >= 3 ? "3 (all)" : s.party_size == 2 ? "2" : "1 (solo)";
@@ -1754,6 +1759,9 @@ void player_command(quickmenu::Command c, int step) {
         break;
     case Command::skip_arts:
         s.skip_arts = !s.skip_arts;
+        break;
+    case Command::battle_speed:
+        s.battle_speed = (s.battle_speed - 1 + (step < 0 ? 2 : 1)) % 3 + 1;  // 1 -> 2 -> 3 -> 1 (Left the other way)
         break;
     case Command::party_size:
         // Enter, a click or Right steps 3 -> 2 -> 1 -> 3 (the default is 3, so counting up from it did nothing); Left goes the other way
@@ -2357,7 +2365,7 @@ void menu_command_now(quickmenu::Command c, int step) {
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
-                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
+                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::battle_speed || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
         menu_paint();
@@ -2463,7 +2471,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
-    case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
+    case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::battle_speed: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::to_title:
         std::fprintf(stderr, "[menu] Return to title screen: the memory card is written, the game starts again\n");
@@ -2795,6 +2803,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         heading("Gameplay");
         toggle("Random battles", Command::random_encounters, !s.no_random_encounters, "Monsters attack as you walk.");
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
+        options("Battle Speed", Command::battle_speed, {"1x", "2x", "3x"}, s.battle_speed - 1, "Faster battles. Commands stay at 1x.");
         toggle("Skip Arts", Command::skip_arts, s.skip_arts, "Hold L3 (X key) to rush Arts and story scenes.");
         choice("EXP multiplier", Command::exp_multiplier, v.exp_multiplier, "Experience from each battle.");
         options("Party size", Command::party_size, {"3", "2", "1"}, s.party_size >= 3 ? 0 : s.party_size == 2 ? 1 : 2, "How many fight. From the next battle.");
@@ -2893,7 +2902,7 @@ void reset_game_page(gamemenu::Page page) {
         break;
     case P::keys: s.pad_map = pcsettings::default_pad_map(); break;
     case P::system:
-        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
+        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.battle_speed = d.battle_speed, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
         s.party_size = d.party_size, s.rainbow_lang = d.rainbow_lang;
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));
@@ -3608,10 +3617,19 @@ void update_skip() {
     }
     in_scene = scene;
     const bool skipping = held && scene;
-    if (skipping == g_skipping.load(std::memory_order_relaxed)) return;
-    if (skipping) note_speedup_gap();
+    static const char *forced_battle = std::getenv("PS2_BATTLE_SPEED");  // tests
+    const int wanted = forced_battle ? std::clamp(std::atoi(forced_battle), 1, 3) : pcsettings::current().battle_speed;
+    const int battle = pcsettings::player_mode() && wanted > 1 && !any_menu_open() && cheats::battle_action() ? wanted : 1;
+    if (skipping == g_skipping.load(std::memory_order_relaxed) && battle == g_battle_speed.load(std::memory_order_relaxed)) return;
+    const int before = current_speed();
+    if (log && skipping != g_skipping.load(std::memory_order_relaxed))
+        std::fprintf(stderr, "[skip] %s at frame %llu\n", skipping ? "on" : "off", static_cast<unsigned long long>(ps2::frames_run()));
     g_skipping.store(skipping, std::memory_order_relaxed);
-    if (log) std::fprintf(stderr, "[skip] %s at frame %llu\n", skipping ? "on" : "off", static_cast<unsigned long long>(ps2::frames_run()));
+    g_battle_speed.store(battle, std::memory_order_relaxed);
+    const int after = current_speed();
+    if (log) std::fprintf(stderr, "[speed] %dx at frame %llu\n", after, static_cast<unsigned long long>(ps2::frames_run()));
+    if (before == after) return;
+    if (after > 1) note_speedup_gap();
     apply_vsync();  // also the interpolation
     if (g_pipe && current_speed() <= 1) g_pipe->flush();
 }
