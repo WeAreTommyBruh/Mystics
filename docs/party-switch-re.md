@@ -185,10 +185,10 @@ retried because the hidden unit's flags are empty. Step 2's "never targeted" cam
 
 **Results (headless, worktree build, `claude-test-frames`):**
 * PASS. Switched-in member KO'd: Stiel (191) from `walk.state`, Sharon→Maya at place 1, enemy HP raised. Maya is hit and KO'd (unit
-  HP 0). The enemy is then set to 1 HP and dies. The battle reaches state 0xF and the next story scene. EXP: Vahn +1136, the other
-  active member +1136, Maya (KO'd) +0, Sharon (benched) +0.
-* PASS. Battle Speed 3x (`PS2_BATTLE_SPEED=3`) with the same switch: the battle ends (state 0xF). EXP +758 to Vahn, Maya and the
-  third member; Sharon +0.
+  HP 0). The enemy is then set to 1 HP and dies. The battle reaches state 0xF and the next story scene. EXP: Lang +1136, Kazan
+  +1136, Maya (KO'd) +0, Sharon (benched) +0.
+* PASS. Battle Speed 3x (`PS2_BATTLE_SPEED=3`) with the same switch: the battle ends (state 0xF). EXP +758 to Lang, Maya and
+  Kazan; Sharon +0.
 * PASS. Feature off: the story Avalon run from the quick state (`av.state` to frame 16110, Cross every 30 frames) gives an end dump
   **byte-identical** to the main checkout's dev-build `ps2run`. Same result earlier for a debug Avalon fight from `walk.state` to 27000.
 * PASS. Switch turned on mid-battle (after setup) on the same story run: no preload, `swap_battle_place` refuses, and the end dump
