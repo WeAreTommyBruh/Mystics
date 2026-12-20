@@ -276,7 +276,7 @@ void run_test_calls() {
 // actor pointer, the stat block (the results read block i and list[i]), the list words and where the two actors stand.
 namespace party_switch {
 constexpr std::uint32_t kUnits = 0x49F018, kUnitSize = 0x1560, kActors = 0x325240, kBlocks = 0x417528, kBlockSize = 0xB0;
-constexpr std::uint32_t kList = 0x314808, kOrder = 0x3FDC9C, kPartyCount = 0x49F084, kSwitch = 0x10024, kFieldState = 0x49E8A4;
+constexpr std::uint32_t kList = 0x314808, kListCopy = 0x40CD48, kOrder = 0x3FDC9C, kPartyCount = 0x49F084, kSwitch = 0x10024, kFieldState = 0x49E8A4;
 // The battle's current help line (gp-0xEB4, rewritten every frame): "SELECT PARTY ACTION" only while the round's party menu is up
 constexpr std::uint32_t kBanner = 0x4A43BC, kPartyMenuText = 0x42D280;
 constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000;
@@ -293,11 +293,11 @@ void swap_bytes(std::uint32_t a, std::uint32_t b, std::uint32_t n) {
 bool in_battle() { const std::uint32_t s = rd(kFieldState); return s == 0xA || s == 0xB; }
 bool party_menu_up() { return rd(kBanner) == kPartyMenuText; }
 
-// The reserve's unit is loaded and the count is 4 only between setup and the first command: put it back to 3 (once per battle).
-// The hidden unit's actor pointer, kept here while its word in kActors is 0 (the battle skips a place whose actor is 0)
-std::uint32_t g_reserve_actor = 0, g_reserve_flags = 0;
+// The reserve's unit is loaded and the count is 4 only between setup and the first party menu: put it back to 3 (once per battle).
+// The hidden unit's actor pointer and flags are kept in EE RAM next to the switch (kernel area the game does not use), so a save
+// state taken mid-battle keeps them: 0x10028 the actor, 0x1002C the flags.
+constexpr std::uint32_t kSavedActor = 0x10028, kSavedFlags = 0x1002C;
 std::uint32_t reserve_unit() { return (rd(kUnits) & 0x1FFFFFFu) + kReserve * kUnitSize; }
-// Unit 3 looks like an empty place to the battle (flags of a slot never loaded, no actor) while it waits in the reserve
 // An actor (0x325240 word, unit +0x12C0) stands at floats +0x20/+0x24/+0x28; +0x80.. holds its home spot. The model is drawn from
 // another list whatever the flags say, so the waiting member is moved far behind the stage.
 constexpr float kOffStage = 120000.0f;
@@ -305,19 +305,24 @@ void put_off_stage(std::uint32_t actor) {
     std::memcpy(PS2_RAM + actor + 0x28, &kOffStage, 4);
     std::memcpy(PS2_RAM + actor + 0x88, &kOffStage, 4);
 }
+// Unit 3 looks like an empty place to the battle (flags of a slot never loaded, no actor) while it waits in the reserve
 void hide_reserve() {
-    g_reserve_actor = rd(kActors + 4 * kReserve);
-    if (const std::uint32_t a = g_reserve_actor & 0x1FFFFFFu) put_off_stage(a);
-    g_reserve_flags = rd(reserve_unit() + kUnitFlags);
+    const std::uint32_t actor = rd(kActors + 4 * kReserve);
+    wr(kSavedActor, actor);
+    wr(kSavedFlags, rd(reserve_unit() + kUnitFlags));
+    if (const std::uint32_t a = actor & 0x1FFFFFFu) put_off_stage(a);
     wr(kActors + 4 * kReserve, 0);
     wr(reserve_unit() + kUnitFlags, kEmptyFlags);
 }
 void unhide_reserve() {
-    wr(kActors + 4 * kReserve, g_reserve_actor);
-    wr(reserve_unit() + kUnitFlags, g_reserve_flags);
+    wr(kActors + 4 * kReserve, rd(kSavedActor));
+    wr(reserve_unit() + kUnitFlags, rd(kSavedFlags));
 }
 void keep_reserve_hidden() {
-    if (!in_battle()) { g_reserve_actor = 0; return; }
+    if (!in_battle()) {
+        if (rd(kSavedActor)) wr(kSavedActor, 0);
+        return;
+    }
     if (rd(kSwitch) != 1) return;
     if (rd(kPartyCount) == 4 && party_menu_up()) {
         wr(kPartyCount, 3);
@@ -328,7 +333,7 @@ void keep_reserve_hidden() {
 bool swap_battle_place(std::uint32_t place) {
     if (place > 2 || !in_battle() || !party_menu_up()) return false;
     const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
-    if (!units || !g_reserve_actor || static_cast<std::int32_t>(rd(kList + 4 * kReserve)) < 0) return false;
+    if (!units || !rd(kSavedActor) || static_cast<std::int32_t>(rd(kList + 4 * kReserve)) < 0) return false;
     unhide_reserve();
     const std::uint32_t ua = units + place * kUnitSize, ub = units + kReserve * kUnitSize;
     const std::uint32_t aa = rd(kActors + 4 * place) & 0x1FFFFFFu, ab = rd(kActors + 4 * kReserve) & 0x1FFFFFFu;
@@ -340,6 +345,7 @@ bool swap_battle_place(std::uint32_t place) {
     swap_bytes(kBlocks + place * kBlockSize, kBlocks + kReserve * kBlockSize, kBlockSize);
     swap_bytes(kActors + 4 * place, kActors + 4 * kReserve, 4);
     swap_bytes(kList + 4 * place, kList + 4 * kReserve, 4);
+    swap_bytes(kListCopy + 4 * place, kListCopy + 4 * kReserve, 4);  // the battle's own copy of the list
     if (PS2_RAM[kOrder + place] == static_cast<std::uint8_t>(rd(kList + 4 * kReserve)) && PS2_RAM[kOrder + 3] == static_cast<std::uint8_t>(rd(kList + 4 * place)))
         std::swap(PS2_RAM[kOrder + place], PS2_RAM[kOrder + 3]);  // the party order follows, so the field and the next battle keep the switch
     std::memcpy(PS2_RAM + ab + 0x20, PS2_RAM + aa + 0x20, 0x10);  // the member coming in stands where the one going out stood

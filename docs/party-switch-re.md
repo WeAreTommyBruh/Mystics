@@ -166,3 +166,34 @@ input be skipped.
   the 4th word, so nothing is preloaded and `swap_battle_place` refuses: by design, but untested).
 * Only the first reserve (order byte 3) can be switched in; the second reserve needs a second spare slot, which setup does not have.
 * No Settings row, menu or button yet. `0x10024` must be written by the host (e.g. `gameplay_flags` +0x10) once a setting exists.
+
+## Step 3 (2026-12-20): the "hang after a boss win", and the open checks
+
+**The hang is not the switch.** The debug-started Avalon (171) fight never finishes **with the feature off too**, and the dev-build
+`ps2run` gives a RAM-identical dump of that run. The `cheats::fight`-style start cannot finish this boss, so the step-2 "hang" says
+nothing about the switch. The real story Avalon battle (the owner's quick state) is tested below instead.
+
+**Changes since step 2:**
+* The hidden reserve's actor word and flags are now kept in EE RAM at `0x10028`/`0x1002C` (next to the switch), not in host
+  variables, so a save state taken mid-battle still has them.
+* The battle's own word copy of the list at `0x40CD48` is swapped along with `0x314808`.
+
+**Enemy targeting.** Enemy single targets are picked at `0x282430` (writes enemy unit `+0x12CC` at `0x2826A0`/`0x282730`): a random
+place 0..3 that has unit flags `& 0x40000001` set, is not the caster, and whose stat block `+0x6C` lacks bit `0x40000`. Nothing
+per-place has to be swapped. Over a long switched Stiel run the enemy picked places 0/1/2/3 6/2/8/3 times; the place-3 picks are
+retried because the hidden unit's flags are empty. Step 2's "never targeted" came from a sample that was too small.
+
+**Results (headless, worktree build, `claude-test-frames`):**
+* PASS. Switched-in member KO'd: Stiel (191) from `walk.state`, Sharon→Maya at place 1, enemy HP raised. Maya is hit and KO'd (unit
+  HP 0). The enemy is then set to 1 HP and dies. The battle reaches state 0xF and the next story scene. EXP: Vahn +1136, the other
+  active member +1136, Maya (KO'd) +0, Sharon (benched) +0.
+* PASS. Battle Speed 3x (`PS2_BATTLE_SPEED=3`) with the same switch: the battle ends (state 0xF). EXP +758 to Vahn, Maya and the
+  third member; Sharon +0.
+* PASS. Feature off: the story Avalon run from the quick state (`av.state` to frame 16110, Cross every 30 frames) gives an end dump
+  **byte-identical** to the main checkout's dev-build `ps2run`. Same result earlier for a debug Avalon fight from `walk.state` to 27000.
+* PASS. Switch turned on mid-battle (after setup) on the same story run: no preload, `swap_battle_place` refuses, and the end dump
+  differs from dev-build only in the switch byte `0x10025`.
+* PARTLY. Maya's moves: captured in the Gather Crab fight (`k4`) as her own model doing her attack animations (a 9-hit chain,
+  damage totals 3581 and 3749). No named-Art banner was captured.
+* NOT VERIFIED. A story or scripted battle that **starts** with the switch on. The only story state is already past setup, and the
+  memory-card route meets no encounters (Item Grabber). Debug-started fights (crab 13, Stiel 191, Bubba 190) all end normally.
