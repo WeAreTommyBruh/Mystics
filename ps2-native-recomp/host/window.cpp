@@ -1519,6 +1519,7 @@ void player_values(quickmenu::Values &v) {
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
     v.skip_arts = s.skip_arts;
+    v.party_switch = s.party_switch;
     v.battle_speed = std::to_string(s.battle_speed) + "x";
     v.rainbow_lang = s.rainbow_lang;
     v.exp_multiplier = pcsettings::exp_multiplier_text(s.exp_multiplier_tenths) + "x";
@@ -1760,6 +1761,10 @@ void player_command(quickmenu::Command c, int step) {
     case Command::skip_arts:
         s.skip_arts = !s.skip_arts;
         break;
+    case Command::party_switch:
+        s.party_switch = !s.party_switch;
+        ps2::set_party_switch(s.party_switch);  // written outside battles: from the next battle
+        break;
     case Command::battle_speed:
         s.battle_speed = (s.battle_speed - 1 + (step < 0 ? 2 : 1)) % 3 + 1;  // 1 -> 2 -> 3 -> 1 (Left the other way)
         break;
@@ -1996,13 +2001,35 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
 #endif
 }
 
+// Party switching (Settings > Gameplay): the battle's Switch Party button, top right of the game's picture, in the game's menu font in a
+// framed box like the title's Update button. L2 (keys.ini's L2 keys) or a click opens the Switch Party menu (gamemenu Page::party).
+bool g_party_button_on = false;
+std::string g_party_button_text;
+SDL_Rect g_party_button{};  // window pixels while drawn
+void party_button_draw(int w, int h, quickmenu::Picture &out) {
+    g_party_button = {};
+    const double shape = ps2::g_options.widescreen ? ps2::display_aspect() : 4.0 / 3.0;
+    const double pic_h = std::min<double>(w, h * shape) / shape, pic_w = pic_h * shape;
+    const double pic_x = (w - pic_w) / 2, pic_y = (h - pic_h) / 2;
+    const double px = pic_w / 640.0, py = pic_h / 224.0;
+    static quickmenu::Picture label;
+    if (!gamemenu::title_word(gamemenu::font_safe(g_party_button_text), 7.0, 11.0, px, py, 1.0, 1.0, 3, label)) return;
+    const int ox = static_cast<int>(std::lround(pic_x + pic_w - 14.0 * px)) - label.x - label.width;
+    const int oy = static_cast<int>(std::lround(pic_y + 10.0 * py));
+    const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
+    const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
+    title_box(x0, y0, x1, y1, 0x00281408u, 0.7, 0x00E8D8C8u, std::max(1, static_cast<int>(std::lround(py * 0.5))), w, h, out);
+    title_put(label, ox, oy, w, h, out, true);
+    g_party_button = {x0, y0, x1 - x0, y1 - y0};
+}
+
 void menu_paint(bool show_again = true) {
     if (show_again) g_menu_redraw = true;
     const double dark = screen_dark();
     static const bool log_title_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: the title's fade, each drawing
     if (log_title_fade && (g_title_leave_at || g_title_back_at))
         std::fprintf(stderr, "[fade] %u ms title dark %.2f%s\n", SDL_GetTicks(), dark, g_title_back_at ? " (back)" : "");
-    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0 || (g_title_word_on && ps2::title_extra_place().shown);
+    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0 || (g_title_word_on && ps2::title_extra_place().shown) || g_party_button_on;
     if (!g_overlay_on) {
 #ifdef PS2_GPU
         if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
@@ -2071,6 +2098,10 @@ void menu_paint(bool show_again = true) {
                 for (int x = 0; x < note.width && note.x + x < w; ++x)
                     g_menu_picture.rgba[static_cast<std::size_t>(note.y + y) * w + note.x + x] = note.rgba[static_cast<std::size_t>(y) * note.width + x];
         }
+    } else if (g_party_button_on && g_note_text.empty()) {
+        g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
+        g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
+        party_button_draw(w, h, g_menu_picture);
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
@@ -2365,7 +2396,7 @@ void menu_command_now(quickmenu::Command c, int step) {
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
                             c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
-                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::battle_speed || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
+                            c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::battle_speed || c == Command::party_switch || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
         menu_paint();
@@ -2471,7 +2502,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
     case Command::menu_size: case Command::renderer: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
     case Command::real_time_lighting:
-    case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::battle_speed: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
+    case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::battle_speed: case Command::party_switch: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
     case Command::to_title:
         std::fprintf(stderr, "[menu] Return to title screen: the memory card is written, the game starts again\n");
@@ -2805,6 +2836,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
         options("Battle Speed", Command::battle_speed, {"1x", "2x", "3x"}, s.battle_speed - 1, "Faster battles. Commands stay at 1x.");
         toggle("Skip Arts", Command::skip_arts, s.skip_arts, "Hold L3 (X key) to rush Arts and story scenes.");
+        toggle("Party switching", Command::party_switch, s.party_switch, "A Switch Party button in battle (L2). From the next battle.");
         choice("EXP multiplier", Command::exp_multiplier, v.exp_multiplier, "Experience from each battle.");
         options("Party size", Command::party_size, {"3", "2", "1"}, s.party_size >= 3 ? 0 : s.party_size == 2 ? 1 : 2, "How many fight. From the next battle.");
         if (st.party_order_address)
@@ -2856,6 +2888,47 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         action("Return to the game", Command::resume, "Close this menu.", false);
         break;
     }
+    case P::party: {
+        // The battle's Switch Party menu: the three places and the reserve that setup preloaded, with HP, MP and whether KO'd
+        const ps2::PartySwitchView pv = ps2::party_switch_view();
+        const auto stats = [](const ps2::PartySwitchView::Member &m) {
+            return "HP " + std::to_string(m.hp) + "/" + std::to_string(m.hp_max) + "  MP " + std::to_string(m.mp) + "/" + std::to_string(m.mp_max) + (m.ko ? "  KO" : "");
+        };
+        const ps2::PartySwitchView::Member &reserve = pv.members[3];
+        std::string why;
+        if (!pv.on) why = "Party switching is off, or on since this battle began.";
+        else if (!pv.battle) why = "Only in battle.";
+        else if (!pv.preloaded) why = "No reserve was loaded for this battle.";
+        else if (reserve.ko) why = "The reserve is KO'd.";
+        heading("Reserve");
+        {
+            Row r;
+            r.kind = Row::action;
+            r.label = gamemenu::font_safe(reserve.character >= 0 ? reserve.name : std::string("None"));
+            r.value = reserve.character >= 0 && pv.preloaded ? stats(reserve) : "";
+            r.help = why.empty() ? "Comes in for the member you pick below." : why;
+            r.enabled = false;
+            rows.push_back(r);
+        }
+        heading("Switch out");
+        const int waiting = ps2::party_switch_requested();
+        for (int i = 0; i < 3; ++i) {
+            const ps2::PartySwitchView::Member &m = pv.members[i];
+            if (m.character < 0) continue;
+            Row r;
+            r.kind = Row::action;
+            r.command = i == 0 ? Command::party_swap_0 : i == 1 ? Command::party_swap_1 : Command::party_swap_2;
+            r.label = gamemenu::font_safe(m.name);
+            r.value = stats(m);
+            r.note = waiting == i ? "next turn" : "";
+            const bool lang = m.character == 0;  // the story's battles expect Lang on stage
+            r.enabled = why.empty() && !lang;
+            r.help = lang && why.empty() ? "Lang stays in the battle." : why.empty() ? (pv.input ? "Switch now. It uses no turn." : "Switched at the start of the next turn. It uses no turn.") : why;
+            rows.push_back(r);
+        }
+        action("Return to the battle", Command::resume, "Close this menu.", false);
+        break;
+    }
     }
     return rows;
 }
@@ -2902,13 +2975,14 @@ void reset_game_page(gamemenu::Page page) {
         break;
     case P::keys: s.pad_map = pcsettings::default_pad_map(); break;
     case P::system:
-        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.battle_speed = d.battle_speed, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
+        s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.party_switch = d.party_switch, s.battle_speed = d.battle_speed, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
         s.party_size = d.party_size, s.rainbow_lang = d.rainbow_lang;
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));
+        ps2::set_party_switch(s.party_switch);
         ps2::set_rainbow(s.rainbow_lang && !pcsettings::standalone().rainbow_palettes.empty());
         break;
-    case P::categories: return;
+    case P::categories: case P::party: return;
     }
     pcsettings::save();
     std::fprintf(stderr, "[gamemenu] page %d back to its defaults\n", static_cast<int>(page));
@@ -2919,7 +2993,9 @@ bool load_menu_art(std::string &reason) {
     if (gamemenu::assets_ready()) return true;
     std::vector<std::string> names;
     std::string word;
-    for (char ch : pcsettings::standalone().menu_assets + ",") {
+    std::string list = pcsettings::standalone().menu_assets;
+    if (list.empty()) list = ps2::os::env("PS2_MENU_ASSETS");  // tests: a developer's start (--disc) has no standalone.ini
+    for (char ch : list + ",") {
         if (ch == ',') {
             if (!word.empty()) names.push_back(word);
             word.clear();
@@ -3118,6 +3194,14 @@ void game_request(const gamemenu::Request &r) {
         }
         if (r.command == Command::back) {
             game_request(g_game.back());
+            return;
+        }
+        if (r.command == Command::party_swap_0 || r.command == Command::party_swap_1 || r.command == Command::party_swap_2) {
+            const int place = r.command == Command::party_swap_0 ? 0 : r.command == Command::party_swap_1 ? 1 : 2;
+            ps2::request_party_switch(place);  // made by the EE thread at the round's party menu (now, or after the action)
+            std::fprintf(stderr, "[party] switch asked for place %d at frame %llu (%s)\n", place, static_cast<unsigned long long>(ps2::frames_run()),
+                         ps2::party_switch_view().input ? "at the party menu: now" : "later in the round: waits for the next party menu");
+            close_game_menu("Switch Party");
             return;
         }
         if (r.command == Command::to_title || r.command == Command::quit) drop_game_menu(r.command == Command::quit ? "Quit the game" : "Return to title screen");
@@ -3634,9 +3718,77 @@ void update_skip() {
     if (g_pipe && current_speed() <= 1) g_pipe->flush();
 }
 
+bool open_game_menu(const char *why, gamemenu::Page first);
+bool load_menu_art(std::string &reason);
+// Party switching: the battle's button shown or not (window thread, every pass of poll()), and the test hook
+// PS2_PARTY_MENU=frame:place (opens the Switch Party menu at that frame and picks the place's row 90 frames later, as the keys would)
+void update_party_button() {
+    const ps2::PartySwitchView pv = ps2::party_switch_view();
+    bool want = pv.on && pv.battle && pv.preloaded && !any_menu_open();
+    static bool tried_art = false;
+    if (!pv.battle) tried_art = false;
+    if (want && !gamemenu::assets_ready() && !tried_art) {
+        tried_art = true;
+        std::string reason;
+        if (!load_menu_art(reason)) std::fprintf(stderr, "[party] no Switch Party button: the game's menu art cannot be read (%s)\n", reason.c_str());
+    }
+    want = want && gamemenu::assets_ready();
+    const std::string text = ps2::party_switch_requested() >= 0 ? "Switch next turn" : "L2  Switch Party";
+    int w = 0, h = 0;
+    window_pixels(w, h);
+    static std::string drawn;
+    const std::string now = want ? text + "," + std::to_string(w) + "x" + std::to_string(h) : "";
+    g_party_button_on = want;
+    g_party_button_text = text;
+    if (!want) g_party_button = {};
+    if (now != drawn) {
+        if (!drawn.empty() != !now.empty()) std::fprintf(stderr, "[party] the Switch Party button %s at frame %llu\n", want ? "shows" : "goes", static_cast<unsigned long long>(ps2::frames_run()));
+        drawn = now;
+        menu_paint(false);
+    }
+    static const std::string spec = ps2::os::env("PS2_PARTY_MENU");
+    if (!spec.empty()) {
+        static const unsigned long long at = std::strtoull(spec.c_str(), nullptr, 10);
+        static const int place = spec.find(':') != std::string::npos ? std::atoi(spec.c_str() + spec.find(':') + 1) : 0;
+        static int step = 0;
+        const unsigned long long f = ps2::frames_run();
+        if (step == 0 && f >= at && g_party_button_on) {
+            step = open_game_menu("PS2_PARTY_MENU", gamemenu::Page::party) ? 1 : 0;
+        } else if (step == 1 && f >= at + 90 && g_game.is_open()) {
+            step = 2;
+            for (int i = 0; i < 4; ++i) {  // to the place's row, as Down would
+                const gamemenu::Row *r = g_game.chosen();
+                const quickmenu::Command want_c = place == 0 ? quickmenu::Command::party_swap_0 : place == 1 ? quickmenu::Command::party_swap_1 : quickmenu::Command::party_swap_2;
+                if (r && r->command == want_c) break;
+                game_request(g_game.down());
+            }
+            game_request(g_game.confirm());
+        }
+    }
+}
+// L2, keys.ini's L2 keys or a click on the button: the Switch Party menu
+bool party_button_event(const SDL_Event &e) {
+    if (!g_party_button_on || any_menu_open()) return false;
+    bool hit = false;
+    if (e.type == SDL_CONTROLLERAXISMOTION && e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) {
+        static bool down = false;
+        const bool now = e.caxis.value > 16000;
+        hit = now && !down;
+        down = now;
+    } else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
+        for (int i : g_keys.inputs[keymap::L2])
+            if (i == e.key.keysym.scancode) hit = true;
+    } else if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+        const SDL_Point at{e.button.x, e.button.y};
+        hit = g_party_button.w > 0 && SDL_PointInRect(&at, &g_party_button);
+    }
+    return hit && open_game_menu("the Switch Party button", gamemenu::Page::party);
+}
+
 void poll() {
     window_stage("window thread: starting a pass of poll()");
     update_skip();
+    update_party_button();
     if (!g_script.empty()) play_pad_script();
     ps2::quick_watchdog();
     take_key_card_answer();
@@ -3719,6 +3871,7 @@ void poll() {
             continue;
         }
 #endif
+        if (party_button_event(e)) continue;
         if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,

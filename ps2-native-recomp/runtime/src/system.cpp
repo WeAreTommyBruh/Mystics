@@ -351,8 +351,8 @@ bool swap_battle_place(std::uint32_t place) {
     std::memcpy(PS2_RAM + ab + 0x20, PS2_RAM + aa + 0x20, 0x10);  // the member coming in stands where the one going out stood
     std::memcpy(PS2_RAM + ab + 0x80, PS2_RAM + aa + 0x80, 0x10);
     hide_reserve();
-    std::fprintf(stderr, "[party] place %u: unit %u <-> reserve, list %d/%d\n", place, place, static_cast<std::int32_t>(rd(kList + 4 * place)),
-                 static_cast<std::int32_t>(rd(kList + 4 * kReserve)));
+    std::fprintf(stderr, "[party] place %u: unit %u <-> reserve, list %d/%d at frame %llu\n", place, place, static_cast<std::int32_t>(rd(kList + 4 * place)),
+                 static_cast<std::int32_t>(rd(kList + 4 * kReserve)), static_cast<unsigned long long>(g_frames));
     return true;
 }
 
@@ -365,6 +365,23 @@ void test_swap() {
     static const char *colon = std::strchr(spec, ':');
     if (g_frames >= frame && colon && swap_battle_place(static_cast<std::uint32_t>(std::atoi(colon + 1)))) done = true;
 }
+// The player's side (Settings > Gameplay > Party switching, the battle's Switch Party menu): the window thread asks, the EE thread does
+std::atomic<bool> g_enabled{std::getenv("PS2_PARTY_SWITCH") && std::atoi(std::getenv("PS2_PARTY_SWITCH")) == 1};  // (tests: PS2_PARTY_SWITCH=1)
+std::atomic<int> g_requested{-1};  // a place 0..2 to switch with the reserve at the next party menu; -1 none
+// The setting writes the switch only outside a battle, so it takes effect from the next one. Off and never turned on: nothing written.
+void apply_setting() {
+    if (in_battle()) return;
+    g_requested.store(-1, std::memory_order_relaxed);
+    const std::uint32_t want = g_enabled.load(std::memory_order_relaxed) ? 1u : 0u;
+    const std::uint32_t now = PS2_RAM[kSwitch] | PS2_RAM[kSwitch + 1] << 8;
+    if (now != want && (want || now == 1)) PS2_RAM[kSwitch] = static_cast<std::uint8_t>(want), PS2_RAM[kSwitch + 1] = 0;
+}
+// A request made during an action waits here for the next round's party menu (the swap uses no turn)
+void apply_request() {
+    const int place = g_requested.load(std::memory_order_relaxed);
+    if (place < 0 || !party_menu_up()) return;
+    if (swap_battle_place(static_cast<std::uint32_t>(place)) || !in_battle() || !rd(kSavedActor)) g_requested.store(-1, std::memory_order_relaxed);
+}
 }  // namespace party_switch
 
 void write_ee_requests() {
@@ -372,6 +389,8 @@ void write_ee_requests() {
     run_test_calls();
     party_switch::keep_reserve_hidden();
     party_switch::test_swap();
+    party_switch::apply_setting();
+    party_switch::apply_request();
     std::lock_guard<std::mutex> hold(g_ee_writes_lock);
     write_scene_party();
     for (const auto *list : {&g_ee_writes, &g_ee_kept})
@@ -997,6 +1016,40 @@ bool request_state_operation(bool loading, const char *path, void (*complete)(bo
     g_state_complete = complete;
     g_state_operation.store(loading ? 2 : 1, std::memory_order_release);
     return true;
+}
+
+void set_party_switch(bool on) {
+    static const bool forced = std::getenv("PS2_PARTY_SWITCH") && std::atoi(std::getenv("PS2_PARTY_SWITCH")) == 1;  // tests
+    party_switch::g_enabled.store(on || forced, std::memory_order_relaxed);
+}
+void request_party_switch(int place) { party_switch::g_requested.store(place >= 0 && place <= 2 ? place : -1, std::memory_order_relaxed); }
+int party_switch_requested() { return party_switch::g_requested.load(std::memory_order_relaxed); }
+
+PartySwitchView party_switch_view() {
+    using namespace party_switch;
+    PartySwitchView v;
+    v.on = rd(kSwitch) == 1 && g_enabled.load(std::memory_order_relaxed);
+    v.battle = in_battle();
+    v.input = v.battle && party_menu_up();  // a switch asked for now is made at once; later in the round it waits for the next one
+    const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
+    v.preloaded = v.on && v.battle && units && rd(kSavedActor) != 0 && static_cast<std::int32_t>(rd(kList + 4 * kReserve)) >= 0;
+    for (int i = 0; i < 4; ++i) {
+        PartySwitchView::Member &m = v.members[i];
+        const std::int32_t c = static_cast<std::int32_t>(rd(kList + 4 * i));
+        m.character = c;
+        if (c < 0 || c > 15) continue;
+        const std::uint32_t rec = 0x3FDCA8 + static_cast<std::uint32_t>(c) * 0x1D8 + 0x1AC;
+        for (int k = 0; k < 15 && PS2_RAM[rec + k] >= 0x20 && PS2_RAM[rec + k] < 0x7F; ++k) m.name += static_cast<char>(PS2_RAM[rec + k]);
+        const std::uint32_t t = 0x3FB7B0 + static_cast<std::uint32_t>(c) * 0x48;  // the character's table (max HP/MP; HP/MP outside battle)
+        const auto h = [&](std::uint32_t a) { return static_cast<int>(PS2_RAM[a] | PS2_RAM[a + 1] << 8); };
+        m.hp_max = h(t + 0x20), m.hp = h(t + 0x22), m.mp_max = h(t + 0x24), m.mp = h(t + 0x26);
+        if (v.battle && units && (i < 3 || v.preloaded)) {  // in battle the unit has the live numbers
+            const std::uint32_t u = units + static_cast<std::uint32_t>(i) * kUnitSize;
+            m.hp = static_cast<int>(rd(u + 0x1460)), m.mp = static_cast<int>(rd(u + 0x1464));
+        }
+        m.ko = m.hp <= 0;
+    }
+    return v;
 }
 
 void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier_tenths) {

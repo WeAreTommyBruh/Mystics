@@ -197,3 +197,37 @@ retried because the hidden unit's flags are empty. Step 2's "never targeted" cam
   damage totals 3581 and 3749). No named-Art banner was captured.
 * NOT VERIFIED. A story or scripted battle that **starts** with the switch on. The only story state is already past setup, and the
   memory-card route meets no encounters (Item Grabber). Debug-started fights (crab 13, Stiel 191, Bubba 190) all end normally.
+
+## Step 4 (2026-12-21): the player's side: setting, button, menu
+
+**Setting.** Settings > Gameplay > "Party switching" (`settings.ini` `party_switch = on|off`, default off; also in the quick menu's
+Gameplay page). `ps2::set_party_switch` holds it; the EE thread writes the switch halfword `0x10024` only **outside** a battle, so it
+takes effect from the next battle. Off and never turned on, nothing is written. Turned off again, `0x10024` is put back to 0 at the
+next frame out of battle. `PS2_PARTY_SWITCH=1` turns it on for tests.
+
+**Button.** While the setting is on, the battle preloaded a reserve, and no menu is open: "L2  Switch Party" in the game's menu font in
+a framed box, top right of the game's picture (the title Update button's drawing: `title_word`, `title_box`, `title_put`). It reads
+"Switch next turn" while a request waits. It opens with L2 on a controller (left trigger), keys.ini's L2 keys, or a left click on it.
+The game's menu art is read from the disc the first time it is needed in a battle. Not done: drawing it in the game's own command
+boxes/banner (the battle HUD's own textures); this uses the settings menu's art instead.
+
+**Menu.** `gamemenu::Page::party` ("Switch Party"): the reserve's line (name, HP, MP; it cannot be chosen) and the three places with
+HP/MP (live from the units in battle, `+0x1460/+0x1464`; maximums from the character table `0x3FB7B0`) and "KO". The hand starts on
+the first member who can go out. Greyed out with the reason in the help line: no reserve loaded (a battle whose list has no fourth
+word, as a script that writes its own list), the reserve KO'd, the setting turned on after the battle began; and Lang (the story's
+battles expect him on stage). Choosing a member asks `ps2::request_party_switch(place)` and closes the menu; the EE thread makes the
+swap at the round's party menu ("SELECT PARTY ACTION"): at once if it is up, else at the next round's. No turn is used.
+
+**Results (offscreen window, `SDL_VIDEODRIVER=offscreen --window`, test hook `PS2_PARTY_MENU=frame:place` opens the menu and picks the
+place's row as the keys would, `PS2_MENU_ASSETS` names the art for a `--disc` run):**
+* PASS. Debug-started Stiel (191) fight from the Avalon win: the button shows at the first party menu (frame 16419); the menu opens with
+  Maya (reserve) 1374/1374 289/289, Lang greyed, the hand on Sharon; picking Sharon swaps at once; Maya's model takes the command;
+  battle won, state 0xF; EXP +758 to Lang, Maya, Kazan, Sharon +0.
+* PASS. The menu opened during an action (frame 16800), Kazan picked at 16890: the request waits ("Switch next turn") and is made at the
+  next party menu (frame 19360); battle won, EXP to Lang, Sharon, Maya, Kazan +0.
+* PASS. A battle whose list has no reserve (`list[3] = -1`): nothing preloaded, no button.
+* PASS. Setting off: the story Avalon run (`av.state` to 16110) and a debug Stiel fight (to frame 20000) give end dumps byte-identical
+  to the main checkout's dev-build `ps2run`.
+* NOT VERIFIED. A KO'd reserve greyed out: a reserve at 0 HP before the battle is loaded with 1 HP, so it could not be produced.
+  Mouse click and the controller's L2 were not driven (offscreen, no pad); whether the game itself uses L2 in battle was not checked
+  (the button does not keep L2 from the game).

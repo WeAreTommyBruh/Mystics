@@ -80,6 +80,7 @@ struct Settings {
     bool no_random_encounters = false;
     bool always_escape = false;
     int battle_speed = 1;       // Gameplay > Battle Speed: 1x, 2x or 3x during battles, 1x while the game waits for a command (window.cpp update_skip)
+    bool party_switch = false;  // Gameplay > Party switching: a Switch Party button in battle (window.cpp party_button; docs/party-switch-re.md)
     bool skip_arts = false;     // Gameplay > Skip Arts: hold L3 / Tab in battle and story scenes to fast-forward them (window.cpp skip_scene)
     bool rainbow_lang = false;  // Gameplay > Rainbow Lang (standalone.ini rainbow_palettes, ps2::set_rainbow)
     int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle

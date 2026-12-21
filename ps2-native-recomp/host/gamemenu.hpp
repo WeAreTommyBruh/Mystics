@@ -16,7 +16,7 @@
 namespace gamemenu {
 
 // the pages: the list of categories, then one page each
-enum class Page { categories, display, graphics, performance, audio, controls, keys, system, debug };
+enum class Page { categories, display, graphics, performance, audio, controls, keys, system, debug, party };  // party: the battle's Switch Party menu
 
 struct Row {
     enum Kind {

@@ -97,6 +97,25 @@ extern Options g_options;
 // Write the gameplay toggle halfwords at vertical blank, starting at a word-aligned EE RAM address: no random encounters, always
 // escape, EXP multiplier on (anything other than 1x) and the multiplier in tenths.
 void set_gameplay_assists(std::uint32_t address, bool no_random_encounters, bool always_escape, unsigned exp_multiplier_tenths = 10);
+// Party switching in battle (docs/party-switch-re.md). The setting writes the switch halfword 0x10024 outside battles only, so it takes
+// effect from the next battle (setup then preloads the first reserve as a hidden fourth unit). A request switches battle place 0..2
+// with that reserve at the next round's party menu ("SELECT PARTY ACTION"): one made during an action waits for it.
+void set_party_switch(bool on);
+void request_party_switch(int place);
+int party_switch_requested();  // the place waiting, -1 none
+struct PartySwitchView {
+    bool on = false;         // the setting is on and the switch is set in the game
+    bool battle = false;     // field state 0xA / 0xB
+    bool input = false;      // the round's party menu is up (SELECT PARTY ACTION): a switch asked for then is made at once
+    bool preloaded = false;  // the reserve was loaded at setup and waits hidden (a battle whose script set the list has none)
+    struct Member {
+        int character = -1;  // the list word: places 0..2, then the reserve
+        std::string name;
+        int hp = 0, hp_max = 0, mp = 0, mp_max = 0;
+        bool ko = false;
+    } members[4];
+};
+PartySwitchView party_switch_view();  // (read from the window thread: numbers can be a frame old)
 // How many party members a battle takes, 1 to 3 (written with the assists above: halfwords at +8 and +12, read by code toggles
 // in the battle's setup; GAME_PATCHES G13). The others sit the battle out.
 void set_party_size(unsigned size);

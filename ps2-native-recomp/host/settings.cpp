@@ -251,6 +251,7 @@ void load_settings() {
         else if (name == "random_encounters") g_settings.no_random_encounters = value == "off";
         else if (name == "always_escape") g_settings.always_escape = value == "on";
         else if (name == "battle_speed") g_settings.battle_speed = std::clamp(std::atoi(value.c_str()), 1, 3);
+        else if (name == "party_switch") g_settings.party_switch = value == "on";
         else if (name == "skip_arts") g_settings.skip_arts = value == "on";
         else if (name == "rainbow_lang") g_settings.rainbow_lang = value == "on";
         else if (name == "party_size") g_settings.party_size = std::clamp(std::atoi(value.c_str()), 1, 3);
@@ -398,6 +399,7 @@ bool save() {
          << "random_encounters = " << (s.no_random_encounters ? "off" : "on") << "\n"
          << "always_escape = " << (s.always_escape ? "on" : "off") << "\n"
          << "battle_speed = " << s.battle_speed << "\n"
+         << "party_switch = " << (s.party_switch ? "on" : "off") << "\n"
          << "skip_arts = " << (s.skip_arts ? "on" : "off") << "\n"
          << "rainbow_lang = " << (s.rainbow_lang ? "on" : "off") << "\n"
          << "exp_multiplier = " << exp_multiplier_text(s.exp_multiplier_tenths) << "\n"
@@ -641,6 +643,7 @@ bool prepare(int &argc, char **&argv) {
     ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
     ps2::set_party_limit(g_standalone.party_list, g_standalone.party_order_bytes, g_standalone.field_state, g_standalone.field_walking);
     ps2::set_party_size(static_cast<unsigned>(s.party_size));
+    ps2::set_party_switch(s.party_switch);
     ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
     ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());
     if (g_standalone.order_help_address && g_standalone.order_help_flag) {  // the ORDER menu's help line warns about the Lang setting (G9)

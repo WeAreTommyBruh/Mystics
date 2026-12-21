@@ -387,6 +387,7 @@ const char *page_title(Page p) {
     case Page::keys: return "Buttons & keys";
     case Page::system: return "System";
     case Page::debug: return "Debug & cheats";
+    case Page::party: return "Switch Party";
     }
     return "";
 }
@@ -480,6 +481,13 @@ void Menu::open(Page first) {
     key_note_.clear();
     stack_.assign(1, Place{first, 0, 0});
     refresh();
+    if (first == Page::party)  // the hand on the first member that can go out (the reserve's line only shows who comes in)
+        for (int i = 0; i < static_cast<int>(shown_.size()); ++i)
+            if (shown_[static_cast<std::size_t>(i)].kind == Row::action && shown_[static_cast<std::size_t>(i)].enabled) {
+                place().selected = i;
+                fit();
+                break;
+            }
 }
 
 const Row *Menu::chosen() const {
