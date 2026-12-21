@@ -21,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace ps2::iop {
@@ -761,9 +762,9 @@ std::uint32_t smflag() {
 // What the EE sends with ps2sdk's SifIopReset(arg, mode) and the vendor library's sceSifRebootIop(image): SIF command 0x80000003,
 // the text length at +16, the mode at +20 and the text at +24 (iopcontrol.c, AFL-2.0). The text is "rom0:UDNL <image>" to start the
 // IOP again from an image that replaces the ROM's modules (IOPRP*.IMG), or empty (SifIopReset("", 0)) to start it from the ROM's
-// own modules. The console forgets everything the game loaded in both cases; `reboot` wipes the IOP only for the empty text, because
-// an image's modules are not run here (only listed in the log, with their FILEIO and LOADFILE versions) and the games that reboot with one are the ones
-// that work today (docs/iop-reboot-empty.md).
+// own modules. The console forgets everything the game loaded in both cases; `reboot` wipes the IOP for both so that a second reboot
+// (for example after LoadExecPS2 starts another ELF) does not leave old SIO2MAN/PADMAN modules, threads and SIF RPC servers colliding
+// with the new ones.
 void reboot(std::uint32_t src) {
     constexpr std::uint32_t kCmdReset = 0x80000003u;
     const std::uint8_t *packet = ee_ptr(src);
@@ -773,31 +774,25 @@ void reboot(std::uint32_t src) {
     std::memcpy(&mode, packet + 20, 4);
     const std::string path(reinterpret_cast<const char *>(packet + 24), strnlen(reinterpret_cast<const char *>(packet + 24), std::min<std::uint32_t>(args_size, 80)));
     std::fprintf(stderr, "[sif] IOP reboot requested with \"%s\"\n", path.c_str());
-    if (path.find("IOPRP") != std::string::npos) g_fileio_async = true;
-    if (const auto space = path.find(' '); space != std::string::npos) read_reboot_image(path.substr(space + 1));
-    std::string image = path;
-    if (image.rfind("rom0:UDNL", 0) == 0) image.erase(0, 9);
-    image.erase(0, image.find_first_not_of(' '));
     if (cid != kCmdReset) {
         std::fprintf(stderr, "[sif] that transfer to IOP address 0 carries command 0x%08X, not a reset\n", cid);
         return;
     }
-    if (!image.empty()) {
-        begin_boot();
-        return;
-    }
     // The new IOP has none of the game's modules, threads, servers or queued answers: a packet or thread of the old one that survived
-    // would write into EE memory the game has reused, and an answer still queued for the EE would meet the new handshake. The EE's
-    // view (its receive address, the two flag registers) stays; the boot-end, command and SIF bits of SMFLAG go down and come back
-    // when the IOP's boot time is over (begin_boot).
+    // would write into EE memory the game has reused or collide with reloaded drivers, and an answer still queued for the EE would meet
+    // the new handshake. The EE's view (its receive address, the two flag registers) stays; the boot-end, command and SIF bits of SMFLAG
+    // go down and come back when the IOP's boot time is over (begin_boot).
     const std::size_t modules = iop::kernel::modules().size(), threads = iop::kernel::thread_ids().size();
-    const std::uint32_t mainaddr = g_mainaddr, msflag = g_msflag, ee_recv = g_ee_recv;
+    const std::uint32_t mainaddr = g_mainaddr, msflag = g_msflag, ee_recv = g_ee_recv, ee_dma_id = g_ee_dma_id;
     iop::soft_reset();
     g_mainaddr = mainaddr;
     g_msflag = msflag;
     g_ee_recv = ee_recv;
+    g_ee_dma_id = ee_dma_id;  // the EE kernel keeps its DMA id counter over an IOP reboot
+    if (path.find("IOPRP") != std::string::npos) g_fileio_async = true;
+    if (const auto space = path.find(' '); space != std::string::npos) read_reboot_image(path.substr(space + 1));
     begin_boot();
-    std::fprintf(stderr, "[sif] the IOP starts from its own modules (mode %u): %zu modules and %zu threads of the game are gone\n", mode, modules, threads);
+    std::fprintf(stderr, "[sif] the IOP starts fresh (mode %u): %zu modules and %zu threads of the game are gone\n", mode, modules, threads);
 }
 
 std::uint32_t arg(const iop::Cpu &c, int i) { return i < 4 ? c.r[4 + i] : iop::read32(c.r[29] + 16u + static_cast<std::uint32_t>(i - 4) * 4u); }
@@ -1025,12 +1020,25 @@ void install_iop_side() {
         const std::uint32_t destination = iop::read32(client + 20);
         const std::uint32_t ee_destination = destination & (kRamSize - 1u);
         if (send_size) {
-            if (!destination || ee_destination >= kRamSize || send_size > kRamSize - ee_destination) {
+            // A bound client whose EE server was registered without a receive buffer (sceSifRegisterRpc with buff 0, which the bind
+            // reply hands back as 0) still gets its call through on the console: sceSifCallRpc sends the data to the client's buff
+            // whatever it holds (ps2sdk sifrpc.c, AFL-2.0: sceSifSendCmd(..., sendbuf, cd->buff, ssize)), so it lands at EE address 0,
+            // and the server's function runs with a null buffer. Refusing the call left the caller without an answer for good:
+            // Rayman Revolution's sound driver UBISOUND makes such a call once at start and its sound never came on (public issue
+            // 256: no sound at all, both master volumes still 0). A client that was never bound (no server either) is still refused.
+            const bool bound = iop::read32(client + 36) != 0;
+            if ((!destination && !bound) || send_size > kRamSize - ee_destination) {
                 std::fprintf(stderr,
                              "[sif:iop-rpc] reject fn %u client 0x%08X EE buffer 0x%08X send 0x%08X from IOP 0x%08X\n",
                              fn, client, destination, send_size, send_ptr);
                 c.r[2] = static_cast<std::uint32_t>(-1);
                 return;
+            }
+            if (!destination) {
+                static std::set<std::uint32_t> told;  // once per client: the log says it happened without repeating it
+                if (told.insert(client).second)
+                    std::fprintf(stderr, "[sif:iop-rpc] fn %u client 0x%08X: its EE server 0x%08X has no receive buffer; the %u bytes go to EE address 0, "
+                                         "as on the console\n", fn, client, iop::read32(client + 36), send_size);
             }
             if (g_options.trace_iop_modules) {
                 std::uint32_t words[4] = {};
@@ -1279,9 +1287,14 @@ bool fileio_async(std::uint32_t method, std::uint32_t args, std::uint32_t, std::
 // is the mode at +0 and the name at +4, _fio_close_arg the fd, _fio_read_arg and _fio_write_arg the fd, the address and the size, _fio_lseek_arg
 // the fd, the offset and the whence, _fio_getstat_arg the address of the result at +0 and the name at +4; the answer is the call's own
 // reply). The newer one, which the runtime has used since it saw FILEIO 2.05, has a header of three words in front: fd, address, size at
-// +12, +16, +20, the open's mode at +12 and name at +20, the stat's result address at +12 and name at +16; it answers into the buffer
-// the EE gave with call 255 and announces it with command 0x80000011. A game library can speak the old layout to a FILEIO 2.05
-// (Quake III Revolution: "rom0:ROMVER" with "VER" read as the mode), so every packet is told apart by what it holds.
+// +12, +16, +20, the open's flags at +12, its mode at +16 and its name at +20, the stat's result address at +12 and name at +16; it answers
+// into the buffer the EE gave with call 255 and announces it with command 0x80000011. A game library can speak the old layout to a FILEIO
+// 2.05 (Quake III Revolution: "rom0:ROMVER" with "VER" read as the mode), so every packet is told apart by what it holds.
+// The vendor's own older EE library (the sceOpen of Dark Cloud, a game that reboots the IOP with IOPRP211.IMG) speaks the old layout
+// too, with one difference: its open is the newer one's fields without the header, the flags at +0, the mode at +4 and the name at +8
+// (the packet is the name's length plus 9 bytes, the answer is the call's own reply as in ps2sdk's layout; close, read and lseek are the
+// same as ps2sdk's). Read as the newer layout its name was cut to ".HD2;1" and its flags were "m0:\", the open failed and the game
+// stopped. Both old opens are recognised by the device name, at +4 or at +8 (fileio_open_name).
 // A device name: letters or digits, at least two, then ':' (rom0:, cdrom0:, mc0:, host:).
 bool ee_device_path(std::uint32_t at) {
     std::size_t length = 0;
@@ -1293,14 +1306,19 @@ bool ee_device_path(std::uint32_t at) {
     return false;
 }
 
-// Open and stat carry a name: the old layout has a device name at +4 and no device name where the newer one keeps its name. The calls with
-// only numbers (close, read, write, lseek) are old when the packet is too short for the newer layout (or, for write, no longer than the
-// old one's 28 bytes), the word at +0 can be a descriptor (the newer layout has the buffer's address there) and it is not that buffer.
+// Where an open in the old layout keeps its name: at +4 after the mode (ps2sdk), or at +8 after the flags and the mode (the vendor's
+// older library). Only a device name at +8 without one at +4 is the second form; anything else is read as ps2sdk's, as before.
+std::uint32_t fileio_open_name(std::uint32_t args) { return !ee_device_path(args + 4) && ee_device_path(args + 8) ? 8u : 4u; }
+
+// Open and stat carry a name: the old layout has a device name at +4 (the open of the vendor's older library at +8) and no device name
+// where the newer one keeps its name. The calls with only numbers (close, read, write, lseek) are old when the packet is too short for
+// the newer layout (or, for write, no longer than the old one's 28 bytes), the word at +0 can be a descriptor (the newer layout has the
+// buffer's address there) and it is not that buffer.
 bool fileio_old_layout(std::uint32_t method, std::uint32_t args, std::uint32_t size) {
     const std::uint32_t first = ee_read<std::uint32_t>(args);
     const bool descriptor = first < 256 && !(g_fileio_result && first == g_fileio_result);
     switch (method) {
-    case 0: return ee_device_path(args + 4) && !ee_device_path(args + 20);
+    case 0: return (ee_device_path(args + 4) || ee_device_path(args + 8)) && !ee_device_path(args + 20);
     case 12: return ee_device_path(args + 4) && !ee_device_path(args + 16);
     case 1: return descriptor && size < 16;
     case 2:
@@ -1502,10 +1520,12 @@ void install_servers() {
         const auto text = [args](int i) { return ee_text(args + 4u * static_cast<std::uint32_t>(i)); };
         std::int32_t result = 0;
         switch (method) {
-        case 0:
-            result = iop::io::open(text(1), word(0));
-            std::fprintf(stderr, "[fileio] open %s -> %d\n", text(1).c_str(), result);
+        case 0: {
+            const std::string name = ee_text(args + fileio_open_name(args));
+            result = iop::io::open(name, word(0));
+            std::fprintf(stderr, "[fileio] open %s -> %d\n", name.c_str(), result);
             break;
+        }
         case 1: result = iop::io::close(static_cast<int>(word(0))); break;
         case 2: {
             // Cut to what fits in EE memory from the destination, so a bad size does not ask the host for up to 4 GiB.
@@ -1838,6 +1858,12 @@ std::string iop_thread_rpc_wait(int thread, int queue) {
 std::uint64_t unhandled_commands(std::uint32_t cid) {
     const auto it = g_unhandled_commands.find(cid);
     return it == g_unhandled_commands.end() ? 0 : it->second;
+}
+
+std::optional<std::uint32_t> held_method(std::uint32_t id) {
+    const auto it = g_held_calls.find(id);
+    if (it == g_held_calls.end()) return std::nullopt;
+    return it->second.rpc_number;
 }
 
 void complete_call(std::uint32_t id) {

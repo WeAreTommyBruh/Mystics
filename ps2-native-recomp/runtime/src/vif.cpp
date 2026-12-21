@@ -8,6 +8,7 @@
 #include "vu_micro.hpp"
 
 #include "ps2/state.hpp"
+#include "ps2/system.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -69,6 +70,7 @@ struct History {
     Seen last[8];
     std::uint32_t head = 0;
     std::uint64_t received = 0, unknown = 0;
+    bool lost = false;  // an unknown command since the unit's last reset
 };
 History g_hist[3];
 constexpr const char *kLabel[3] = {"vif0", "vif1", "vif1/vu"};
@@ -109,6 +111,7 @@ void note_unknown(int unit, std::uint32_t cmd) {
     History &h = g_hist[idx];
     const char *who = kLabel[idx];
     const std::uint64_t n = ++h.unknown;
+    h.lost = true;
     const Seen &now = h.last[(h.head - 1) & 7u];
     if (n == 1) {
         float as_float;
@@ -499,6 +502,22 @@ void execute(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &
     }
     u.code = cmd;
     if (!c.vu_thread) ++g_commands[unit][op];
+    // PS2_TRACE_VIF1=<frame>[,<count>]: every VIF1 command of <count> frames (default 1) from <frame> on, to stderr, with the unit's
+    // write cycle, add-row mode, mask and row as they stand before it, and the first data words of an UNPACK.
+    if (static const char *spec = std::getenv("PS2_TRACE_VIF1"); spec && unit == 1 && !c.dry) [[unlikely]] {
+        static const std::uint64_t from = std::strtoull(spec, nullptr, 10);
+        static const std::uint64_t count = std::strchr(spec, ',') ? std::strtoull(std::strchr(spec, ',') + 1, nullptr, 10) : 1;
+        if (const std::uint64_t f = frame_count(); f >= from && f < from + count) {
+            std::fprintf(stderr, "[vif1-cmd] f%llu %08X %s | CL %u WL %u mode %u mask %08X row %08X %08X %08X %08X tops %u", static_cast<unsigned long long>(f), cmd,
+                         command_name(cmd), u.cycle & 0xFFu, (u.cycle >> 8) & 0xFFu, u.mode, u.mask, u.row[0], u.row[1], u.row[2], u.row[3], u.tops);
+            if ((op & 0x60u) == 0x60u || op == 0x20 || op == 0x30 || op == 0x31) {
+                const std::uint32_t words = std::min<std::uint32_t>(data_words(cmd, u), 8u);
+                std::fprintf(stderr, " | data");
+                for (std::uint32_t i = 0; i < words; ++i) std::fprintf(stderr, " %08X", data[i]);
+            }
+            std::fprintf(stderr, "\n");
+        }
+    }
     switch (op) {
     case 0x00: break;
     case 0x01:
@@ -660,6 +679,8 @@ void reset_vu_side() {
 
 std::uint32_t itop(int unit) { return g_units[unit].itop; }
 
+bool lost_stream(int unit) { return g_hist[hist_index(unit)].lost; }
+
 void stats() {
     for (int u = 0; u < 2; ++u) {
         std::fprintf(stderr, "[vif%d]", u);
@@ -813,6 +834,7 @@ void write(int unit, std::uint32_t reg, std::uint32_t value) {
             fresh.ofst = u.ofst;
             fresh.tops = u.base;  // the double-buffer flag is clear again, so the next buffer is at BASE
             u = fresh;
+            g_hist[hist_index(unit)].lost = false;
         }
         if (value & 8u) {
             u.stat &= ~0x3F00u;

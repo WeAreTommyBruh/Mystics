@@ -1,10 +1,12 @@
 #pragma once
 
 #include "ps2/cpu.hpp"
+#include "ps2/pace.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace ps2::state {
 class Stream;
@@ -17,6 +19,9 @@ std::function<void()> alarm_action(int id);
 
 void reset();
 void start_main_thread(std::uint32_t entry, std::uint32_t gp, std::uint32_t argc, std::uint32_t argv);
+// The argument list the running program was started with (start_main_thread): its address says whether the boot program runs or
+// one it started.
+std::uint32_t boot_argv();
 void handle_syscall(Cpu &c, std::uint32_t pc);
 void service(Cpu &c);
 bool must_unwind();
@@ -47,13 +52,29 @@ std::string interrupt_report(const char *prefix);
 std::string routine_report(const char *prefix);
 
 // The picture pace (ps2/pace.hpp). pace_setup sets the refreshes per picture (1 = off) and says where it came from
-// in the log; pace_picture is called when the game changes the buffer the TV shows (DISPFB1/2); pace_report prints the end-of-run line.
-void pace_setup(int every, const char *source);
+// in the log, `sign` which sign of a new picture the hold follows; pace_picture is called when the game changes the buffer the TV shows
+// (DISPFB1/2), pace_copy when it starts drawing into a shown buffer (FRAME_1/2 there, pace::into_shown); pace_report
+// prints the end-of-run line.
+void pace_setup(int every, pace::Sign sign, const char *source);
 int pace_every();
+pace::Sign pace_sign();
 void pace_picture();
+void pace_copy();
 void pace_report();
-// The running totals behind it: refreshes in which the shown buffer changed, and refreshes (the PS2_WAIT_STATS line uses them).
+// The running totals behind it: refreshes in which the shown buffer changed, refreshes, and refreshes in which the game drew into the
+// shown buffer (the PS2_WAIT_STATS line uses them).
 std::uint64_t pace_pictures();
 std::uint64_t pace_refreshes();
+std::uint64_t pace_copies();
+
+}
+
+namespace ps2 {
+
+// LoadExecPS2 and ExecPS2 (EE system calls 0x06 and 0x07, runtime/src/system.cpp). Both end the running program and
+// start another: exec_file reads `path` (cdrom0:\...) from the disc, clears user memory and loads it; exec_entry starts code already in
+// memory at `entry`. They return false (why says it) when nothing could be started; on success the caller's Cpu unwinds to the new program.
+bool exec_file(Cpu &c, const std::string &path, const std::vector<std::string> &args, std::string &why);
+void exec_entry(Cpu &c, std::uint32_t entry, std::uint32_t gp, const std::vector<std::string> &args);
 
 }

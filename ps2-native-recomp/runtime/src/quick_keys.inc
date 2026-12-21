@@ -18,6 +18,8 @@ using Clock = std::chrono::steady_clock;
 constexpr std::size_t kKeepQuick = 20;           // quick saves kept in the states folder
 constexpr std::size_t kReportLines = 300;        // lines of the log in a report
 constexpr unsigned kSave = 1, kLoad = 2, kReport = 4, kHang = 8;  // kHang: only for tests, see test_keys()
+constexpr unsigned kWide = 16, kNarrow = 32;    // only for tests: widescreen on / off (set_widescreen), see test_keys()
+constexpr unsigned kRenderer = 64;              // the other renderer
 constexpr std::int64_t kGiveUpMs = 4000;         // a request the emulation has not answered in this time is dropped (the game hangs)
 
 std::atomic<unsigned> g_requests{0};
@@ -280,7 +282,7 @@ struct Recorder {
     std::string buffer;
     fs::path path;
     fs::path state;  // the quick save it began from, empty for the power-on
-    PadSample last[2];
+    PadSample last[kPads];
     bool first = true;
     std::uint64_t chain = 0;
     std::uint64_t began = 0;
@@ -336,7 +338,9 @@ void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
     else g_rec.buffer += "start state " + os::utf8(state.filename()) + " frame " + std::to_string(g_frames) + "\n";
     g_rec.buffer += "recorded " + stamp() + "\n";
     if (g_options.rtc_epoch) g_rec.buffer += "rtc " + std::to_string(g_options.rtc_epoch) + "\n";
-    g_rec.buffer += "pace " + std::to_string(kernel::pace_every()) + "\n";  // refreshes per picture (ps2/pace.hpp); a replay holds the game the same way
+    // refreshes per picture (ps2/pace.hpp), with 'copy' when the hold follows the game's drawing into the shown buffer; a replay holds the
+    // game the same way
+    g_rec.buffer += "pace " + std::to_string(kernel::pace_every()) + (kernel::pace_sign() == pace::Sign::copy ? " copy" : "") + "\n";
     const char *card_line = "card none\n";
     if (!g_options.memcard_path.empty()) {
         if (card_at == CardAt::state) {
@@ -382,7 +386,7 @@ void replay_end(int status, const std::string &why) {
 }
 
 // the pad states of this frame (system.cpp, latch_pads)
-void pads_hook(PadSample (&pads)[2], unsigned &apply) {
+void pads_hook(PadSample (&pads)[kPads], unsigned &apply) {
     if (g_rep.active) {
         if (g_rep.finished) return;
         if (g_rep.first) {
@@ -404,9 +408,11 @@ void pads_hook(PadSample (&pads)[2], unsigned &apply) {
         return;
     }
     if (!g_rec.file) return;
-    if (g_rec.first) apply = 3;  // the first frame gives the game the whole state, whatever the state it was loaded from held
+    // With the multitap off a recording is the two controller ports it always was: same lines, same replays.
+    const int ports = ps2::pad_count();
+    if (g_rec.first) apply = ports == 4 ? 15u : 3u;  // the first frame gives the game the whole state, whatever the state it was loaded from held
     char line[96];
-    for (int p = 0; p < 2; ++p) {
+    for (int p = 0; p < ports; ++p) {
         if (!g_rec.first && pads[p] == g_rec.last[p]) continue;
         g_rec.last[p] = pads[p];
         const PadSample &s = pads[p];
@@ -658,6 +664,10 @@ void load() {
         }
         return;
     }
+    // As load_state() does: the state's memory may come from a build with other patches (a cave's data words, a switch table), and
+    // the emulation goes on from this point at once, not at the next frame boundary where the patches would be put back.
+    program_after_load();
+    apply_patches(false);
     g_resumed = true;
     record_for_state(file, CardAt::own);  // a new recording from this state; the card is the one in use now, not the copy beside the state
     std::fprintf(stderr, "[state] quick load %s (frame %llu)\n", os::utf8(file).c_str(), static_cast<unsigned long long>(g_frames));
@@ -815,7 +825,7 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
     };
     t += "Problem report of ps2run (pressed F9 in the game window)\n\n";
     add("written:", stamp() + " (local time)");
-    const double fps_target = g_options.pal ? 50.0 : 60.0;
+    const double fps_target = g_options.pal ? 50.0 : 60000.0 / 1001.0;
     add("frame:", std::to_string(g_frames) + " (about " + minutes_text(static_cast<double>(g_frames) / fps_target) + " of game time)");
     add("time since start:", minutes_text(std::chrono::duration<double>(Clock::now() - g_started).count()));
     char speed[200];
@@ -899,8 +909,11 @@ void report(bool emergency) {
             inputs_card = with_suffix(g_rec.path, ".ps2");  // the recording's own card copy, if it has one (header line "card file")
         }
     }
-    const std::string log = g_options.recent_log ? g_options.recent_log(kReportLines) : std::string("(the log was not captured in this run)\n");
-    const std::string info = report_info(emergency, dir, has_state, has_card, has_picture, state.size());
+    // The home folder shows as "~" in the text files of the report (ps2/hide_home.hpp): a report is posted in public,
+    // and the paths in it would name the player. The log copy has it already; the paths of info.txt and the recording's header do not.
+    const std::string log = os::hide_home(g_options.recent_log ? g_options.recent_log(kReportLines) : std::string("(the log was not captured in this run)\n"));
+    const std::string info = os::hide_home(report_info(emergency, dir, has_state, has_card, has_picture, state.size()));
+    if (!inputs.empty()) inputs = os::hide_home(std::move(inputs));  // only the report's copy: the recording itself keeps the real paths
     worker().post([dir, state = std::move(state), card = std::move(card), pixels = std::move(pixels), w, h, log, info, has_state, has_card, has_picture, inputs = std::move(inputs), inputs_state, inputs_card]() {
         std::string why;
         bool ok = write_whole(dir / "info.txt", info.data(), info.size(), why);
@@ -937,8 +950,9 @@ struct TestKey {
     bool done = false;  // pressed once only: a load goes back in time and would press it again
 };
 
-// PS2_TEST_KEYS=<frame>:<save|load|report|hang>[,<frame>:<key>...] presses the keys at those frames, for tests without a window. "hang"
-// makes the emulation thread stand still for 12 seconds, to see what the window does when the game hangs. Not for players.
+// PS2_TEST_KEYS=<frame>:<save|load|report|renderer|hang|wide|narrow>[,<frame>:<key>...] presses the keys at those frames, for tests
+// without a window. "hang" makes the emulation thread stand still for 12 seconds, to see what the window does when the game hangs;
+// "wide" and "narrow" switch widescreen on and off (the quick menu's switch). Not for players.
 std::vector<TestKey> &test_keys() {
     static std::vector<TestKey> keys = [] {
         std::vector<TestKey> list;
@@ -951,7 +965,8 @@ std::vector<TestKey> &test_keys() {
             const std::size_t colon = item.find(':');
             if (colon != std::string::npos) {
                 const std::string what = item.substr(colon + 1);
-                const unsigned bits = what == "save" ? kSave : what == "load" ? kLoad : what == "report" ? kReport : what == "hang" ? kHang : 0u;
+                const unsigned bits = what == "save" ? kSave : what == "load" ? kLoad : what == "report" ? kReport : what == "renderer" ? kRenderer
+                                    : what == "hang" ? kHang : what == "wide" ? kWide : what == "narrow" ? kNarrow : 0u;
                 if (bits) list.push_back({std::strtoull(item.c_str(), nullptr, 10), bits});
             }
             at = end + 1;
@@ -967,6 +982,11 @@ bool vblank_tick() {
     for (TestKey &k : test_keys())
         if (!k.done && k.frame == g_frames) {
             k.done = true;
+            if (k.bits == kWide || k.bits == kNarrow) {
+                std::fprintf(stderr, "[keys] test: widescreen %s\n", k.bits == kWide ? "on" : "off");
+                set_widescreen(k.bits == kWide);
+                continue;
+            }
             if (k.bits == kHang) {
                 std::fprintf(stderr, "[keys] test: the emulation stands still for 12 seconds\n");
                 std::this_thread::sleep_for(std::chrono::seconds(12));
@@ -984,6 +1004,15 @@ bool vblank_tick() {
     return g_requests.load(std::memory_order_relaxed) != 0;
 }
 
+// the game goes on with the other renderer
+void change_renderer() {
+    sync_vu_thread();
+    const bool other = !gs::backend_on();
+    std::string why;
+    if (gs::use_backend(other, why)) notice(5, std::string("Renderer: ") + (other ? "PCSX2" : "classic"));
+    else notice(4, "Renderer not changed: " + why);
+}
+
 // on the emulation thread, at the safe point
 void service() {
     const unsigned want = g_requests.exchange(0);
@@ -992,6 +1021,7 @@ void service() {
     if (want & kReport) report(false);
     if (want & kSave) save();
     if (want & kLoad) load();
+    if (want & kRenderer) change_renderer();
     std::fprintf(stderr, "[keys] the game stood still for %.0f ms\n", std::chrono::duration<double, std::milli>(Clock::now() - start).count());
 }
 
@@ -1008,7 +1038,7 @@ bool replay_active() { return quick::g_rep.active; }
 int replay_status() { return quick::g_rep.status; }
 void record_begin_run() { quick::record_run_start(); }
 
-// Reads the file named by --replay: lines "p1|p2 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
+// Reads the file named by --replay: lines "p1".."p4 <frame> <buttons hex> <rx> <ry> <lx> <ly> <l2> <r2> <connected>", "h <frame> <hash>",
 // "start state <name> frame <n>" / "start power-on frame 0", "e <frame>"; other lines are the header or comments.
 bool replay_begin() {
     std::FILE *f = os::open(g_options.replay_path, "rb");
@@ -1021,13 +1051,14 @@ bool replay_begin() {
     char line[256];
     bool magic = false;
     unsigned pace_every = 1;  // a recording without a 'pace' line was made before the picture pace existed: off
+    pace::Sign pace_sign = pace::Sign::flip;  // 'pace 2' with no word after it: the hold followed the shown buffer's changes
     while (std::fgets(line, sizeof line, f)) {
         unsigned long long frame = 0, begin = 0;
         unsigned buttons, a0, a1, a2, a3, l2, r2, conn;
         char name[200];
         int port = 0;
         if (std::strncmp(line, "ps2-inputs 1", 12) == 0) magic = true;
-        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn) == 10 && (port == 1 || port == 2)) {
+        else if (std::sscanf(line, "p%d %llu %x %u %u %u %u %u %u %u", &port, &frame, &buttons, &a0, &a1, &a2, &a3, &l2, &r2, &conn) == 10 && (port >= 1 && port <= 4)) {
             PadSample s;
             s.buttons = static_cast<std::uint16_t>(buttons);
             s.axes[0] = static_cast<std::uint8_t>(a0);
@@ -1048,6 +1079,7 @@ bool replay_begin() {
             r.began = begin;
         } else if (std::sscanf(line, "pace %u", &a0) == 1 && a0 >= 1 && a0 <= 8) {
             pace_every = a0;
+            pace_sign = std::sscanf(line, "pace %u %199s", &a0, name) == 2 && std::strcmp(name, "copy") == 0 ? pace::Sign::copy : pace::Sign::flip;
         } else if (std::sscanf(line, "rtc %llu", &begin) == 1) {
             if (!g_options.rtc_epoch) g_options.rtc_epoch = begin;  // the clock the game read when this was recorded (--rtc wins)
         } else if (std::sscanf(line, "check-every %u slices %u", &a0, &a1) == 2 && a0 == quick::kCheckEvery && a1 >= 1 && a1 <= 4096 && kRamSize % a1 == 0) {
@@ -1061,7 +1093,8 @@ bool replay_begin() {
         return false;
     }
     r.active = true;
-    if (static_cast<int>(pace_every) != kernel::pace_every()) kernel::pace_setup(static_cast<int>(pace_every), "as the recording was made");
+    if (static_cast<int>(pace_every) != kernel::pace_every() || pace_sign != kernel::pace_sign())
+        kernel::pace_setup(static_cast<int>(pace_every), pace_sign, "as the recording was made");
     std::fprintf(stderr, "[replay] %s: frames %llu to %llu, %zu checkpoints\n", g_options.replay_path.c_str(), static_cast<unsigned long long>(r.began),
                  static_cast<unsigned long long>(r.end), r.checks.size());
     return true;
@@ -1073,6 +1106,9 @@ void quick_request(QuickKey key) {
     if (key == QuickKey::load) {
         bit = quick::kLoad;
         text = "Loading (F8)...";
+    } else if (key == QuickKey::renderer) {
+        bit = quick::kRenderer;
+        text = "Changing the renderer...";
     } else if (key == QuickKey::report) {
         bit = quick::kReport;
         text = "Writing a report (F9)...";

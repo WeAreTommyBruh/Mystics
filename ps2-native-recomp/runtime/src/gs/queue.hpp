@@ -7,7 +7,7 @@
 
 namespace ps2::gs::queue {
 
-enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip };
+enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip, kIdle, kRegisters, kRenderer };
 
 enum class Role { Emulation, Vu, Render };
 
@@ -123,8 +123,9 @@ void notify(std::atomic<std::uint32_t> &value);
 bool wait_stats();
 void note_finish();                                                         // the emulation thread saw a FINISH write
 void note_window_busy(std::uint64_t ns);                                    // the window thread worked this long on a batch of messages
-// the emulation thread, at the end of each frame; pictures and refreshes are the game's running totals (kernel pace counters), so the
-// line can say how many new pictures the game showed that second
-void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight, std::uint64_t pictures, std::uint64_t refreshes);
+// the emulation thread, at the end of each frame; pictures, refreshes and copies are the game's running totals (kernel pace counters:
+// refreshes in which the shown buffer changed, refreshes, refreshes in which the game drew into the shown buffer), so the line can say
+// how many new pictures the game showed that second
+void stats_vblank(std::uint32_t frame, std::uint32_t presents_in_flight, std::uint64_t pictures, std::uint64_t refreshes, std::uint64_t copies);
 
 }

@@ -43,9 +43,9 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> checks_for_window(const Snr
 // of every function, up to its return, at most 16. A data word that the search for functions took for code and that the game writes
 // later (a counter) would otherwise make the whole image look changed. A different image in the same place still differs in these.
 // The entries that only a guess made (Program::weak: a word of data that points at code, a place after a return) are often data after
-// all, and the game writes data (a counter, a table); a changed word there must not make the whole image look changed. Their first words
-// are not in `hard` but in `soft` (groups of {entry offset, n, n * {offset, word}}, Translation::soft): the runner looks at the words of
-// an entry when it is called and lets only that entry go when they differ.
+// all, and the game writes data (a counter, a table); a changed word there must not make the whole image look changed.
+// entry_head_checks() returns them in `soft` as {entry offset, n, n * {offset, word}}; live sparse builds instead pack full
+// epoch-cached soft groups into Translation::soft for ps2::soft_ok().
 struct HeadChecks {
     std::vector<std::pair<std::uint32_t, std::uint32_t>> hard;
     std::vector<std::uint32_t> soft;
@@ -54,11 +54,18 @@ HeadChecks entry_head_checks(const Snr2Module &o, const Program &program);
 
 // ---------------------------------------------------------------------------------------------------------------- capturing
 
-// The code windows of an executable (what scripts/windows.py list prints): an executable LOAD segment with no file contents is a
-// window the game unpacks different code into as it goes. Each is 16 KiB aligned; a second window in the same unit moves up.
+// The code windows of an executable (what scripts/windows.py list prints): an executable LOAD segment with no code in the file (no
+// contents, or only zero bytes: no_file_code) is a window the game unpacks different code into as it goes. Each is 16 KiB aligned; a
+// second window in the same unit moves up.
 inline constexpr std::uint32_t kWindowUnit = 0x4000;
 inline constexpr std::uint32_t kWindowCap = 0x40000;
 std::vector<std::uint32_t> code_windows(const std::vector<std::uint8_t> &elf);
+
+// How far an image in the window at base may reach: kWindowCap, or as far as the executable's window segment at base reaches when that
+// is further. Suikoden V's battle overlay fills 0x00A51600..0x00AE4080 (586 KiB); cut at 256 KiB, the rest of it was not part of the
+// image and was translated one function at a time while the game waited. The cap stays for the memory past a segment, which may
+// be the game's data (Tekken 5).
+std::uint32_t window_cap(const std::vector<std::uint8_t> &elf, std::uint32_t base);
 
 // Every segment that has contents in the file, code or data: {address, size in memory}. Memory the game loads code into does not overlap them.
 std::vector<std::pair<std::uint32_t, std::uint32_t>> file_segments(const std::vector<std::uint8_t> &elf);
@@ -67,8 +74,8 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> file_segments(const std::ve
 std::vector<std::pair<std::uint32_t, std::uint32_t>> code_segments(const std::vector<std::uint8_t> &elf);
 
 // How far the image in the window at base reaches in memory (what scripts/windows.py capture does): the units the game wrote, up to
-// the first entirely empty one, at least one unit, at most kWindowCap. ram is the whole memory of size ram_size.
-std::uint32_t window_extent(const std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t base);
+// the first entirely empty one, at least one unit, at most cap (window_cap). ram is the whole memory of size ram_size.
+std::uint32_t window_extent(const std::uint8_t *ram, std::uint32_t ram_size, std::uint32_t base, std::uint32_t cap = kWindowCap);
 
 // "<base as 8 hex digits>_<CRC-32 of the image as 8 hex digits>", the name windows.py gives a captured image (<name>.bin).
 std::string window_name(std::uint32_t base, const std::uint8_t *image, std::size_t size);
@@ -84,6 +91,8 @@ public:
     // The stretch of the program that holds its code: from the first to the last instruction the analysis reached (and the `.text` section
     // when the file has one). The rest of an executable segment is data; {0, 0} when nothing was reached.
     std::pair<std::uint32_t, std::uint32_t> code_range() const;
+    // The word the program's file has at an address, if it has one there.
+    std::optional<std::uint32_t> word(std::uint32_t address) const { return image_.word(address); }
 
 private:
     Image image_;
@@ -98,7 +107,7 @@ struct LiveRequest {
     std::vector<std::uint32_t> entries;  // absolute addresses to translate from
     std::uint64_t stamp = 0;             // not 0: the stamp the library carries (CodegenOptions::live_stamp)
     bool focused = false;                // true: translate only what the entries reach (an earlier library covers the rest of the image)
-    bool sparse_checks = false;          // true: the image is checked by the first words of its functions (entry_head_checks)
+    bool sparse_checks = false;          // check proven heads for the image and guessed code as it runs
     std::vector<std::uint32_t> candidates;  // words of memory that point into the image: possible function starts (Search::candidates)
     std::uint32_t text_begin = 0, text_end = 0;   // not 0: the image holds code only in [text_begin, text_end), the rest is data and no pointer into it is a function
     std::vector<std::uint32_t> served;      // calls and jumps to these addresses of the image are not followed: something else translated them (Search::served)

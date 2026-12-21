@@ -15,7 +15,7 @@
 namespace quickmenu {
 
 enum class Command {
-    none, resume, save, load, look, scale, sharp_2d, fullscreen, keys, quit,
+    none, resume, save, load, look, scale, sharp_2d, overscan, widescreen, fullscreen, keys, quit,
     to_title,      // the player's main page: the game starts again at its title screen (asked once, like Quit; window.cpp restart)
     change_keys,   // the main menu's entry that opens the keys page (the menu switches page by itself)
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
@@ -43,11 +43,15 @@ enum class Command {
 // What the entries show; the window fills it in before each drawing.
 struct Values {
     std::string look;       // "Sharp + smooth edges"
+    std::string renderer;   // "classic", "new (PCSX2)": who draws
     int scale_now = 1;      // the inner resolution the game runs at
     int scale_next = 1;     // the one written in keys.ini for the next start
     bool scale_locked = false;  // PS2_SCALE is set: keys.ini does not count
     int sharp_now = 1, sharp_next = 1;  // the 2D art filter (0 soft, 1 sharp, 2 sharpest): this run's, and keys.ini's for the next start
     bool sharp_locked = false;  // PS2_SHARP_2D is set
+    int overscan = 0;           // overscan crop preset (0 off, 1 3%, 2 5%, 3 7%, 4 10%)
+    bool widescreen = false;    // 16:9 picture (and the game's widescreen patch words, when the run has them)
+    bool widescreen_built = false;  // the 16:9 picture is built into the game (its patch): the row cannot switch it
     bool fullscreen = false;
     // the keys page: one row per button (label and its keys, in the order of keys.ini) and a message line (what the last change did)
     struct KeyRow {
@@ -76,8 +80,8 @@ struct Values {
     std::string debug_note, debug_help, debug_number;
     std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;
-    std::string resolution, display_mode, controller, renderer, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
-    bool widescreen = false, fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
+    std::string resolution, display_mode, controller, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
+    bool fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;
     std::string menu_size;  // "Auto (2.6x)" or "3.25x"
@@ -111,6 +115,9 @@ public:
     void drag_by(int dx, int dy) { pos_x_ += dx; pos_y_ += dy; }
     // --- the keys page (Change keys): the same panel, one line per button ---
     bool on_keys_page() const { return page_ == Page::keys; }
+    // the renderer that draws does not know the picture look, the 2D filter and the overscan crop (PCSX2's): they are dim and passed over
+    void set_picture_entries(bool usable) { picture_entries_ = usable; }
+    void set_renderer_entry(bool usable) { renderer_entry_ = usable; }  // the program has two renderers; else the entry is dim
     void set_key_rows(int count) { key_rows_ = count; }  // how many lines the page has (the window knows)
     bool capturing() const { return capturing_; }        // a line waits for the next key or mouse button
     int key_row() const { return selected_; }            // the highlighted line (a button of the controller, in the order of keys.ini)
@@ -138,6 +145,8 @@ private:
     std::span<const Command> commands() const;
     Command command(int index) const;
     int selected_ = 0;
+    bool picture_entries_ = true, renderer_entry_ = false;
+    bool usable(int entry) const;
     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
     enum class Page { main, display, graphics, gameplay, updates, keys, names, debug } page_ = Page::main;
     int main_selected_ = 0;

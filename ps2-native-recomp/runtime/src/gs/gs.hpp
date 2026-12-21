@@ -52,6 +52,9 @@ void state(ps2::state::Stream &s);
 void reset();
 void write(std::uint32_t reg, std::uint64_t value);
 void signal(std::uint32_t reg, std::uint64_t value);
+// Emulation thread, in console time: the game set FRAME_1 or FRAME_2 by A+D on GIF path `path` (1 to 3). When its base is a shown
+// buffer's, the game starts drawing into what the TV shows: the picture pace's sign of a new picture for one-buffer games (kernel::pace_copy).
+void frame_set(int path, std::uint64_t value);
 // With one thread, gif.cpp sends PATH1 packets through write() between path1_drawing(true) and (false): their SIGNAL, FINISH and LABEL
 // are left to gif::deliver_path1 then, as with threads.
 void path1_drawing(bool on);
@@ -83,7 +86,7 @@ struct TripCounts {
 };
 bool trip_match(const std::uint8_t *data, std::uint32_t qwc, TripTicket &ticket);
 std::vector<std::uint8_t> trip_fetch(const TripTicket &ticket);
-bool trip_restore(const TripTicket &ticket, std::uint32_t qwc);
+bool trip_restore(const TripTicket &ticket, std::uint32_t qwc, int path);
 const std::vector<std::uint8_t> &trip_bytes(const TripTicket &ticket);
 TripCounts trip_counts();
 void render_reset();
@@ -129,6 +132,9 @@ bool config_row_seen();  // the page was seen settled in one of the last few pic
 // Base pointer and buffer width of the texture's mip levels 0 to 6 (TEX0, TEX1 MTBA, MIPTBP1/2), the same for both renderers.
 void mip_levels(const Context &c, std::uint32_t bp[7], std::uint32_t bw[7]);
 std::uint32_t address32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
+std::uint32_t address_z32(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);  // the byte a PSMZ32 pixel lives at
+// Byte base of the page containing (x, y), and the row's byte offsets within that page.
+std::uint32_t address32_page_row(std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, const std::uint32_t *&offsets);
 std::uint32_t read_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y);
 void write_pixel(std::uint32_t psm, std::uint32_t bp, std::uint32_t bw, std::uint32_t x, std::uint32_t y, std::uint32_t value);
 

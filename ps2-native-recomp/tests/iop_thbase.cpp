@@ -26,7 +26,7 @@ void check_eq(std::int64_t got, std::int64_t want, const char *message) {
 }
 
 // Import tables inside the loaded image: thbase at 0x000, thsemap at 0x100. Code: 0x1C0 spins (b .), 0x1E0 is the module start (jr ra).
-const std::vector<unsigned> kThbase{22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
+const std::vector<unsigned> kThbase{7, 22, 24, 25, 29, 30, 31, 32, 42, 44, 45, 46, 47};
 const std::vector<unsigned> kThsemap{4, 8};
 
 std::vector<std::uint8_t> module() {
@@ -116,6 +116,16 @@ int main() {
     const std::uint32_t spin = g_base + 0x1C0;
     const int A = kernel::create_thread(spin, 0x1000, 20, 0, 0, 0);
     const int B = kernel::create_thread(spin, 0x1000, 30, 0, 0, 0);
+    // The thread manager fills a new stack with 0xFF up to 0x30 bytes below its top, unless TH_NO_FILLSTACK (0x00100000) is set (ps2sdk threadman).
+    if (const kernel::Thread *tb = kernel::thread(B)) {
+        check_eq(iop::ram32(tb->stack), 0xFFFFFFFFu, "new thread stack bottom filled with 0xFF");
+        check_eq(iop::ram32(tb->stack + tb->stack_size - 0x34u), 0xFFFFFFFFu, "new thread stack filled up to 0x30 below its top");
+    }
+    {
+        const int nofill = kernel::create_thread(spin, 0x1000, 40, 0, 0x02100000u, 0);
+        if (const kernel::Thread *tn = kernel::thread(nofill)) check(iop::ram32(tn->stack) != 0xFFFFFFFFu, "TH_NO_FILLSTACK leaves the stack as it was");
+        kernel::delete_thread(nofill);
+    }
     kernel::start_thread(A, 0);
     run();
     check_eq(status(A), kernel::kRun, "thread A runs");
@@ -218,6 +228,24 @@ int main() {
     check_eq(iop::ram32(g_scratch + 0x1F0), 10, "GetThreadmanIdList still counts all objects");
     check_eq(th(47, 2, g_scratch + 0x100, 3, 0), 3, "GetThreadmanIdList accepts a NULL count");
     check_eq(th(47, 12345, g_scratch + 0x100, 4, 0), -431, "GetThreadmanIdList: an id that is no object");
+
+    // 7 StartThreadArgs: copies the argument bytes onto the target thread's stack before the caller reuses the buffer
+    const int C1 = kernel::create_thread(spin, 0x1000, 40, 0, 0, 0);
+    const int C2 = kernel::create_thread(spin, 0x1000, 40, 0, 0, 0);
+    const std::uint32_t arg_buf = g_scratch + 0x300;
+    iop::set_ram32(arg_buf, 0x11112222u);
+    check_eq(th(7, static_cast<std::uint32_t>(C1), 4, arg_buf), 0, "StartThreadArgs C1 returns 0");
+    iop::set_ram32(arg_buf, 0x33334444u);
+    check_eq(th(7, static_cast<std::uint32_t>(C2), 4, arg_buf), 0, "StartThreadArgs C2 returns 0");
+    iop::set_ram32(arg_buf, 0x99999999u);
+    const auto *t1 = kernel::thread(C1);
+    const auto *t2 = kernel::thread(C2);
+    check_eq(t1->context.r[4], 4, "StartThreadArgs C1 passes args size in a0");
+    check(t1->context.r[5] != arg_buf && t1->context.r[5] >= t1->stack && t1->context.r[5] < t1->stack + t1->stack_size,
+          "StartThreadArgs C1 points a1 at a copy on C1's stack");
+    check_eq(iop::ram32(t1->context.r[5]), 0x11112222u, "StartThreadArgs C1 preserved its copied argument");
+    check_eq(t1->context.r[29], t1->context.r[5] - 0x10u, "StartThreadArgs C1 leaves 16-byte ABI arg area below copy");
+    check_eq(iop::ram32(t2->context.r[5]), 0x33334444u, "StartThreadArgs C2 preserved its own copied argument");
 
     std::printf("thbase: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;

@@ -5,7 +5,25 @@ if [ -z "${BASH_VERSION:-}" ] || [ "${BASH_VERSINFO:-0}" -lt 4 ]; then
 fi
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# Git Bash turns a /c/dir path into C:/dir for a Windows program (cmake, ninja, clang, python), but not when the path holds an
+# apostrophe ("D:\Sam's Games"): the program then gets /c/dir and cannot find it. So such a path is handed over as C:/dir from the
+# start.
+case "$ROOT" in *"'"*) case "$(uname -s)" in MINGW*|MSYS*) ROOT=$(cd "$ROOT" && pwd -W) ;; esac ;; esac
 here="$ROOT/scripts"
+
+portable_tools() {
+  case "$(uname -s)" in MINGW*|MSYS*)
+    local portable
+    # /c/... form from pwd: MinGit (the app's bash) has no cygpath, and a C:/... entry would split PATH at its colon
+    portable="$(cd "$ROOT" && pwd)/tools/portable"
+    # only fills gaps: the tools already on PATH (the app's, or a developer's own) keep winning
+    if [ -f "$portable/llvm-mingw/bin/clang++.exe" ] && [[ ":$PATH:" != *":$portable/llvm-mingw/bin:"* ]]; then
+      PATH="$PATH:$portable/llvm-mingw/bin:$portable/cmake/bin:$portable/ninja:$portable/python:$portable/mingit/cmd:$portable/mingit/usr/bin:$portable/busybox"
+      export PATH
+    fi ;;
+  esac
+}
+portable_tools
 
 usage() {
   cat <<'EOF'
@@ -83,9 +101,49 @@ native="$ROOT/build/native-$name"
 tools="$ROOT/build/tools"
 export EMSDK="${EMSDK:-$ROOT/tools/emsdk}"
 [ -e "$source_path" ] || [ -e "$game/disc.iso" ] || { echo "$source_path: no such file" >&2; exit 1; }
+
+. "$here/configure.sh"
+
+# A build folder made in another place (the app folder copied to another PC or drive letter) holds that place's absolute paths:
+# CMake refuses its CMakeCache.txt ("directory H:/... is different than D:/...") and ninja re-runs a cmake.exe that is not there
+# ("CreateProcess failed"). Such a folder forgets its configuration here, so it is configured again for this place; its object
+# files stay, and ccache keeps the rebuild cheap where it has seen them.
+forget_moved_builds() {
+  local line file key value dir why
+  local -A moved=()
+  compgen -G "$ROOT/build/*/CMakeCache.txt" > /dev/null || return 0
+  # one grep over all caches (a sed per folder took half a minute for 150 folders on Windows)
+  while IFS= read -r line; do
+    line=${line%$'\r'}
+    file=${line%%:CMAKE_*}; line=${line#"$file":}
+    key=${line%%=*}; value=${line#*=}
+    dir=${file%/*}
+    [ -z "${moved[$dir]:-}" ] || continue
+    why=
+    case "$key" in
+      # the same folder by file identity, so C:/dir and c:\dir or a symlinked path count as the same place
+      CMAKE_CACHEFILE_DIR:*) [ -z "$value" ] || [ "$value" -ef "$dir" ] || why="it was made in $value" ;;
+      CMAKE_COMMAND:*) [ -z "$value" ] || [ -f "$value" ] || why="its cmake $value is not there" ;;
+      CMAKE_CXX_COMPILER:*) [ -z "$value" ] || [ "${value#*/}" = "$value" ] || [ -f "$value" ] || why="its compiler $value is not there" ;;
+    esac
+    if [ -n "$why" ]; then moved[$dir]=$why; fi
+  done < <(grep -H -E '^(CMAKE_CACHEFILE_DIR:INTERNAL|CMAKE_COMMAND:INTERNAL|CMAKE_CXX_COMPILER:[A-Z]+)=' "$ROOT"/build/*/CMakeCache.txt || true)
+  for dir in "${!moved[@]}"; do
+    echo "build/${dir##*/}: ${moved[$dir]}, so it is configured again here"
+    forget_configuration "$dir"
+  done
+}
+forget_moved_builds
+
 setup=()
 [ "$web" = 1 ] || setup=(--native-only)
-if { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ]; then "$here/setup.sh" "${setup[@]}"; fi
+need_sdl=0
+case "$(uname -s)" in
+  Linux|Darwin) command -v sdl2-config > /dev/null || need_sdl=1 ;;
+  MINGW*|MSYS*) [ -f "$ROOT/third_party/sdl2/lib/libSDL2.dll.a" ] || need_sdl=1 ;;
+esac
+if { [ "$web" = 1 ] && [ ! -f "$EMSDK/emsdk_env.sh" ]; } || [ ! -x "$tools/eerecomp" ] || [ ! -x "$tools/vurecomp" ] || [ ! -f "$tools/build.ninja" ] || [ "$need_sdl" = 1 ]; then "$here/setup.sh" "${setup[@]}"; fi
+portable_tools
 # An update can bring a newer translator (the app replaces recomp/ but keeps build/): ninja compiles the tools again when their
 # sources changed, about a second when nothing did. Without this, games built after an update would still use the old translator.
 if [ -f "$tools/build.ninja" ]; then
@@ -146,11 +204,27 @@ else
   esac
 fi
 "${py[@]}" -I "$here/disc.py" extract "$iso" "$game/disc" SYSTEM.CNF > /dev/null
+# PlayStation 1 discs are ISO 9660 too and get this far. Their SYSTEM.CNF says BOOT = cdrom:\SLUS_007.32;1 (no 2), and the
+# oldest ones have no SYSTEM.CNF and boot PSX.EXE. Say so plainly (the app shows this line to the player): a player who built
+# Gran Turismo 2 only saw "SYSTEM.CNF names no BOOT2 program".
+ps1_disc="This is a PlayStation 1 disc. Only PlayStation 2 games can be built."
+if [ ! -f "$game/disc/SYSTEM.CNF" ]; then
+  if "${py[@]}" -I "$here/disc.py" list "$iso" | awk 'toupper($4) ~ /^PSX\.EXE(;1)?$/ { found = 1 } END { exit !found }'; then
+    echo "$ps1_disc" >&2; exit 1
+  fi
+  echo "the disc has no SYSTEM.CNF, so it is not a PlayStation 2 game disc (or the image is damaged)" >&2; exit 1
+fi
 boot=$(tr '\r' '\n' < "$game/disc/SYSTEM.CNF" | awk -f "$here/boot2.awk")  # the same reading as pnach.py (tabs, any case, BOM)
 program=${boot#*:}      # without "cdrom0:"
 program=${program#"${program%%[!\\/]*}"}  # without leading \ or /
 program=${program%;*}   # without ";1"
-[ -n "$program" ] || { echo "SYSTEM.CNF names no BOOT2 program" >&2; exit 1; }
+if [ -z "$program" ]; then
+  # a BOOT line (any case, spaces or tabs, a BOM) and no usable BOOT2 line: a PS1 disc
+  if tr '\r' '\n' < "$game/disc/SYSTEM.CNF" | awk '{ sub(/^(\357\273\277)?[ \t]*/, ""); if (tolower($0) ~ /^boot[ \t]*=/) found = 1 } END { exit !found }'; then
+    echo "$ps1_disc" >&2; exit 1
+  fi
+  echo "SYSTEM.CNF names no BOOT2 program" >&2; exit 1
+fi
 # A real BOOT2 line is "cdrom0:\SLUS_212.00;1": the program is a file in the disc's top folder. Its name is used below as a
 # pattern for disc.py extract and as a file name, so a damaged or made-up SYSTEM.CNF must not bring wildcards or folders in.
 case "$program" in
@@ -203,7 +277,14 @@ if windows=$("${py[@]}" -I "$here/windows.py" list "$elf") && [ -n "$windows" ];
   "${py[@]}" -I "$here/windows.py" trim "$game/overlays" "$game/entries.txt" || true
 fi
 
-translate() { "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${toggles[@]}" --out "$generated" | tail -1; }
+# Programs the game starts with LoadExecPS2 sit in programs/: the exploring rounds extract the ones a run started,
+# the runner keeps a copy of the ones a person's play started. Each is translated as a module of its own.
+count_programs() { if [ -d "$game/programs" ]; then find "$game/programs" -type f | wc -l; else echo 0; fi; }
+translate() {
+  local programs=()
+  [ ! -d "$game/programs" ] || programs=(--programs "$game/programs")
+  "$tools/eerecomp" "$elf" --entries "$game/entries.txt" "${modules[@]}" "${overlays[@]}" "${programs[@]}" "${toggles[@]}" --out "$generated" | tail -1
+}
 
 echo "== [3/6] machine code to C++"
 touch "$game/entries.txt"
@@ -217,16 +298,28 @@ fi
 . "$here/runtime.sh"
 . "$here/build_units.sh"
 
+# PCSX2's renderer is built into the runner beside the classic one, which draws until the player picks the other (F1 menu, keys.ini). It is
+# compiled once for all games (scripts/runtime.sh); PS2_GS_PCSX2=0 leaves it out.
 build_native() {
   . "$here/cxx.sh"
   shared_runtime
-  config="${cxx_flags[*]} ${runtime_lib:-own runtime}"
+  shared_renderer
+  build_runner || { renderer_drop "$native" && build_runner; } || exit 1
+}
+
+build_runner() {
+  local renderer_args config
+  renderer_arguments
+  config="sdl2-required ${cxx_flags[*]} ${runtime_lib:-own runtime}"
+  [ -z "$renderer_lib" ] || config="$config pcsx2-renderer $renderer_lib"  # nothing added without it, so folders from before keep their configuration; the app looks for the word
+  check_configuration "$native" PS2_GENERATED
   if [ ! -f "$native/build.ninja" ] || [ "$(cat "$native/.port-config" 2> /dev/null)" != "$config" ]; then
-    cmake -S "$ROOT" -B "$native" -G Ninja -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" > /dev/null
+    rm -f "$native/.port-config"  # written again only when the configuration is whole
+    configure_folder "$native" PS2_GENERATED -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" -DPS2_REQUIRE_SDL2=ON "${renderer_args[@]}" || return 1
     echo "$config" > "$native/.port-config"
   fi
   # a unit that crashes the compiler is built again a step lower (scripts/build_units.sh); a real error stops here as before
-  ps2_ninja "$native" ps2run || exit 1
+  ps2_ninja "$native" ps2run || return 1
 }
 
 echo "== [4/6] exploring"
@@ -235,14 +328,23 @@ if [ "$explore" = 1 ]; then
     build_native
     echo "[port] testing round $round of at most $rounds"
     rm -f "$game/misses.txt" "$game/explore.ps2" "$game/explore_ram.bin"
+    programs_before=$(count_programs)
     code=0
-    PS2_DUMP="$game/explore_ram.bin" PS2_GPU_LOW_POWER=1 PS2_VU0_RECORD="$game/vu0" PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --misses "$game/misses.txt" --memcard "$game/explore.ps2" \
+    # The exploring run takes the same graphics adapter as the game will (no PS2_GPU_LOW_POWER): on a laptop with two graphics chips the
+    # low-power one is the integrated chip, and Direct3D 12 on an Intel UHD 630 ran out of memory there and stopped the run inside
+    # wgpuQueueSubmit (#199), which no fallback in the runner can catch. The run is headless, so the faster chip costs nothing.
+    PS2_DUMP="$game/explore_ram.bin" PS2_VU0_RECORD="$game/vu0" PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --misses "$game/misses.txt" --memcard "$game/explore.ps2" \
       "${wide[@]}" "${patches[@]}" --frames "$frames" "${presses[@]}" --frames-dir "$game/shots" --frame-every 300 > "$game/explore.log" 2>&1 || code=$?
     [ "$code" = 0 ] || echo "[port] ps2run exited with code $code" | tee -a "$game/explore.log"
     captured=0
     if [ ${#overlays[@]} -gt 0 ] && [ -f "$game/explore_ram.bin" ]; then
       captured=$("${py[@]}" -I "$here/windows.py" capture "$elf" "$game/explore_ram.bin" "$game/overlays" "$game/misses.txt" | grep -c '^captured' || true)
     fi
+    # a program the run started (LoadExecPS2) is extracted from the disc for the next translation, and a miss in it named as its entry
+    # (the runner itself keeps a copy of a program it started when it finds the game folder, so the new files of the round are counted)
+    fetched=$("${py[@]}" -I "$here/programs.py" fetch "$iso" "$game" "$game/explore.log" "$game/misses.txt") || true
+    [ -z "$fetched" ] || echo "$fetched"
+    started=$(( $(count_programs) - programs_before ))
     reason=$(sed -n 's/^\[ee\] halted: //p' "$game/explore.log" | head -1)
     added=$("${py[@]}" -I - "$game/entries.txt" "$game/misses.txt" <<'EOF'
 import os, sys
@@ -260,8 +362,8 @@ with open(entries, 'a') as out:
 print(len(new))
 EOF
 )
-    echo "round $round: ${reason:-ran to the end}, $added new entry points, $captured new window images"
-    [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || break
+    echo "round $round: ${reason:-ran to the end}, $added new entry points, $captured new window images$([ "${started:-0}" = 0 ] || echo ", $started new programs it started")"
+    [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || [ "${started:-0}" -gt 0 ] || break
     translate
   done
   # One run with no input on a blank card: a game left at its title plays its attract demo, whose vector programs the pressed run
@@ -277,12 +379,11 @@ else
 fi
 
 echo "== [5/6] vector unit programs"
-if compgen -G "$game/vu1/*.bin" > /dev/null || compgen -G "$game/vu0/*.bin" > /dev/null; then
-  "$tools/vurecomp" "$game/vu1" "$generated" --vu0-dir "$game/vu0" | tail -1
-else
-  # vurecomp replaces the old files itself; with nothing recorded it never runs, so programs of an earlier run would stay in the build.
-  rm -f "$generated"/vu1_*.cpp
+vu_summary=$("$tools/vurecomp" "$game/vu1" "$generated" --vu0-dir "$game/vu0" --elf "$elf" | tail -1)
+if [[ "$vu_summary" == "0 VU programs,"* ]]; then
   echo "none recorded, the native runner interprets them and the page compiles them on the fly"
+else
+  echo "$vu_summary"
 fi
 
 echo "== [6/6] builds"

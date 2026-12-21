@@ -2,14 +2,20 @@
 #include "ps2/crash.hpp"
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
+#include "ps2/hide_home.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
 #include "ps2/ee_live.hpp"
+#include "ps2/iop_live.hpp"
 #include "ps2/vu_live.hpp"
 #include "switch_file.hpp"
 #include "undub.hpp"
 #include "save_slots.hpp"
+#ifdef PS2_GS_PCSX2
+#include "../runtime/src/gs/backend.hpp"
+#include "../runtime/src/gs/pcsx2/pcsx2_gs.hpp"
+#endif
 
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
@@ -26,6 +32,7 @@
 #include "achievements.hpp"
 #endif
 
+#include <functional>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -125,7 +132,7 @@ int usage() {
                  "              [--disc image.iso] [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
-                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--aspect-flag hexaddr] [--patches file]\n"
+                 "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--aspect-flag hexaddr] [--widescreen-patches file] [--patches file]\n"
                  "              [--record file] [--no-record] [--replay file [--replay-continue]] [--rtc seconds] [--game-dir dir]\n");
     return 2;
 }
@@ -238,6 +245,7 @@ public:
 #endif
         read_fd_ = fds[0];
         write_fd_ = fds[1];
+        homes_ = &ps2::os::home_names();  // read now, before a crash handler may need it (it must not allocate)
         active_ = true;
         thread_ = std::thread([this] { pump(); });
         if (!file_) std::fprintf(stderr, "[log] no log file could be made in %s or in the temporary folder: this log is not written to disk\n", ps2::os::utf8(folder).c_str());
@@ -248,10 +256,13 @@ public:
 
     // Like flush(), and when the copy thread has not got to the line in time (it is slow or stuck, for example while a virus scanner
     // holds the file), `last` is appended to the log file from here, so a crash line is in the file even then. Used by the crash handlers.
-    void flush_or_write(int wait_ms, const char *last, std::size_t size) {
+    // `last` is changed: the home folder in it becomes "~", as in the rest of the log.
+    void flush_or_write(int wait_ms, char *last, std::size_t size) {
         if (!active_) return;
         if (flush(wait_ms)) return;
         if (path_.empty() || !size) return;
+        char before = 0;
+        size = ps2::os::hide_home(last, size, *homes_, true, before).out;
 #ifdef _WIN32
         const HANDLE h = CreateFileW(ps2::os::path(path_).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) return;
@@ -346,17 +357,37 @@ private:
 #else
             const ssize_t n = read(read_fd_, buffer, sizeof buffer);
 #endif
-            if (n <= 0) return;
+            if (n <= 0) {
+                take({}, true);
+                return;
+            }
             std::string_view chunk(buffer, static_cast<std::size_t>(n));
             for (;;) {
                 const std::size_t at = chunk.find(kMarker);
                 const std::string_view part = at == std::string_view::npos ? chunk : chunk.substr(0, at);
-                if (!part.empty()) record(part);
+                if (!part.empty()) take(part, false);
                 if (at == std::string_view::npos) break;
                 chunk.remove_prefix(at + sizeof kMarker - 1);
+                take({}, true);  // everything written before the flush is out, also an end held back by take()
                 ++seen_;
             }
         }
+    }
+
+    // The player's home folder becomes "~" in everything the copy passes on, writes to the file and keeps in memory (the F9 report
+    // takes its log from there): a log is posted in public, and C:\Users\<name>\... names the player (ps2/hide_home.hpp).
+    // The pipe may cut a home folder in two, so an end of a piece that may still become one is held back until
+    // the next piece decides it, or until a flush or the end of the pipe (`final`). A plain search, no regex: this runs for every piece.
+    void take(std::string_view part, bool final) {
+        if (held_.empty() && (!homes_ || homes_->count == 0)) {
+            if (!part.empty()) record(part);
+            return;
+        }
+        held_.append(part);
+        if (held_.empty()) return;
+        const ps2::os::Hidden r = ps2::os::hide_home(held_.data(), held_.size(), *homes_, final, prev_);
+        if (r.out) record(std::string_view(held_.data(), r.out));
+        held_.erase(0, r.used);
     }
 
     void record(std::string_view part) {
@@ -385,6 +416,9 @@ private:
     int read_fd_ = -1, write_fd_ = -1, saved_ = -1, err_fd_ = 2;
     std::FILE *file_ = nullptr;
     std::string path_;
+    const ps2::os::HomeNames *homes_ = nullptr;
+    std::string held_;  // the end of the last piece, held back by take()
+    char prev_ = 0;     // the last character take() looked at
     std::thread thread_;
     std::mutex m_;
     std::atomic<std::uint64_t> sent_{0}, seen_{0};
@@ -499,6 +533,15 @@ void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *rep
 #endif
 }
 
+}
+
+// Work done after the window opened and before the game runs: with a window it runs while the window goes on answering (window.cpp,
+// while_window_answers), else here as it is.
+static void while_window_open([[maybe_unused]] bool window, const std::function<void()> &work) {
+#ifdef PS2_WINDOW
+    if (window) return while_window_answers(work);
+#endif
+    work();
 }
 
 // One line about the machine for the log, next to the [gpu] lines: a tester's log then says which processor (and how many cores) the speed
@@ -702,9 +745,25 @@ static int run_threads_headless(const std::function<int()> &emulate) {
     while (!done.load())
         if (ps2::render_pending(false, pictures.empty() ? none : save, nullptr, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
     emulation.join();
+#ifdef PS2_GS_PCSX2
+    ps2::gs::close_backend();
+#endif
     std::fflush(nullptr);
     std::_Exit(result);
 }
+
+// What this program was compiled for, read by host/cpu_check.cpp before anything else runs. Plain constants: nothing to execute.
+extern "C" const int ps2run_compiled_for_avx2, ps2run_compiled_for_fma;
+#ifdef __AVX2__
+const int ps2run_compiled_for_avx2 = 1;
+#else
+const int ps2run_compiled_for_avx2 = 0;
+#endif
+#ifdef __FMA__
+const int ps2run_compiled_for_fma = 1;
+#else
+const int ps2run_compiled_for_fma = 0;
+#endif
 
 int main(int argc, char **argv) {
 #ifdef PS2_WINDOW
@@ -719,6 +778,9 @@ int main(int argc, char **argv) {
     start_card_helper();
 #endif
     ps2::crash::enter_thread(ps2::crash::Thread::Main);
+#ifdef PS2_GS_PCSX2
+    ps2::gs::offer(ps2::gs::pcsx2::backend());  // PS2_GS=pcsx2 takes it
+#endif
 #ifdef _WIN32
     // The runtime uses short SDL/condition-variable waits; request 1 ms timer granularity for Windows pacing.
     timeBeginPeriod(1);
@@ -744,6 +806,18 @@ int main(int argc, char **argv) {
     // the file itself and the saves go beside it. Any option after the name still works (--frames, --window, ...).
     ps2::disc::SelfBundleInfo bundle_info;
     const bool use_self_bundle = (argc < 2 || argv[1][0] == '-') && ps2::disc::detect_self_bundle(&bundle_info);
+    if ((argc < 2 || argv[1][0] == '-') && !use_self_bundle && !ps2::disc::bundle_problem().empty()) {
+        // A game too big for one Windows program file comes as the program plus a data file beside it; that file is missing or
+        // damaged. Said in plain words (a box on a double-click, where no console shows).
+        const std::string problem = ps2::disc::bundle_problem();  // already in the log ([disc-bundle] ...)
+#ifdef _WIN32
+        if (argc < 2) {
+            const std::wstring text = ps2::os::path(problem).wstring();
+            MessageBoxW(nullptr, text.c_str(), L"The game cannot start", MB_OK | MB_ICONERROR);
+        }
+#endif
+        return 1;
+    }
     if (argc < 2 && !use_self_bundle) return usage();
     const bool from_disc = use_self_bundle || argv[1][0] == '-';
     std::string program = from_disc ? std::string() : argv[1];
@@ -815,7 +889,7 @@ int main(int argc, char **argv) {
     std::vector<std::string> args{from_disc ? std::string() : std::string(argv[1])};
     [[maybe_unused]] bool window = false, fullscreen = false;
     std::string load_path, given_game_dir;
-    bool no_record = false;
+    bool no_record = false, patches_given = false;
     ps2::g_options.disc_program = from_disc;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
@@ -840,6 +914,10 @@ int main(int argc, char **argv) {
         }
         else if (a == "--patches" && i + 1 < argc) {
             if (!ps2::load_patches(argv[++i])) return usage();
+            patches_given = true;
+        }
+        else if (a == "--widescreen-patches" && i + 1 < argc) {
+            if (!ps2::load_widescreen_patches(argv[++i])) return usage();
         }
         else if (a == "--trace-io") ps2::g_options.trace_io = true;
         else if (a == "--trace-threads") ps2::g_options.trace_threads = true;
@@ -881,6 +959,9 @@ int main(int argc, char **argv) {
         else if (a == "--quick-dir" && i + 1 < argc) ps2::g_options.quick_dir = argv[++i];
         else return usage();
     }
+    // A 16:9 picture that comes with a patch list but with no words of its own to switch is built into the game (Options::widescreen_built).
+    ps2::g_options.widescreen_built = ps2::g_options.widescreen && patches_given && ps2::g_options.wide_patches.empty();
+    if (ps2::g_options.widescreen_built) std::fprintf(stderr, "[wide] the 16:9 picture comes with this game's patches: the widescreen switch is off\n");
 #ifdef PS2_WINDOW
     if (use_self_bundle && !window && ps2::g_options.max_frames == 0) window = true;  // a double-click plays
 #endif
@@ -963,6 +1044,19 @@ int main(int argc, char **argv) {
             std::fprintf(stderr, "[mc] no memory card in slot 1, so the game cannot save: start it with --memcard %s (the app's card for this game; a new file is made)\n",
                          ps2::os::utf8((game_dir / (ps2::os::utf8(game_dir.filename()) + ".ps2")).lexically_normal()).c_str());
     }
+#ifdef PS2_GS_PCSX2
+    {   // PCSX2's renderer looks up the picture fixes for this game by its serial (a game packed into one file: the disc's program has it)
+        std::string serial = disc_serial(program_location);
+        if (serial.empty()) serial = disc_serial(program);
+        if (serial.empty()) {  // started with another program of the disc (Gran Turismo 4's core.elf): the disc names its boot program
+            std::string boot, why;
+            std::vector<std::uint8_t> elf;
+            const bool open = ps2::disc::is_open() || (!ps2::g_options.disc_path.empty() && ps2::disc::open(ps2::g_options.disc_path));
+            if (open && ps2::disc::read_boot_elf(boot, elf, why)) serial = disc_serial(boot);
+        }
+        ps2::gs::pcsx2::set_game(serial, 0, "");
+    }
+#endif
     // The window says which game runs: PS2_WINDOW_TITLE when a launcher sets it, else the disc's serial.
     if (window && ps2::os::env("PS2_WINDOW_TITLE").empty())
         if (const std::string serial = disc_serial(program_location); !serial.empty()) ps2::os::set_env("PS2_WINDOW_TITLE", serial);
@@ -989,7 +1083,18 @@ int main(int argc, char **argv) {
             std::string cache = setting == "1" || setting == "on" ? std::string() : setting;
             if (cache.empty() && use_self_bundle) cache = ps2::disc::ensure_bundle_live_cache("vu1-live");  // libraries packed with the game
             if (cache.empty()) cache = ps2::os::utf8(data_dir / "vu1-live");
-            ps2::vu::live::start(cache);
+            while_window_open(window, [&] { ps2::vu::live::start(cache); });
+        }
+    }
+    // Hot IOP blocks (e.g. sound drivers) are compiled to native code in the background while the game runs.
+    // Off unless PS2_IOP_LIVE asks (PS2_IOP_LIVE=1, or a cache folder), until it is measured on slow PCs: its compiler runs beside the game.
+    {
+        const std::string setting = ps2::os::env("PS2_IOP_LIVE");
+        if (!setting.empty() && setting != "0" && setting != "off") {
+            std::string cache = setting == "1" || setting == "on" ? std::string() : setting;
+            if (cache.empty() && use_self_bundle) cache = ps2::disc::ensure_bundle_live_cache("iop-live");
+            if (cache.empty()) cache = ps2::os::utf8(data_dir / "iop-live");
+            while_window_open(window, [&] { ps2::iop::live::start(cache); });
         }
     }
     register_generated_code();
@@ -1007,9 +1112,11 @@ int main(int argc, char **argv) {
                 if (!packed.empty()) cache = packed;
             }
             // A packed game has no game folder: nothing to write entries.txt and overlays into
-            if (use_self_bundle) ps2::ee::live::start(disc_elf, cache, std::string());
-            else if (from_disc) ps2::ee::live::start(disc_elf, cache, ps2::os::utf8(game_dir));
-            else ps2::ee::live::start(program_location, cache, ps2::os::utf8(game_dir));
+            while_window_open(window, [&] {
+                if (use_self_bundle) ps2::ee::live::start(disc_elf, cache, std::string());
+                else if (from_disc) ps2::ee::live::start(disc_elf, cache, ps2::os::utf8(game_dir));
+                else ps2::ee::live::start(program_location, cache, ps2::os::utf8(game_dir));
+            });
         }
     }
     const auto emulate = [&]() -> int {
@@ -1087,5 +1194,11 @@ int main(int argc, char **argv) {
 #ifdef PS2_RETROACHIEVEMENTS
     if (achievements::start_offline()) ps2::g_options.on_vblank = [] { achievements::offline_frame(); };  // tests: PS2_RA_SET
 #endif
+#ifdef PS2_GS_PCSX2
+    const int result = emulate();
+    ps2::gs::close_backend();
+    return result;
+#else
     return emulate();
+#endif
 }

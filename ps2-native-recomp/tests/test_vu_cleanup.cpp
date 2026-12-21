@@ -6,11 +6,14 @@
 //      are zero" bit set, on every bit pattern that is not a NaN.
 //   1c. The flush done as a multiply by one (vflush_mul_value), with that bit set, against the integer one on every bit pattern
 //      whose exponent is not 255.
-//   2. With the processor's "denormals are zero" bit set, as inside a compiled program: add, subtract, multiply, multiply-add and
+//   2. With the processor's "denormals are zero" bit set and rounding toward zero, as inside a compiled program: add, subtract, multiply, multiply-add and
 //      multiply-subtract done the late way give, after the flush, the bits of the old functions that clean at once; the flags taken
 //      from the unflushed result are the flags of the clean one; and a second operation fed with the unflushed result gives what it
 //      gives fed with the clean one. On every pair of a pool of edge values, on products and sums aimed at the edges (just below the
 //      smallest normal number, where the product rounds up to it; exact denormals; overflow) and on random bit patterns.
+//
+//   3. DIV in line (vdivz), run with the body's MXCSR, against vu::div run with the caller's: Q and the status, on every pair of
+//      exponents (0 to 255 each) with signs and mantissas at random and at the edges, and on random bit patterns.
 //
 // Build and run: c++ -std=c++20 -O2 -msse4.1 -Iruntime/include tests/test_vu_cleanup.cpp -o t && ./t     (or: ninja ps2vucleanuptest)
 // Without SSE4.1 the late helpers are the old ones and the test only shows that; it says which of the two it ran.
@@ -100,7 +103,13 @@ __attribute__((noinline)) void late(const std::uint32_t *a, const std::uint32_t 
 int compare(const char *what, const std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &b, const std::vector<std::uint32_t> &c) {
     const std::size_t quads = a.size() / 4;
     std::vector<Out> want(quads), got(quads);
-    eager(a.data(), b.data(), c.data(), want.data(), quads);
+    {
+        // both inside VuDaz: the body of every compiled VU1 program with arithmetic cuts toward zero (issue #128), the old
+        // functions included (the build without SSE4.1); the operands of the old ones are clean, so "denormals are zero" changes nothing
+        VuDaz daz;
+        eager(a.data(), b.data(), c.data(), want.data(), quads);
+        (void)daz;
+    }
     {
         VuDaz daz;
         late(a.data(), b.data(), c.data(), got.data(), quads);
@@ -173,6 +182,60 @@ int flush_by_multiply() {
 int clamp_of_results() {
     VuDaz daz;
     return clamp_of_results_body();
+}
+
+// 3. vdivz with the body's MXCSR (the pairs where the generator uses it) against vu::div with the caller's.
+__attribute__((noinline)) void div_in_line_body(const std::vector<std::uint32_t> &s, const std::vector<std::uint32_t> &t, std::vector<std::uint32_t> &q,
+                                                std::vector<std::uint32_t> &status) {
+    Vu0Regs r{};
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        r.status = static_cast<std::uint32_t>(i * 2654435761u) & 0xFFFu;
+        vdivz(r, s[i], t[i]);
+        q[i] = r.q;
+        status[i] = r.status;
+    }
+}
+
+int div_in_line() {
+    std::mt19937 g(1234);
+    std::vector<std::uint32_t> s, t;
+    const std::uint32_t edge[] = {0u, 0x7FFFFFu, 1u, 0x400000u, 0x7FFFFEu, 0x000001u};
+    for (std::uint32_t es = 0; es < 256; ++es)
+        for (std::uint32_t et = 0; et < 256; ++et)
+            for (int k = 0; k < 40; ++k) {
+                const std::uint32_t ma = k < 6 ? edge[k] : (g() & 0x7FFFFFu), mb = k < 6 ? edge[(k * 5 + 1) % 6] : (g() & 0x7FFFFFu);
+                s.push_back(((g() & 1u) << 31) | (es << 23) | ma);
+                t.push_back(((g() & 1u) << 31) | (et << 23) | mb);
+            }
+    for (int n = 0; n < 4000000; ++n) {
+        s.push_back(g());
+        t.push_back(g());
+    }
+    const std::size_t n = s.size();
+    std::vector<std::uint32_t> q0(n), st0(n), q1(n), st1(n);
+    Vu0Regs r{};
+    for (std::size_t i = 0; i < n; ++i) {
+        r.status = static_cast<std::uint32_t>(i * 2654435761u) & 0xFFFu;
+        vu::div(r, s[i], t[i]);
+        q0[i] = r.q;
+        st0[i] = r.status;
+    }
+    {
+        VuDaz daz;
+        div_in_line_body(s, t, q1, st1);
+    }
+    std::uint64_t wrong = 0, fast = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::uint32_t es = (s[i] >> 23) & 0xFFu, et = (t[i] >> 23) & 0xFFu;
+        fast += es - 1u < 254u && et - 1u < 254u && es - et + 125u <= 252u;
+        if (q0[i] != q1[i] || st0[i] != st1[i]) {
+            if (wrong < 5) std::printf("  DIV %08X / %08X: %08X %03X in line, %08X %03X vu::div\n", s[i], t[i], q1[i], st1[i], q0[i], st0[i]);
+            ++wrong;
+        }
+    }
+    std::printf("%-28s %9llu pairs (%llu on the fast path), %llu differ\n", "DIV in line against vu::div", static_cast<unsigned long long>(n),
+                static_cast<unsigned long long>(fast), static_cast<unsigned long long>(wrong));
+    return wrong != 0;
 }
 
 int main() {
@@ -275,6 +338,7 @@ int main() {
         }
         bad += compare("random bit patterns", a, b, c);
     }
+    bad += div_in_line();
     std::puts(bad ? "FAILED" : "the late clean-up gives the bits and flags of the old one");
     return bad ? 1 : 0;
 }

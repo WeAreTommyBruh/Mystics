@@ -78,6 +78,7 @@ struct Job {
 using JobHandler = void (*)(const Job &);
 void register_job(std::uint32_t kind, JobHandler handler);
 void schedule(std::uint64_t at, const Job &job);
+void cancel(std::uint32_t kind, std::uint32_t a);  // drops the jobs of this kind with this first argument that have not run yet
 
 Thread *current();
 Thread *thread(int id);
@@ -102,7 +103,8 @@ std::uint32_t hle_stub(const HleFunction &function);
 void move_hle_stubs(const std::vector<std::pair<std::uint32_t, std::uint32_t>> &moves);  // state loading only: see sif.cpp
 void plan_io_stubs(std::vector<std::pair<std::uint32_t, std::uint32_t>> &moves, std::uint32_t first);  // ditto: see io.cpp
 
-void register_library(const std::string &name, std::uint32_t table);
+bool register_library(const std::string &name, std::uint32_t table);
+void release_library(const std::string &name, std::uint32_t table);
 void register_hle_library(const std::string &name, std::uint32_t version);
 bool library_exists(const std::string &name);
 
@@ -128,6 +130,8 @@ void vblank_edge(bool start);
 void install_sif();
 void install_cdvdfsv();
 void install_cdvd();
+std::uint32_t cd_status();
+std::uint32_t cd_tray_req(std::uint32_t mode);
 void install_io();
 void install_io_stubs();  // after every other install_*: see io.cpp
 

@@ -32,6 +32,7 @@ struct BadCode {};
 constexpr std::uint32_t kEcd = 0x4000u, kScd = 0x8000u, kReset = 0x40000000u;
 constexpr std::size_t kFifoBytes = 128;
 constexpr std::uint32_t kD3Qwc = 0x1000B020u;   // fromIPU's quadword count
+constexpr std::uint32_t kD3Chcr = 0x1000B000u;  // fromIPU's control (STR bit 8)
 constexpr int kOutEvent = hw::kEventDma0 + 3;  // the held end of a fromIPU transfer (hold_output_end)
 
 constexpr std::uint8_t kDefaultIntra[64] = {
@@ -637,7 +638,14 @@ bool run_command() {
         const bool ok = atomic([&] {
             skip(cmd & 0x3Fu);
             std::int16_t raw[384];
-            decode_macroblock(raw, (cmd >> 27) & 1u, (cmd >> 25) & 1u, (cmd >> 26) & 1u, (cmd >> 16) & 0x1Fu);
+            const bool intra = (cmd >> 27) & 1u;
+            decode_macroblock(raw, intra, (cmd >> 25) & 1u, (cmd >> 26) & 1u, (cmd >> 16) & 0x1Fu);
+            // An intra macroblock comes out as pixels, saturated to 0..255 (MPEG-2 video, ISO/IEC 13818-2: a reconstructed block is
+            // saturated to 0..255, and an intra block has no prediction to add; IDEC does the same before its colour conversion); only
+            // a non-intra one is a signed difference. Games that pack BDEC's intra output straight to bytes got the IDCT's small
+            // negative ringing as large values (a report for Ace Combat 04's briefing video, its "VERSION" text: -28 packed as 228).
+            if (intra)
+                for (std::int16_t &v : raw) v = static_cast<std::int16_t>(std::clamp<int>(v, 0, 255));
             emit_raw16(raw);
         });
         if (!ok) return false;
@@ -775,12 +783,24 @@ void step() {
     top_up();
 }
 
+// PS2_TRACE_IPU or PS2_TRACE_DMA: what becomes of a held fromIPU end, and IPU resets (#146: the logo's held end never showed up)
+bool trace_hold() {
+    static const bool trace = std::getenv("PS2_TRACE_IPU") != nullptr || std::getenv("PS2_TRACE_DMA") != nullptr;
+    return trace;
+}
+
 void release_output() {
     g_out_held = false;
+    if (trace_hold() && !(dmac::read(kD3Chcr) & 0x100u))
+        std::fprintf(stderr, "[ipu] the held end of fromIPU is due, but the program stopped the channel (%zu qwords wait in the IPU)\n",
+                     (g_out.size() - g_out_pos) / 16);
     step();
 }
 
 void cancel_held_output() {
+    if (g_out_held && trace_hold())
+        std::fprintf(stderr, "[ipu] a reset drops the held end of fromIPU (D3 qwc %u, frame %llu)\n", dmac::read(kD3Qwc),
+                     static_cast<unsigned long long>(ps2::frames_run()));
     g_out_held = false;
     if (scheduled_at(kOutEvent) != UINT64_MAX) schedule(kOutEvent, UINT64_MAX, [] {});
 }
@@ -793,9 +813,10 @@ void cancel_held_output() {
 // count holds), it gives IDEC, starts fromIPU for the first half, and its fromIPU handler starts the second half. Ending at the start
 // lost that interrupt, so the handler never ran for the logo; it started the stale second half much later, after the film's first
 // colour conversion, and that transfer never ended: the film stopped at its first B-picture, waiting for it.
-// So the data goes to memory at once, as before (the GIF chain the game starts behind it reads it right away here; the console
-// stalls that chain on the fromIPU address instead), all but the last quadword: that one, and with it the channel's end and its
-// interrupt, comes 2 cycles a quadword later (the bus time, as the VIF1 read-back in dmac.cpp). A transfer the waiting output
+// So the data goes to memory at once, as before, all but the last quadword: that one, and with it the channel's end and its
+// interrupt, comes 2 cycles a quadword later (the bus time, as the VIF1 read-back in dmac.cpp). The GIF chain the game starts
+// behind it reads what is in memory right away and, under D_CTRL stall control (dmac.cpp), waits at D_STADR for that last
+// quadword and for the second half, so it cannot end before both ends have reached the handler. A transfer the waiting output
 // cannot fill still ends when a later command gives the rest, unchanged.
 void hold_output_end() {
     const std::uint32_t qwc = dmac::read(kD3Qwc);
@@ -877,6 +898,13 @@ void write32(std::uint32_t a, std::uint32_t v) {
         g_qsc = (v >> 16) & 0x1Fu;
         g_first = true;
         g_count = v & 0x7FFu;
+        // On real hardware IDEC takes hundreds of cycles to produce its first macroblock. Holding fromIPU briefly when it is
+        // already running avoids draining decoded output synchronously inside the IPU_CMD write before the program finishes
+        // configuring its real fromIPU transfer (e.g. Atelier Iris 2, issue #111).
+        if (g_last == kIdec && !g_out_held && (dmac::read(kD3Chcr) & 0x100u)) {
+            g_out_held = true;
+            schedule(kOutEvent, now() + 128ull, release_output);
+        }
         step();
         {
             static const char *trace = std::getenv("PS2_TRACE_IPU");
@@ -888,6 +916,10 @@ void write32(std::uint32_t a, std::uint32_t v) {
         break;
     case 0x10002010u:
         if (v & kReset) {
+            if (trace_hold())
+                std::fprintf(stderr, "[ipu] reset (IPU_CTRL RST, frame %llu): %zu qwords of output dropped, fromIPU %s with %u qwords left\n",
+                             static_cast<unsigned long long>(ps2::frames_run()), (g_out.size() - g_out_pos) / 16,
+                             (dmac::read(kD3Chcr) & 0x100u) ? "running" : "stopped", dmac::read(kD3Qwc));
             g_starved = false;
             g_in.clear();
             g_out.clear();

@@ -52,3 +52,5 @@ rm -rf "$probe"
 
 export CMAKE_PREFIX_PATH="$L2_ROOT/deps/sdl2${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 export LD_LIBRARY_PATH="$L2_ROOT/deps/sdl2/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+# ps2-native-recomp's setup.sh (v0.1.0) checks SDL2 through sdl2-config: the local copy's, when there is one
+[ -x "$L2_ROOT/deps/sdl2/bin/sdl2-config" ] && export PATH="$L2_ROOT/deps/sdl2/bin:$PATH"

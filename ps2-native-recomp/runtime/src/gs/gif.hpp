@@ -12,6 +12,7 @@ struct TripTicket;
 namespace ps2::gif {
 
 void state(ps2::state::Stream &s);
+void renderer_changed(bool other);  // gs.cpp, use_backend, on the drawing thread: our walk over the packets hands its place to the other renderer's, or takes it back
 
 void reset();
 void stats();
@@ -29,6 +30,7 @@ std::uint32_t read(std::uint32_t a);
 void write(std::uint32_t a, std::uint32_t v);
 // MSKPATH3 from VIF1, reported back to the EE in GIF_STAT.M3P
 void set_path3_masked(bool masked);
+bool path3_masked();
 // Forgets PATH3 data held back by the mask, on the thread that holds it
 void drop_held();
 // VIF1 has run out of work (its DMA ended), so an unmasked PATH3 has the GIF to itself

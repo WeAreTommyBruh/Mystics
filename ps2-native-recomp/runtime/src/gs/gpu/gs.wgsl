@@ -480,19 +480,12 @@ fn copy_write(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (i >= w * h * n) {
         return;
     }
-    let dir = prm(7u);
     let k = i % n;
     let x = (i / n) % w;
     let y = (i / n) / w;
-    var sx = x;
-    var sy = y;
-    if ((dir & 1u) != 0u) {
-        sx = w - 1u - x;
-    }
-    if ((dir & 2u) != 0u) {
-        sy = h - 1u - y;
-    }
-    let src_at = (sy * w + sx) * n + k;
+    // TRXPOS.DIR (prm(7)) only sets the GS scan order for overlapping local-to-local transfers,
+    // never mirroring or flipping coordinates; copy_read already snapshots the source into scratch.
+    let src_at = (y * w + x) * n + k;
     if (src_at >= arrayLength(&scratch)) {
         return;
     }
@@ -985,6 +978,7 @@ var<private> upscaled_source: bool = false;
 // The texture is a picture the GS drew (gpu.cpp kRenderedSource, set while video effects are on): a blended 2D piece reading one is
 // a screen effect (a glow over the whole scene) and leaves `marks` alone.
 var<private> rendered_source: bool = false;
+var<private> self_tex: bool = false;
 
 fn sharpen(f: f32) -> f32 {
     return clamp((f - 0.5) * f32(SCALE) * 0.5 * f32(SHARP) + 0.5, 0.0, 1.0);
@@ -1010,6 +1004,9 @@ fn sample_upscaled(s: Setup, uin: f32, vin: f32) -> u32 {
 }
 
 fn sample(s: Setup, uin: f32, vin: f32, k: u32) -> u32 {
+    if (self_tex) {
+        return convert(s, load_at(pix_fl, k));
+    }
     if (rt_copy) {
         return sample_scaled(s, uin, vin);
     }
@@ -1098,9 +1095,9 @@ fn blend_levels(a: u32, b: u32, f: f32) -> u32 {
 
 // Whether a setup's pixels can read a mip level above 0 (as mip_top_of in gpu.cpp): MXL > 0, a *_MIPMAP_* reduction filter, and with LCM = 1 a
 // K above 0. A setup whose mipmap words only give reduction a filter of its own (MMIN 0 or 1, or MXL 0) reads level 0 like any other, and
-// sprites keep the console-centre sampling of `point` (shade_at): Digital Devil Saga squeezes a 384-line picture into 160 lines with LCM = 1,
-// K = 0, MMAG bilinear, MMIN nearest (so always MMAG, level 0), and without that sampling the finer rows of the last line blended in texture
-// row 384, memory past the picture (a line along the bottom of its movies at 2x and 3x).
+// sprites keep the sampling of `point` (shade_at): Digital Devil Saga squeezes a 384-line picture into 160 lines with LCM = 1, K = 0, MMAG
+// bilinear, MMIN nearest (so always MMAG, level 0); the finer rows of its last line must not blend in texture row 384, memory past the
+// picture (a line along the bottom of its movies at 2x and 3x), which the clamp to the sprite's own pixels in shade_at prevents.
 fn mip_levels(s: Setup) -> bool {
     if (!HAS_MIP || s.mip == 0u) {
         return false;
@@ -1245,6 +1242,33 @@ struct Attr {
 var<private> pix_fl: Loc;
 var<private> pix_zl: Loc;
 
+// A batch whose frame and depth buffer share memory (prm 11, its serial, is not 0; gpu.cpp, flush_batch). The frame and depth formats lay out
+// their blocks differently, so one pixel's colour can land in the word that holds another pixel's depth, and the two threads would write it in
+// no fixed order (God of War's ship: a different picture every run). Here each thread keeps its pixel's depth to itself: it starts from the
+// memory as it was before the batch (the batch copy, which then covers the shared words) and goes on with the depths this pixel's shapes write,
+// so the depth test sees exactly what it would see alone. The depth is written to the batch's list in `scratch` (prm 10) instead of to memory,
+// and zmerge writes it after all colours: where a word is both, the depth is written last, the same in every run.
+var<private> alias_serial: u32 = 0u;
+var<private> alias_z: u32 = 0u;
+var<private> alias_have = false;
+var<private> alias_written = false;
+
+// The depth now at the pixel's depth place: memory, or in a shared batch the thread's own copy.
+fn depth_at(k: u32) -> u32 {
+    if (alias_serial == 0u) {
+        return load_at(pix_zl, k);
+    }
+    if (!alias_have) {
+        alias_have = true;
+        if (in_snapshot(pix_zl.word)) {
+            alias_z = (scratch[(pix_zl.word - snapshot_lo) * SCALE * SCALE + k] >> pix_zl.shift) & pix_zl.mask;
+        } else {
+            alias_z = load_at(pix_zl, k);
+        }
+    }
+    return alias_z;
+}
+
 // The scissor, the scan mask and the depth test of a pixel, done by shade_at as soon as the shape's depth there is known, before its colour
 // and texture coordinates are worked out (plot then skips them). They only read, so doing them first changes nothing drawn; but in the God of
 // War fights every covered pixel of a third of the (shape, 8 x 2 group) pairs fails the depth test, and such a group now leaves before the
@@ -1267,7 +1291,7 @@ fn early(s: Setup, x: i32, y: i32, k: u32, zin: u32) -> bool {
         }
         if (ztst != 1u) {
             let z = min(zin, s.zmax);
-            let old = load_at(pix_zl, k) & s.zmax;
+            let old = depth_at(k) & s.zmax;
             if ((ztst == 2u && z < old) || (ztst == 3u && z <= old)) {
                 return false;
             }
@@ -1610,7 +1634,13 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
         }
     }
     if (write_z && zte) {
-        store(zl, k, z);
+        if (alias_serial != 0u) {
+            alias_z = z & zl.mask;
+            alias_have = true;
+            alias_written = true;
+        } else {
+            store(zl, k, z);
+        }
     }
 }
 
@@ -1644,18 +1674,36 @@ fn edge_in(w: f32, inclusive: u32) -> bool {
     return w > 0.0 || (w == 0.0 && inclusive != 0u);
 }
 
+// The edge from (ax, ay) to (bx, by) at (qx, qy), positive on its left, always worked out from the lower of its two corners. Two
+// triangles that share an edge name its corners in opposite orders, and only the same operations in the same order give exactly
+// opposite values there: a shader compiler may fuse a*b - c*d into one fma, and fma(a, b, -cd) is not -fma(c, d, -ab) in the last
+// bit. A sample that lies on the shared edge (at 3x every few samples along the diagonal of a full-screen fade, whose vertices sit
+// on whole pixels while the samples sit on thirds) then went to both halves (drawn twice, a dark dot in a fade) or to neither (a
+// dot of the picture below showing through a black screen). Computed one way for both, it goes to exactly one, by the edge rule.
+fn edge_at(ax: f32, ay: f32, bx: f32, by: f32, qx: f32, qy: f32) -> f32 {
+    let swap = bx < ax || (bx == ax && by < ay);
+    let lx = select(ax, bx, swap);
+    let ly = select(ay, by, swap);
+    let hx = select(bx, ax, swap);
+    let hy = select(by, ay, swap);
+    let w = cross2(lx - qx, hy - qy, hx - qx, ly - qy);
+    return select(w, -w, swap);
+}
+
 fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     rt_copy = false;
-    // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource)
+    // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource),
+    // bit 9 when a nearest triangle reads strictly its own framebuffer pixel (gpu.cpp, kSelfTex)
     let kind = data[p + 1u] & 0xFFu;
     upscaled_source = (data[p + 1u] & 0x100u) != 0u;
     rendered_source = (data[p + 1u] & 0x400u) != 0u;
+    self_tex = (data[p + 1u] & 0x200u) != 0u;
     var at: Attr;
     var filter_texture = false;
     var footprint = Footprint(vec2<f32>(0.0), 1.0, 1u);
     sharp_sprite = false;
     piece_2d = kind != 0u;
-    let allow_filter = (data[p + 1u] & 0x200u) != 0u;
+    let allow_filter = (data[p + 1u] & 0x800u) != 0u;  // gpu.cpp kFilterTexture
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1665,9 +1713,9 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let x2 = fat(p + 8u);
             let y2 = fat(p + 9u);
             let inv = fat(p + 10u);
-            let s0 = cross2(x1 - px, y2 - py, x2 - px, y1 - py) * inv;
-            let s1 = cross2(x2 - px, y0 - py, x0 - px, y2 - py) * inv;
-            let c2 = cross2(x0 - px, y1 - py, x1 - px, y0 - py) * inv;
+            let s0 = edge_at(x1, y1, x2, y2, px, py) * inv;
+            let s1 = edge_at(x2, y2, x0, y0, px, py) * inv;
+            let c2 = edge_at(x0, y0, x1, y1, px, py) * inv;
             let inclusive = data[p + 27u];
             // An edge that is exactly horizontal or vertical decides coverage at the console pixel's centre, as a sprite does
             // below: 2D pieces laid side by side for the console's grid (Digital Devil Saga's solar-noise dial is two
@@ -1694,9 +1742,9 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             let a0 = scaled_rect && (x1 == x2 || y1 == y2);
             let a1 = scaled_rect && (x2 == x0 || y2 == y0);
             let a2 = scaled_rect && (x0 == x1 || y0 == y1);
-            let ce0 = cross2(x1 - cx, y2 - cy, x2 - cx, y1 - cy) * inv;
-            let ce1 = cross2(x2 - cx, y0 - cy, x0 - cx, y2 - cy) * inv;
-            let ce2 = cross2(x0 - cx, y1 - cy, x1 - cx, y0 - cy) * inv;
+            let ce0 = edge_at(x1, y1, x2, y2, cx, cy) * inv;
+            let ce1 = edge_at(x2, y2, x0, y0, cx, cy) * inv;
+            let ce2 = edge_at(x0, y0, x1, y1, cx, cy) * inv;
             // Such a half covers a sample only when the console pixel's centre lies in the whole rectangle, i.e. the triangle's
             // bounding box (left and top inclusive, as the edge rule): the half's own two straight edges are only two of the
             // rectangle's four. Tested on those two alone, the half below a diagonal took the samples next to its far corner whose
@@ -1810,10 +1858,14 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             rt_copy = SCALE > 1u && has(s, F_TME) && direct && s.dec == 0xFFFFFFFFu && near_x && near_y && !exact;
             filter_texture = filter_texture && !rt_copy;
             let point = !filter_texture && has(s, F_TME) && !is_hd_override && (!has(s, F_BILINEAR) || (direct && !upscaled_source)) && !mip_levels(s);
-            if (point && abs(du) >= abs(dx) * 0.999) {
+            // A sprite drawn one texel to one pixel reads at the console pixel's corner, as at native size. A picture shrunk onto
+            // the screen does not: snapped, every sample of a pixel read the same spot and the picture came out at the console's
+            // resolution in blocks of SCALE x SCALE (Digital Devil Saga's movies, 384 lines squeezed into 160, at 4x). Its
+            // samples keep their own places; the clamp below keeps them on the texels the sprite covers.
+            if (point && near_x && abs(du) >= abs(dx) * 0.999) {
                 ux = f32(x);
             }
-            if (point && abs(dv) >= abs(dy) * 0.999) {
+            if (point && near_y && abs(dv) >= abs(dy) * 0.999) {
                 uy = f32(y);
             }
             let cx = f32(x);
@@ -1913,7 +1965,8 @@ fn decode(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let s = load_setup(prm(0u));
     let x = i & ((1u << s.tw) - 1u);
-    let y = i >> s.tw;
+    // prm(3u) is the starting texel row (0 for full/cached decodes; >= 0 for partial-row picture decodes).
+    let y = prm(3u) + (i >> s.tw);
     decoded[prm(1u) + i] = convert(s, load_at(addr(s.tf, x, y), 0u));
 }
 
@@ -1926,6 +1979,28 @@ fn snapshot(@builtin(global_invocation_id) gid: vec3<u32>) {
     let run = prm(3u) * SCALE * SCALE;
     let at = (i / run) * prm(2u) * SCALE * SCALE + i % run;
     scratch[at] = atomicLoad(&vram[prm(0u) * SCALE * SCALE + at]);
+}
+
+// zmerge: the depths a shared batch kept back (raster, depth_at), written after its colours. prm 0 the batch's setups (its depth format words),
+// 1 the list in `scratch` (two words per sample of the batch's box: depth, serial), 2 the batch's serial, 3 / 4 the box's first sample column and row,
+// 5 its width and 6 its number of samples. With prm 2 = 0 (before the draw) it only clears the list's serials: a sample no shape reaches keeps
+// what an earlier user of `scratch` left there, which must not pass for this batch's serial.
+@compute @workgroup_size(64)
+fn zmerge(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let i = gid.x + gid.y * 64u * 1024u;
+    if (i >= prm(6u)) {
+        return;
+    }
+    if (prm(2u) == 0u) {
+        scratch[prm(1u) + i * 2u + 1u] = 0u;
+        return;
+    }
+    if (scratch[prm(1u) + i * 2u + 1u] != prm(2u)) {
+        return;
+    }
+    let sx = prm(3u) + i % prm(5u);
+    let sy = prm(4u) + i / prm(5u);
+    store(addr(fmt_at(prm(0u) + 35u), sx / SCALE, sy / SCALE), (sy % SCALE) * SCALE + sx % SCALE, scratch[prm(1u) + i * 2u]);
 }
 
 @compute @workgroup_size(64)
@@ -1969,27 +2044,41 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     snapshot_run = prm(8u);
     snapshot_inv = 1.0 / f32(snapshot_stride);
     let mips = prm(9u);
-    var last_setup = 0xFFFFFFFFu;
-    var s: Setup;
-    for (var i = 0u; i < count; i = i + 1u) {
-        let h = first + i;
+    alias_serial = prm(11u);
+    // Every set-up of a batch has the same frame and depth buffer: the batch key (gpu.cpp, cache.key) is FRAME's base, width and format and
+    // ZBUF's base and format, the only inputs of a set-up's frame and depth format words (30 to 39, fmt_words). So the pixel's frame and depth
+    // places are worked out once here, from the batch's first set-up, instead of on every change of set-up.
+    pix_fl = addr(fmt_at(setups + 30u), u32(x), u32(y));
+    pix_zl = addr(fmt_at(setups + 35u), u32(x), u32(y));
+    // The pixel's place packed as a shape box is (x | y << 16): a box word minus it, or it minus a box word, has its bit 15 or 31 set exactly
+    // when that side of the box excludes the pixel (all values are below 2048, a box is never empty, and a borrow out of the low half only
+    // happens when the low half already says "outside").
+    let xy = u32(x) | (u32(y) << 16u);
+    for (var h = first; h < first + count; h = h + 1u) {
         let p = prims + ((data[lists + (h >> 1u)] >> ((h & 1u) * 16u)) & 0xFFFFu) * PRIM_WORDS;
-        let si = data[p];
-        if (si != last_setup) {
-            s = load_setup(setups + si * SETUP_WORDS);
-            if (HAS_MIP && mips != 0xFFFFFFFFu) {
-                s.mip_at = mips + si * MIP_WORDS;
-                s.mip = data[s.mip_at];
-            }
-            pix_fl = addr(s.ff, u32(x), u32(y));
-            pix_zl = addr(s.zf, u32(x), u32(y));
-            last_setup = si;
-        }
         let lo = data[p + 2u];
         let hi = data[p + 3u];
-        if (x < i32(lo & 0xFFFFu) || y < i32(lo >> 16u) || x > i32(hi & 0xFFFFu) || y > i32(hi >> 16u)) {
+        if ((((xy - lo) | (hi - xy)) & 0x80008000u) != 0u) {
             continue;
         }
+        // The set-up is read again for every shape that reaches the pixel, not kept from the shape before: its words are the same for the whole
+        // group of threads and come from the cache, while a set-up kept across the loop (with the index it belongs to) cost the Intel compiler
+        // more than the reads (draw program 5 to 6 % faster in the God of War fights).
+        let si = data[p];
+        var s = load_setup(setups + si * SETUP_WORDS);
+        if (HAS_MIP && mips != 0xFFFFFFFFu) {
+            s.mip_at = mips + si * MIP_WORDS;
+            s.mip = data[s.mip_at];
+        }
         shade_at(p, s, x, y, k, px, py);
+    }
+    if (alias_written) {  // a shared batch (depth_at): the pixel's depth goes to the batch's list, zmerge writes it
+        let cx = sx - prm(12u);
+        let cy = sy - prm(13u);
+        if (cx < prm(14u) && cy < prm(15u)) {
+            let at = prm(10u) + (cy * prm(14u) + cx) * 2u;
+            scratch[at] = alias_z;
+            scratch[at + 1u] = alias_serial;
+        }
     }
 }

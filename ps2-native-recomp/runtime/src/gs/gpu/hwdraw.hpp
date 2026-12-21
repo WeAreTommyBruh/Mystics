@@ -14,7 +14,7 @@ namespace ps2::gs::gpu::hw {
 
 bool enabled();  // PS2_GPU_HW=1
 bool match();    // PS2_GPU_HW_MATCH=1: the compute path leaves out the shapes the trial leaves out (to compare the two pictures like for like)
-bool left_out(const std::uint32_t *prim, const std::uint32_t *setup);
+bool left_out(const std::uint32_t *prim, const std::uint32_t *setup, std::uint32_t scale);
 
 // PS2_GPU_HW_CLASS=1 (with PS2_GPU_BENCH): every shape of the frame is sorted into one class and the compute path is timed without each class.
 bool class_enabled();
@@ -105,6 +105,7 @@ void pal_state(const std::uint32_t *words, std::size_t count);  // a saved state
 bool live_pending();                           // card work waits for the next submit
 bool live_before(std::uint32_t command);       // card work waits that goes before compute command `command`
 void live_prepare();                           // submit: the data of the card's work goes to the card
+void live_encode_stage(WGPUCommandEncoder enc);  // submit: copy the staging buffer into the card's buffers before any pass opens
 // submit: encode the card's work that goes before compute command `upto`. `pass` is the caller's open compute pass (or null): the card's own compute work (loads,
 // write-backs) goes into it instead of a pass of its own. Returns the compute pass that is open afterwards (the same, another one, or null after a render pass);
 // the caller goes on with it or begins a new one.

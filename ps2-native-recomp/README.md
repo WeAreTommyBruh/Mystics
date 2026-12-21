@@ -1,17 +1,21 @@
+<p align="center"><img src="assets/logo.svg" width="180" alt="ps2-native-recomp logo: a red low-poly crab"></p>
+
 # ps2-native-recomp
 
 Turns a PS2 game disc you own into a native Windows or Linux program by static recompilation: the code of the PS2's
-main processor is translated to C++ and compiled, and the rest of the console is emulated. 55 games work as far as they
-have been tested, 35 of them out of the box, with zero game-specific code. God of War II has been played from start to
+main processor is translated to C++ and compiled, and the rest of the console is emulated. 90 games work as far as they
+have been tested, 35 of them out of the box, with no game-specific code in the runtime. God of War II has been played from start to
 end. **This project is at an early stage** and still changes a lot.
 
 **How it works, from the disc to the picture: [read the explanation](#how-it-works).**
+
+Questions or a game to report? [Join the Discord](https://discord.gg/FmfGys9a6c).
 
 Built on [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri (MIT).
 
 https://github.com/user-attachments/assets/32487cfd-b222-4e72-9c46-1fe71fafbd08
 
-**35 games ran out of the box, with zero game-specific code:** God of War, Gran Turismo 4, Tekken 4, The King of Fighters XI, God Hand, Ecco the
+**35 games ran out of the box, with no game-specific code in the runtime:** God of War, Gran Turismo 4, Tekken 4, The King of Fighters XI, God Hand, Ecco the
 Dolphin: Defender of the Future, The Super Dimension Fortress Macross, Armored Trooper VOTOMS, Ben 10: Alien Force, Samurai
 Western, Thunder Force VI, Raiden III, Heavenly Guardian, Shin Megami Tensei: Nocturne, Persona 4, Tales of the Abyss, Digimon World Data Squad, Football Kingdom, College Basketball 2K5, Castlevania: Lament of Innocence, Auto Modellista, Viewtiful Joe, Hudson Selection Vol. 4: Takahashi Meijin no Boukenjima, Robot Alchemic Drive, Altered Beast, Mister Moskeeto, Twisted Metal: Head-On, Quake III Revolution, Sonic Heroes, Return to Castle Wolfenstein: Operation Resurrection, SpongeBob SquarePants: Battle for Bikini Bottom, Tony Hawk's Pro Skater 3, Peter Jackson's King Kong, No One Lives Forever and Red Faction. *Out of the box* means nobody changed anything for these games: the
 tool recompiled the disc as it is, and the game played (as far as it has been played, see [*What runs*](#what-runs)). Gran Turismo 4 needs one small build step that
@@ -20,32 +24,34 @@ unpacks its program; the runtime has no code for it.
 **The goal is a universal tool:** any PS2 game, recompiled the same way, with no work for each game. When a game doesn't run
 yet, the fix goes into the tool, so it helps every game.
 
-**Don't expect every game to work on the first try.** Only a few games have been tried so far, and each game uses the
+**Don't expect every game to work on the first try.** Only about a hundred games have been tried so far, and each game uses the
 console a little differently, so many still stop at a black screen, crash, or play with missing sound or wrong pictures.
 When a game doesn't work, please send me a report (see [*Playtesters wanted*](#playtesters-wanted)): every report shows
 me what to fix next, and one fix often helps several games at once.
+
+Want to help? The [pinned issue](https://github.com/exoteric33/ps2-native-recomp/issues/178) lists tasks anyone can pick up, speed work included.
 
 ## What it does
 
 - **Turns your disc into a PC game:** in the app, choose the disc image, press *Build*, then *Play*. You get a program of
   its own with a desktop shortcut. The app downloads its own build tools, so nothing has to be installed.
 - **Windows and Linux**, drawing through Direct3D 12 or Vulkan.
-- **Keyboard and mouse or a game controller**, with a key card (F1) and keys you can change.
+- **Keyboard and mouse or a game controller**, with a quick menu (F1) and keys you can change.
 - **Saving:** quick saves (F5 and F8) and the game's own memory card saves.
 - **A clearer picture:** sharper text and HUD, smoother edges, picture styles to switch between (F2), and twice the
   resolution on a strong graphics card.
 - **Widescreen and other patches** from PCSX2's community, picked in the app.
 - **Smooth sound** when a game runs below full speed: it is stretched instead of chopped.
 - **Nothing left out:** game code the first build did not see is translated while you play and kept for the next start.
+- **One file to take along:** *Make one file* packs your built game and its disc into one file for another PC.
 
 ## How far it is
 
-Still early: the project went public on 28 October 2026. God of War II has been played from start to end. 61
+Still early: the project went public on 28 October 2026. God of War II has been played from start to end. 80
 other games play as far as testers got, among them God of War, Gran Turismo 4, Resident Evil 4, Silent Hill 2,
 Shadow of the Colossus and Tekken 4 (the full list is in [*What runs*](#what-runs)). Most PS2 games have not been tried
 yet, and some still stop at a black screen or crash. 54 of the 55 programs of a free PS2 test suite print exactly what a
-real console prints. **It is not faster than PCSX2 yet:** on the same laptop PCSX2 is faster in every scene I measured (see
-[*Not faster than PCSX2 yet*](#not-faster-than-pcsx2-yet)).
+real console prints. Since v0.1.0 there is a new, much faster way to draw the picture: see [*Two ways to draw*](#two-ways-to-draw).
 
 ## Why recompile instead of emulate
 
@@ -59,26 +65,20 @@ the PS2's main processor into C++ and compiles it into a normal program. That gi
 - **A game whose code can be changed:** fixes and improvements can go right into the game itself, not only around it.
   That is what opens the door to the ideas below.
 
-### Not faster than PCSX2 yet
+### Two ways to draw
 
-I measured both on the same laptop (Intel Core 5 120U with its built-in Intel graphics, Windows 11, November 2026), in
-the same scenes, at the PS2's own resolution. **PCSX2 was faster in every scene.** But the goal still is to beat PCSX2
-performance-wise.
-
-PCSX2 also runs far more games today and has many years of work behind it. If your game doesn't run here yet, or runs too
-slowly, PCSX2 is the better choice for now.
+**New in v0.1.0: a much faster renderer.** PCSX2's graphics code is now built in, and the game's main code is still recompiled. The God of War fights I tested run more than twice as fast as before on my Intel laptop, and more than four times as fast at 4x resolution on an RTX 3070 Ti. It's new and off by default, so tell me if something looks wrong.
 
 Under the hood, the rest of the console (graphics chip, vector units, sound, disc, controller, memory card) is rebuilt
-in a runtime that draws with WebGPU (wgpu-native, on Vulkan or Direct3D 12). [How that works](#the-graphics-chip).
+in a runtime. My own renderer draws with WebGPU (wgpu-native, on Vulkan or Direct3D 12). [How that works](#the-graphics-chip).
 
 ## Ideas for later
 
 Not promises, just where this can go:
 
-- **An in-game menu** for resolution, picture look and 16:9.
-- **A folder you can move:** the game program and your disc image together, to take to another PC.
+- **More in the quick menu (F1):** resolution, picture look and 16:9.
 - **60 fps** for games that run at 30, where the game allows it, and **mods** that change the game's code directly.
-- **Faster than PCSX2**, so more games reach full speed on built-in laptop graphics (today it is slower, see above).
+- **Faster than PCSX2** in every game, so more games reach full speed on built-in laptop graphics.
 - **The Steam Deck and other handhelds:** Linux already works; it needs testing there.
 - **More games:** every report shows me what to fix next.
 
@@ -90,7 +90,7 @@ translated cache is complete or correct; the offline build and cache validation 
 
 ## What runs
 
-Tried with real discs (mine are US releases), as far as each was played; known problems are named in the row:
+Tried with real discs (mine are mostly US releases), as far as each was played; known problems are named in the row:
 
 | Game | How far | Tested by |
 |---|---|---|
@@ -147,15 +147,44 @@ Tried with real discs (mine are US releases), as far as each was played; known p
 | Tony Hawk's Pro Skater 3 (USA) | plays well: all levels played at full speed (60 fps) with a game controller; no problems found ([#92](https://github.com/exoteric33/ps2-native-recomp/issues/92)) | m3tabolic |
 | Peter Jackson's King Kong (USA) | plays well: all levels and the dinosaur fights, about three hours, mostly at 60 fps with a game controller; the opening boat scene runs slow with stretched sound, and small horizontal lines show up ([#93](https://github.com/exoteric33/ps2-native-recomp/issues/93)) | m3tabolic |
 | No One Lives Forever (USA) | plays well, not played through yet: to scene 7 at 60 fps with occasional dips, with a game controller; no problems found ([#94](https://github.com/exoteric33/ps2-native-recomp/issues/94)) | m3tabolic |
-| Champions of Norrath (USA) | runs, not played through yet: into the game and playing; heavy slowdown in places with many torches and fire effects ([#57](https://github.com/exoteric33/ps2-native-recomp/issues/57)) | davidsdullea |
+| Champions of Norrath (USA) | plays, not played through yet: a tester got to just before the end of Act 1 with no crashes; the surface runs well, but the underground parts and places with many torches and fire effects slow down a lot ([#57](https://github.com/exoteric33/ps2-native-recomp/issues/57), [#137](https://github.com/exoteric33/ps2-native-recomp/issues/137)) | davidsdullea, YurieKevin |
 | Red Faction (USA) | plays well, not played through yet: about 3 hours (a third of the game) at full speed (about 30 fps) with a game controller; no problems found ([#107](https://github.com/exoteric33/ps2-native-recomp/issues/107)) | m3tabolic |
 | Half-Life (USA) | runs, not played through yet: menus and maps at full speed; the missing sound in the maps is fixed since the update of 2026-11-14 ([#105](https://github.com/exoteric33/ps2-native-recomp/issues/105)) | ChuckBurry200 |
 | Wacky Races: Starring Dastardly & Muttley (Europe) | plays well: played from start to end at full speed with a game controller, and at 60 Hz the picture fits the window without being cropped; at 50 Hz the picture shakes, so 60 Hz is the way to play it (Linux, a Radeon RX 6900 XT; [#129](https://github.com/exoteric33/ps2-native-recomp/issues/129)) | Roblox90864 |
-| Resident Evil Code: Veronica X (USA) | plays well, not played through yet: the first areas at 60 fps with a game controller; it slowed down with several zombies until *Make it faster*; thin lines around text and in the inventory at 2x and above, which PCSX2 shows too ([#135](https://github.com/exoteric33/ps2-native-recomp/issues/135)) | ultra-magic-peta |
+| Resident Evil Code: Veronica X (USA) | plays well: **played from start to end** at 60 fps with a game controller, rated 4.8 of 5 by the tester; in two blur effects (the military trap room with the golden lugers, the underwater passage after the submarine) the bottom half of the screen stays frozen, which PCSX2 shows right; thin lines around text and in the inventory at 2x and above, which PCSX2 shows too ([#135](https://github.com/exoteric33/ps2-native-recomp/issues/135)) | ultra-magic-peta |
 | Mortal Kombat: Deception (USA) | plays well, not played through yet: the Konquest story mode with Shujinko at 60 fps, no problems found (Windows 10, an RTX 5050, keyboard and mouse; [#138](https://github.com/exoteric33/ps2-native-recomp/issues/138)) | udiorusfm-tech |
 | Mortal Kombat: Armageddon (USA) | plays well, not played through yet: fights, Konquest and Motor Kombat, "runs perfectly fine" ([#26](https://github.com/exoteric33/ps2-native-recomp/issues/26)) | nahshongraham97 |
 | Syphon Filter: Logan's Shadow (USA) | plays well, not played through yet: into gameplay, pretty smooth; the first start stays black for a few minutes while the game's code is translated (Windows 10, an RTX 4070 Ti Super, a game controller; [#147](https://github.com/exoteric33/ps2-native-recomp/issues/147)) | 2r1zt-byte |
 | Steambot Chronicles (USA) | plays well, not played through yet: to the Hayabusa Plateau in 16:9 with no visual or game-breaking bugs, about 60 fps at 2x resolution; at 3x it slows to 20 to 30 fps, and some new areas slow down for a few seconds (Windows 11, an RTX 3050 laptop, keyboard and mouse and a game controller; [#148](https://github.com/exoteric33/ps2-native-recomp/issues/148)) | GoofyLackin69 |
+| Silent Hill 4: The Room (Japan) | plays, not played through yet: the opening, the main menu and into the apartment at full speed (about 30 fps, like the PS2); a section of wall in the apartment shows through, a new memory card brings up a "no card, start anyway?" question (the left choice goes on), and the sound can drop out for a moment while new game code is translated (Windows 11, an Intel Arc A750; [#230](https://github.com/exoteric33/ps2-native-recomp/issues/230)) | AlexXT |
+| The Fast and the Furious (USA) | plays well, not played through yet: "runs flawlessly" at 55 to 60 fps at 480p, the PS2's own resolution; at 720p 30 to 40 fps, since the graphics card does the drawing and a GTX 970 is near its limit there; a drop to 5 to 10 fps right after loading (Windows 10, a GTX 970, a game controller; [#238](https://github.com/exoteric33/ps2-native-recomp/issues/238)). An earlier test on a 2-core laptop with a GeForce 940MX ran at only 10 to 15 fps ([#63](https://github.com/exoteric33/ps2-native-recomp/issues/63)) | deltarnr15-sudo, Miyuki-17 |
+| Gradius V (USA) | runs, not played through yet: first a black screen, now it works (Windows 11, a laptop with AMD graphics, a game controller; [#29](https://github.com/exoteric33/ps2-native-recomp/issues/29)) | Pacioso |
+| HSX: HyperSonic.Xtreme (USA) | plays well, not played through yet: the first series of 6 races, held to 30 fps like on a PS2 (checked against a real PS2), and the films at normal speed (Windows 11, an RTX 3070, a game controller; [#44](https://github.com/exoteric33/ps2-native-recomp/issues/44)) | m3tabolic |
+| Killzone (USA) | plays well, not played through yet: part of every level at full speed (about 30 fps), no bugs or crashes; a new level runs slowly for about its first minute while its graphics code is translated (Windows 11, a game controller; [#112](https://github.com/exoteric33/ps2-native-recomp/issues/112)) | m3tabolic |
+| Seek and Destroy (Europe) | runs, not played through yet: the title, the tank selection and a short play, smooth; the tank's cannon sound plays since a fix (Windows 11, an RTX 3070, a game controller; [#106](https://github.com/exoteric33/ps2-native-recomp/issues/106)) | Upercat |
+| Champions of Norrath (Europe) | runs, not played through yet: into the game and playing; the 3D animation in the main menu stands still, and online play does not work (the network adapter is not emulated) (Windows 11, an RTX 2060, a game controller; [#99](https://github.com/exoteric33/ps2-native-recomp/issues/99)) | sandroct |
+| Medal of Honor: Vanguard (USA) | plays, not played through yet: the first mission and the start of the second with no real problems, about 60 fps, down to about 40 when you are hit; bright lines around the muzzle flash at 4x (not at 1x), fewer since an update, and the 16:9 patch stretches the view when aiming (Windows 11, a Radeon RX 9070 XT, a game controller; [#114](https://github.com/exoteric33/ps2-native-recomp/issues/114)) | ryzenpeak |
+| Burnout Dominator (USA) | runs, not played through yet: the menus and races; car textures are missing, the screen turns white when braking, and the sound crackles now and then (Linux, a Radeon RX 6800, a game controller; [#126](https://github.com/exoteric33/ps2-native-recomp/issues/126)) | HenriHTTP |
+| Call of Duty 3 (USA) | plays, not played through yet: the first mission at 60 fps; the letters on the typewriter keys and the graphics in the game look right since the fix of 2026-12-05 (Windows 11, a Radeon RX 9070 XT, a game controller; [#128](https://github.com/exoteric33/ps2-native-recomp/issues/128)) | dankensk |
+| Grand Theft Auto: San Andreas (USA) | plays, not played through yet: to the third mission at 60 fps; on the first start the logos run at 1 to 5 fps until the game has loaded, and the films stutter (Windows 10, an RTX 5050, keyboard and mouse; [#136](https://github.com/exoteric33/ps2-native-recomp/issues/136)) | udiorusfm-tech |
+| ATV Offroad Fury 3 (USA) | runs, not played through yet: the menus; loading a map stopped at 30 to 50 % in every mode, and since a fix training and a single event load and play ([#132](https://github.com/exoteric33/ps2-native-recomp/issues/132)) | sergiohodarf, me |
+| Tom Clancy's Ghost Recon 2 (USA) | runs, not played through yet: the menus, the films and gameplay; in gameplay the game runs too fast (PCSX2 holds it to 30 fps) (Windows 10, an RTX 4070 Ti Super; [#141](https://github.com/exoteric33/ps2-native-recomp/issues/141)) | 2r1zt-byte |
+| Cowboy Bebop: Tsuioku no Serenade (Japan) | runs, not played through yet: first a black screen; since a fix of its sound driver "working flawlessly" (Windows 10, an RTX 4070 Ti Super; [#143](https://github.com/exoteric33/ps2-native-recomp/issues/143)) | 2r1zt-byte |
+| The Simpsons: Road Rage (USA) | runs, not played through yet: smooth in the menus; in the game the speed dips into the 30s (Windows 11, a laptop with AMD Radeon graphics, keyboard and mouse; [#153](https://github.com/exoteric33/ps2-native-recomp/issues/153)) | Sonic200430 |
+| Silent Hill 3 (USA) | runs, not played through yet: the first area at 30 fps; dark shapes come off Heather and objects where the shadows should be (Windows 11, an RTX 5070, a game controller; [#154](https://github.com/exoteric33/ps2-native-recomp/issues/154)) | cmw9ers |
+| 21 Card Games (Europe) | runs, not played through yet: past the intro films into the game, with the controller working since two fixes (Windows, an RTX 3070 Ti, an Xbox Series X controller; [#161](https://github.com/exoteric33/ps2-native-recomp/issues/161)) | ripsnortntear |
+| Digital Devil Saga (USA) | runs, not played through yet: the title, New Game and the opening film until you take control; the speech was slow at first, fine after *Make it faster*; with a Steam Controller the O button did not work (Windows 11, a Radeon RX 9060 XT; [#164](https://github.com/exoteric33/ps2-native-recomp/issues/164)) | malystryx1500 |
+| PaRappa the Rapper 2 (Europe) | runs, not played through yet: the title and the stages at 4x and in 16:9, the 3D scenes clean since two fixes; a black box shows in the top left corner (Windows, an RTX 3060; [#196](https://github.com/exoteric33/ps2-native-recomp/issues/196)) | Sussybaka1018 |
+| Crash Nitro Kart (USA) | runs, not played through yet: first it stopped at the intro film; since a fix the intro and the films in the game play (Windows 11, an RTX 2060; [#199](https://github.com/exoteric33/ps2-native-recomp/issues/199)) | paralhama, ripsnortntear |
+| Bloody Roar 4 (USA) | **played from start to end**, with a game controller (Windows 11, an i7-3770K and a GTX 750 Ti; [#254](https://github.com/exoteric33/ps2-native-recomp/issues/254)) | udha19 |
+| Ape Escape 3 (USA) | runs, not played through yet: a new game a third of the way in at a steady 60 fps with a game controller, small glitches in the pause menu (Windows 11, a Ryzen 7 9800X3D and an RTX 5060 Ti; [#248](https://github.com/exoteric33/ps2-native-recomp/issues/248)) | BleedWeed |
+| 007: Quantum of Solace (USA) | runs, not played through yet: first a black screen; since a fix the first mission played to its end with no problems (Windows 10, an RTX 4070 Ti Super; [#87](https://github.com/exoteric33/ps2-native-recomp/issues/87)) | 2r1zt-byte, Rello00 |
+| Harry Potter and the Chamber of Secrets (USA) | runs, not played through yet: first it froze after the intro and ran in slow motion; with the fixes a tester runs around in the game at full speed (the game itself shows 30 pictures a second), and at twice the resolution a bit below it (Windows 11, a laptop with Intel Arc graphics, keyboard and mouse; [#247](https://github.com/exoteric33/ps2-native-recomp/issues/247)) | Kindrede-Lab |
+| Harry Potter and the Prisoner of Azkaban (USA) | runs, not played through yet: first a crash at the opening film; since a fix the game plays, early parts only so far; some textures look too rough and the speed dips now and then (Windows 10, an RTX 4070 Ti Super; [#146](https://github.com/exoteric33/ps2-native-recomp/issues/146)) | 2r1zt-byte |
+| XGIII: Extreme G Racing (Europe) | runs, not played through yet: first it froze at the main menu; now the menus and a lap of a race, with some slowdown (Windows, a Ryzen 9 5900X and an RTX 3080 Ti) | Treman Buss |
+| Primal (USA) | plays well, not played through yet: the first mission area and a fight, smooth at 50+ fps (Windows 11, an Intel Arc Pro B70, keyboard and mouse; [#282](https://github.com/exoteric33/ps2-native-recomp/issues/282)) | Deathnetworks |
+| NHL Hitz 20-03 (Europe) | plays, not played through yet: menus, team and arena select, two periods with goals and replays, sound fine; the loading screen before a game hangs if X is pressed in the first seconds on the stadium select screen, so wait about 10 seconds there (Windows 11, a Radeon RX 7900 XTX; [#283](https://github.com/exoteric33/ps2-native-recomp/issues/283)) | Tatarflava |
+| ESPN NHL 2K5 (Europe) | plays well, not played through yet: menus, profile and memory card, a quick game of about 8 minutes with goals, penalties, replays and the pause menu at full speed (Windows 11, a Radeon RX 7900 XTX; [#285](https://github.com/exoteric33/ps2-native-recomp/issues/285)) | Tatarflava |
 
 Known not to work yet (reported by playtesters, on my list to fix):
 
@@ -166,7 +195,7 @@ Known not to work yet (reported by playtesters, on my list to fix):
 54 of the 55 programs of the free [ps2autotests](https://github.com/unknownbrackets/ps2autotests) suite print exactly
 what the console prints (`python scripts/autotests.py`).
 
-Not checked yet: any other game from start to end, macOS since my changes, Windows 10, and every other game.
+Not checked yet: most games from start to end, and most PS2 games in general.
 
 ## Playtesters wanted
 
@@ -176,7 +205,8 @@ don't have, from weak laptops to big graphics cards.
 
 1. Build a game you own (see *Get started* below) and play it.
 2. When something looks, sounds or behaves wrong, press **F9** right there. It notes the spot, and the game goes on.
-3. Open a [playtest report](https://github.com/exoteric33/ps2-native-recomp/issues/new?template=playtest.yml): the game,
+3. In the app press **Send a report**, add a note and press *Send*. Or open a
+   [playtest report](https://github.com/exoteric33/ps2-native-recomp/issues/new?template=playtest.yml): the game,
    your PC, how far you got, what went wrong, and the text of `log.txt` and `info.txt` from the newest folder in
    `reports\`. If you'd rather not use GitHub, write to me at exoteric54@gmail.com.
 
@@ -210,12 +240,16 @@ prints. Checked on CachyOS with an NVIDIA graphics card.
 
 ## Playing
 
-- **F1** shows all keys. They can be changed in `keys.ini` (the F1 card has a button for it).
+- **F1** opens the quick menu (or hold Select, then Start on a controller): keys, quick save and load, full screen. Keys can be
+  changed there or in `keys.ini`.
 - Keyboard and mouse: **W A S D** is the left stick, the mouse buttons, **Space**, **E**, **Q**, **F** and **Shift** are the
   game's buttons (the F1 card shows which is which), **Esc** is Start.
 - A game controller works too (any controller SDL knows).
 - **F5** quick save, **F8** quick load, **F11** full screen, **F2** switches between picture styles.
 - Twice the resolution: set `PS2_SCALE=2` before starting the game (for a strong graphics card).
+- A game that also slows down on a real console (a heavy scene, or a 60 fps patch from *Choose extras*): `PS2_EE_SPEED=200`
+  gives its main processor twice the console's time per frame (100 to 400; 100 is the console). It needs a faster PC and can
+  upset games that count on the console's timing.
 - Widescreen and other patches: in the app, *Choose extras...* looks up PCSX2's community patches for the game when you
   ask it to. On the command line: `port.sh --pnach FILE --pnach-section "Widescreen 16:9"`.
 - Parts of a game that the first build did not see are translated while you play and kept for the next start. The first
@@ -339,6 +373,8 @@ If not, the interpreter runs it, and an unknown VU1 program is compiled in the b
 
 ### The graphics chip
 
+This part is about my own renderer; the other one is PCSX2's (see [*Two ways to draw*](#two-ways-to-draw)).
+
 This is where most of the time goes. The GS keeps pictures and textures in the same 4 MiB of memory, in a scrambled layout of
 its own (pixels are not stored row by row), and games rely on that: they draw into memory and then read the same memory as a
 texture. So here that memory is one big buffer on your graphics card, in the console's own layout, and all drawing is done by
@@ -359,7 +395,7 @@ no graphics API can be opened.
 
 The gain is exactness: the program controls every bit of memory and every step of the arithmetic. The cost is that every pixel
 goes through a general-purpose program, with the scrambled address worked out before each read and write. That is the main
-reason it is [slower than PCSX2](#not-faster-than-pcsx2-yet) today.
+reason it is slower than PCSX2's renderer.
 
 **An experimental second way to draw, for contributors.** There is also a path that hands the plain shapes to the graphics card's
 own triangle hardware, the way PC games draw, while the compute programs keep everything it cannot do. It is off by default
@@ -407,13 +443,13 @@ console prints. GitHub builds every change on Linux and macOS; Windows I build a
 ### What it stands on
 
 Drawing goes through [wgpu-native](https://github.com/gfx-rs/wgpu-native) (WebGPU), which uses Direct3D 12 or Vulkan, and Metal
-on a Mac. SDL2 gives the window, the input and the sound device. On Windows it is built with llvm-mingw (clang) instead of Visual
+on a Mac. The second renderer is the graphics part of [PCSX2](https://github.com/PCSX2/pcsx2). SDL2 gives the window, the input and the sound device. On Windows it is built with llvm-mingw (clang) instead of Visual
 Studio, because the code uses clang's vector features and llvm-mingw is a plain zip that the app can download by itself. The app
 runs the same build steps as the command line.
 
 ### What it does not do
 
-- **Speed.** It is slower than PCSX2 in every scene I measured, mostly because of the graphics chip's programs.
+- **Speed.** With my own renderer it is slower than PCSX2 in every scene I measured, mostly because of the graphics chip's programs.
 - **Exact timing.** One cycle per instruction, with no caches and no memory delays. Transfers, vector programs and drawing take no
   game time at all. A game that races two processors against each other or measures such things can go wrong.
 - **Exact pictures.** The drawing follows the chip's rules as far as they are known and tested, but wrong pictures happen.
@@ -427,7 +463,11 @@ runs the same build steps as the command line.
 The recompiler and the runtime started as [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri,
 which also runs on macOS and in the browser; its README explains how the recompiler and the runtime work.
 
-MIT, see [LICENSE](LICENSE): the original copyright is Samir Nuri's, and my changes are under the same license. The VLC
+GPL-3.0-or-later since v0.1.0, because the graphics code comes from PCSX2. Older versions stay MIT. If you only play, nothing
+changes for you. If you share a changed version or a program that contains this code, it has to be GPL too, with its source.
+
+See [LICENSE](LICENSE) and [NOTICE.txt](NOTICE.txt). The original copyright is Samir Nuri's, and his MIT license is in
+[LICENSE-MIT.txt](LICENSE-MIT.txt). The graphics part in `pcsx2-gs` is by the PCSX2 Dev Team. The VLC
 tables of the MPEG decoder are adapted from [Play!](https://github.com/jpd002/Play-) (BSD 2-clause, notice in
 `runtime/src/ipu/NOTICE`). wgpu-native, SDL2 and the build tools are downloaded from their own release pages, not shipped.
 PCSX2's patch files are downloaded to your PC when you ask for them, not shipped.

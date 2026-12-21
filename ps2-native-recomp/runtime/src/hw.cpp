@@ -199,15 +199,21 @@ void reset() {
     gs::reset();
     gif::reset();
     vif::reset();
+    vu::cancel_vu0_poll();
     vu::reset();
     dmac::reset();
     ipu::reset();
     g_regs.clear();
     for (Timer &t : g_timers) t = Timer{};
+    // T2 starts out counting (CUE | CLKS=2, bus clock / 256) because a game needs it: Ape Escape 2 reads T2_COUNT at
+    // start-up without programming T2_MODE to seed its VU0 random number generator, and a seed of 0 is a fixed point of
+    // VRNEXT, so its first level hangs. T3 runs for the kernel's alarms (CMPE | CUE | CLKS=3).
+    g_timers[2].mode = 0x082u;
     g_timers[3].mode = 0x183u;
 }
 
 void vblank_start() {
+    dmac::flush_vif1();
     intc_raise(2);
     gs::vblank(true);
     std::uint32_t counts[4];
@@ -358,9 +364,84 @@ void spin_watch(std::uint32_t value) {
     w.streak = 0;
 }
 
+// The same for a waiting loop on a timer's count: a game that waits a number of ticks reads Tn_COUNT again and again (Atlus's SDF
+// library, sdfGetRunTimeCount: Digital Devil Saga waits 100 H-blank ticks after every chunk its disc stream copies in, and the
+// first visit to an area streams many). A counter of H-blanks keeps its value for thousands of
+// cycles, and between two ticks the loop is the same fixed point as above: the same value read, the same registers, the same number
+// of cycles between the reads, nothing else read or written slowly and no system call in between (the timer read itself moves
+// g_slow_seq once). The clock then moves forward by whole turns, but never so far that a skipped read would come at or after the next
+// tick, so every read the game makes gives what it gives without the skip. The turns are counted in the slice's own cycles, which
+// stay exact where the clock's may not (an EE that runs faster than the console). PS2_NO_SPIN_SKIP=1 switches it off too.
+struct TimerSpin {
+    int timer = -1;
+    std::uint32_t value = 0, streak = 0;
+    std::uint64_t seq = 0, slice = 0, skipped = 0;
+    std::int64_t at = 0, delta = 0;
+    RegSnapshot regs;
+};
+TimerSpin g_timer_spin;
+
+void timer_spin_watch(int n, std::uint32_t value) {
+    TimerSpin &w = g_timer_spin;
+    static const bool off = std::getenv("PS2_NO_SPIN_SKIP") != nullptr;
+    if (off) return;
+    const std::int64_t at = slice_used();
+    const std::uint64_t slice = slice_number();
+    if (n != w.timer || value != w.value || g_slow_seq != w.seq + 1 || slice != w.slice || at <= w.at) {
+        w.timer = n;
+        w.value = value;
+        w.seq = g_slow_seq;
+        w.slice = slice;
+        w.at = at;
+        w.streak = 0;
+        return;
+    }
+    const std::int64_t delta = at - w.at;
+    w.seq = g_slow_seq;
+    w.at = at;
+    if (++w.streak < kSpinAfter) return;
+    if (w.streak == kSpinAfter) {
+        snapshot(w.regs);
+        w.delta = delta;
+        return;
+    }
+    if (delta != w.delta || !same_registers(w.regs)) {
+        snapshot(w.regs);
+        w.delta = delta;
+        w.streak = kSpinAfter;
+        return;
+    }
+    if (w.streak < kSpinAfter + 2) return;
+    // whole turns the slice still holds (never past the next event), a multiple of four as above
+    const std::int64_t left = g_cpu.budget;
+    std::int64_t turns = left > 1 ? (left - 1) / delta : 0;
+    turns -= turns % 4;
+    // the last skipped read must still come before the count changes
+    const Timer &t = g_timers[n];
+    if (counting(t) && turns > 0) {
+        const std::uint64_t div = timer_divider(t);
+        const std::uint64_t change = t.base + ((now() - t.base) / div + 1) * div;
+        if (now_at(at + turns * delta) >= change) {
+            std::int64_t lo = 0, hi = turns / 4;  // in fours: lo fits, hi does not
+            while (hi - lo > 1) {
+                const std::int64_t mid = (lo + hi) / 2;
+                if (now_at(at + mid * 4 * delta) < change) lo = mid;
+                else hi = mid;
+            }
+            turns = lo * 4;
+        }
+    }
+    if (turns <= 0) return;
+    const std::int64_t skip = turns * delta;
+    g_cpu.budget = static_cast<std::int32_t>(left - skip);
+    w.skipped += static_cast<std::uint64_t>(skip);
+    w.at = at + skip;
+    w.streak = 0;
+}
+
 }  // namespace
 
-std::uint64_t spin_skipped_cycles() { return g_spin.skipped; }
+std::uint64_t spin_skipped_cycles() { return g_spin.skipped + g_timer_spin.skipped; }
 
 std::uint32_t read_intc_stat() {
     const std::uint32_t value = g_intc_stat | (kernel::interruptible() ? g_intc_latched : 0u);
@@ -371,17 +452,27 @@ std::uint32_t read_intc_stat() {
 std::uint32_t read32(std::uint32_t a) {
     if (a == kIntcStat) return read_intc_stat();
     if (a == kIntcMask) return g_intc_mask;
-    if (a == kDmacStat) return g_dmac_stat;
+    if (a == kDmacStat) {
+        dmac::flush_vif1();
+        return g_dmac_stat;
+    }
     if (a >= 0x12000000u && a < 0x12002000u) return static_cast<std::uint32_t>(gs::read_privileged(a & ~7u) >> ((a & 4u) * 8));
     if (dmac::owns(a)) return dmac::read(a);
     if (a >= 0x10003000u && a < 0x10003800u) return gif::read(a);
     if (a >= 0x10003800u && a < 0x10003C00u) return vif::read(0, a & 0x3FFu);
-    if (a >= 0x10003C00u && a < 0x10004000u) return vif::read(1, a & 0x3FFu);
+    if (a >= 0x10003C00u && a < 0x10004000u) {
+        dmac::flush_vif1();
+        return vif::read(1, a & 0x3FFu);
+    }
     if (a >= 0x10002000u && a < 0x10002040u) return ipu::read32(a);
     if (is_timer(a)) {
         const int n = timer_index(a);
         switch (a & 0x30u) {
-        case 0x00: return timer_read(n);
+        case 0x00: {
+            const std::uint32_t value = timer_read(n);
+            timer_spin_watch(n, value);
+            return value;
+        }
         case 0x10: return g_timers[n].mode;
         case 0x20: return g_timers[n].comp;
         default: return g_timers[n].hold;
@@ -431,7 +522,11 @@ void write32(std::uint32_t a, std::uint32_t v) {
     if (a == 0x1000F590u) dmac::enable_write(v);  // D_ENABLEW: stored below, read back through 0x1000F520
     if (a >= 0x10003000u && a < 0x10003800u) { gif::write(a, v); return; }
     if (a >= 0x10003800u && a < 0x10003C00u) { vif::write(0, a & 0x3FFu, v); return; }
-    if (a >= 0x10003C00u && a < 0x10004000u) { vif::write(1, a & 0x3FFu, v); return; }
+    if (a >= 0x10003C00u && a < 0x10004000u) {
+        dmac::flush_vif1();
+        vif::write(1, a & 0x3FFu, v);
+        return;
+    }
     if ((a >= 0x10002000u && a < 0x10002040u) || (a >= 0x10007010u && a < 0x10007020u)) { ipu::write32(a, v); return; }
     if (is_timer(a)) {
         const int n = timer_index(a);
@@ -486,7 +581,11 @@ void read128(std::uint32_t a, Reg128 &out) {
 void write128(std::uint32_t a, const Reg128 &v) {
     const auto *bytes = reinterpret_cast<const std::uint8_t *>(&v);
     if (a >= 0x10004000u && a < 0x10005000u) { vif::transfer(0, bytes, 1); return; }
-    if (a >= 0x10005000u && a < 0x10006000u) { vif::transfer(1, bytes, 1); return; }
+    if (a >= 0x10005000u && a < 0x10006000u) {
+        dmac::flush_vif1();
+        vif::transfer(1, bytes, 1);
+        return;
+    }
     if (a >= 0x10006000u && a < 0x10007000u) { gif::transfer(3, bytes, 1); return; }
     if (a >= 0x10007010u && a < 0x10007020u) { ipu::write_fifo(bytes); return; }
     report("write128", a, v.d[0]);
