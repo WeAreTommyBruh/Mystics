@@ -1967,6 +1967,178 @@ bool config_row_seen() {
     return at && at + 8 >= configrow::g_pictures.load(std::memory_order_relaxed);
 }
 
+// The battle's Switch Party button (Settings > Gameplay > Party switching), drawn by the GS as one of the game's own command boxes.
+namespace battlebtn {
+// The game's command boxes (UP/LEFT/RIGHT/DOWN, ATTACK/ITEM/GUARD/ORIGIN): two shaded parallelogram strips (a darkening pass, then
+// purple fading to the right; z 0xFFFFFD, 16 lines high, the top 24 pixels right of the bottom), the yellow underline (sprites of
+// texture 0x3380, z 0xFFFFFE, 8 lines from the top, from 8 pixels in to 30 short of the right) and white letters in the menu font
+// (sprites, z 0xFFFFFF). The strips mostly take the packed strip path past kick(), so a box is found by its underline; ours is the
+// page's last box again (the one last in the picture before), a row lower and as wide as the label needs: its two passes drawn as
+// the game's (same corners, colours and blending), its underline pieces, and the label in the game's font, right after the first
+// letter of that box with the registers the game drew it with.
+std::mutex g_lock;
+std::string g_text;
+std::atomic<bool> g_show{false};
+std::atomic<std::uint64_t> g_seen{0};
+std::atomic<int> g_x0{0}, g_y0{0}, g_x1{0}, g_y1{0};  // where it was last drawn, in the game's 640x224 page
+struct Piece {
+    Vertex v[2];
+    std::uint64_t prim, prmode, prmodecont;
+    Context ctx[2];
+};
+std::vector<Piece> g_line;         // the underline pieces of the box being drawn
+int g_boxes = 0;
+int g_uy0 = -1, g_ux0 = 0, g_ux1 = 0;  // the box's underline (1/16, without the offset)
+int g_last_y = -1, g_prev_last_y = -1, g_prev_boxes = 0;
+bool g_done = false, g_due = false, g_letter = false;
+Piece g_first{};                   // the first letter of the box
+constexpr int kRow = 26;           // lines lower than the last box
+void replay(State &s) {
+    g_done = true;
+    std::string text;
+    {
+        std::lock_guard hold(g_lock);
+        text = g_text;
+    }
+    if (g_line.empty() || text.empty()) return;
+    const int width = (static_cast<int>(text.size()) - 1) * 10 + 16;
+    const int bx0 = g_ux0 - 8 * 16, bx1 = g_ux1 + 30 * 16, by0 = g_uy0 - 8 * 16, by1 = by0 + 16 * 16;
+    const int wide = std::max(0, (width + 2 * 40) * 16 - (bx1 - bx0)), mid = (bx0 + bx1) / 2, down = kRow * 16;
+    const std::uint64_t prim = s.prim, prmode = s.prmode, prmodecont = s.prmodecont;
+    const Context ctx0 = s.ctx[0], ctx1 = s.ctx[1];
+    const Vertex q[3] = {s.queue[0], s.queue[1], s.queue[2]};
+    const Piece &l = g_first;
+    std::uint64_t attr = l.prim;
+    if (!(l.prmodecont & 1u)) attr = (l.prim & 7u) | (l.prmode & ~7ull);
+    const int c = static_cast<int>((attr >> 9) & 1u);
+    const int ofx = static_cast<int>(l.ctx[c].xyoffset & 0xFFFFu), ofy = static_cast<int>((l.ctx[c].xyoffset >> 32) & 0xFFFFu);
+    const auto use = [&](const Piece &p) {
+        s.prim = p.prim, s.prmode = p.prmode, s.prmodecont = p.prmodecont, s.ctx[0] = p.ctx[0], s.ctx[1] = p.ctx[1];
+        ++g_setup_generation, ++g_ui_generation;
+    };
+    // the two passes: triangles of the letter's registers less the texture, blended as the game blends them
+    const int X0 = bx0 + ofx, X1 = bx1 + wide + ofx, Y0 = by0 + down + ofy, Y1 = by1 + down + ofy;
+    const std::uint32_t xs[4] = {static_cast<std::uint32_t>(X0 + 24 * 16), static_cast<std::uint32_t>(X1), static_cast<std::uint32_t>(X0),
+                                 static_cast<std::uint32_t>(X1 - 24 * 16)};
+    const std::uint32_t ys[4] = {static_cast<std::uint32_t>(Y0), static_cast<std::uint32_t>(Y0), static_cast<std::uint32_t>(Y1),
+                                 static_cast<std::uint32_t>(Y1)};
+    for (int pass = 0; pass < 2; ++pass) {
+        Piece p = l;
+        p.prim = 3u | 0x8u | 0x40u | 0x100u | (static_cast<std::uint64_t>(c) << 9);  // triangle, Gouraud, blended, UV, the context
+        p.prmodecont |= 1u;
+        p.ctx[c].alpha = pass == 0 ? 0x8000000042ull : 0x8000000044ull;  // (0 - Cs) * As + Cd, then (Cs - Cd) * As + Cd
+        use(p);
+        Vertex v[4];
+        for (int i = 0; i < 4; ++i) {
+            v[i] = l.v[0];
+            v[i].x = xs[i], v[i].y = ys[i], v[i].z = 0xFFFFFDu;
+            const bool right = i == 1 || i == 3;
+            const std::uint32_t rgba = pass == 0 ? 0x80808020u : right ? 0x0C153D00u : 0x4D27C780u;
+            v[i].r = rgba >> 24, v[i].g = (rgba >> 16) & 0xFF, v[i].b = (rgba >> 8) & 0xFF, v[i].a = rgba & 0xFF;
+        }
+        s.queue[0] = v[0], s.queue[1] = v[1], s.queue[2] = v[2];
+        draw_queue(s, 3);
+        s.queue[0] = v[1], s.queue[1] = v[2], s.queue[2] = v[3];
+        draw_queue(s, 3);
+    }
+    // the underline: pieces right of the middle move right, the one across it stretches
+    const auto palette = [&](const Piece &p) {  // its own palette (a texture of 8 or 4 bits)
+        const std::uint64_t tex0 = p.ctx[c].tex0;
+        const std::uint32_t psm = static_cast<std::uint32_t>((tex0 >> 20) & 0x3Fu);
+        if (psm == 0x13u || psm == 0x14u || psm == 0x1Bu || psm == 0x24u || psm == 0x2Cu) load_clut((tex0 & ~(7ull << 61)) | (1ull << 61));
+    };
+    if (!g_line.empty()) palette(g_line.front());
+    for (const Piece &p : g_line) {
+        use(p);
+        const int pofx = static_cast<int>(p.ctx[c].xyoffset & 0xFFFFu);
+        for (int i = 0; i < 2; ++i) s.queue[i] = p.v[i], s.queue[i].y += static_cast<std::uint32_t>(down);
+        const int a = static_cast<int>(p.v[0].x) - pofx, b = static_cast<int>(p.v[1].x) - pofx;
+        if (std::min(a, b) >= mid) s.queue[0].x += wide, s.queue[1].x += wide;
+        else if (std::max(a, b) > mid) (a > b ? s.queue[0] : s.queue[1]).x += wide;
+        draw_queue(s, 2);
+    }
+    // the label in the letters' font and registers, in the middle of the box
+    use(l);
+    palette(l);
+    const int top = std::min(static_cast<int>(l.v[0].y), static_cast<int>(l.v[1].y)) + down;
+    int x = mid + wide / 2 - width * 8 + ofx;
+    for (char ch : text) {
+        int u = 0, v = 0;
+        bool low = false;
+        if (configrow::glyph(ch, u, v, low)) {
+            for (int i = 0; i < 2; ++i) {
+                s.queue[i] = l.v[0];
+                s.queue[i].x = static_cast<std::uint32_t>(x + i * 16 * 16);
+                s.queue[i].y = static_cast<std::uint32_t>(top + (low ? 16 : 0) + i * 8 * 16);
+                s.queue[i].u = static_cast<std::uint32_t>((u + i * 16) * 16), s.queue[i].v = static_cast<std::uint32_t>((v + i * 16) * 16 + 4);
+            }
+            draw_queue(s, 2);
+        }
+        x += 10 * 16;
+    }
+    s.prim = prim, s.prmode = prmode, s.prmodecont = prmodecont, s.ctx[0] = ctx0, s.ctx[1] = ctx1;
+    s.queue[0] = q[0], s.queue[1] = q[1], s.queue[2] = q[2];
+    ++g_setup_generation, ++g_ui_generation;
+    g_x0.store(bx0 / 16), g_x1.store((bx1 + wide) / 16), g_y0.store((by0 + down) / 16), g_y1.store((by1 + down) / 16);
+    g_seen.store(configrow::g_pictures.load(std::memory_order_relaxed), std::memory_order_relaxed);
+}
+// every primitive before it is drawn (kick): finds the boxes by their underlines and letters
+void before(State &s, int needed, std::uint32_t prim) {
+    if (g_done || g_due || prim != 6 || needed != 2) return;
+    std::uint64_t attr = s.prim;
+    if (!(s.prmodecont & 1u)) attr = (s.prim & 7u) | (s.prmode & ~7ull);
+    if (!(attr & 0x100u) || !(attr & 0x10u)) return;  // UV-textured sprites of the page
+    const std::uint32_t z = std::min(s.queue[0].z, s.queue[1].z);
+    if (z != 0xFFFFFEu && z != 0xFFFFFFu) return;
+    const Context &c = s.ctx[(attr >> 9) & 1u];
+    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    const int x0 = std::min(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx;
+    const int x1 = std::max(static_cast<int>(s.queue[0].x), static_cast<int>(s.queue[1].x)) - ofx;
+    const int y0 = std::min(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy;
+    const int y1 = std::max(static_cast<int>(s.queue[0].y), static_cast<int>(s.queue[1].y)) - ofy;
+    Piece p{};
+    p.v[0] = s.queue[0], p.v[1] = s.queue[1], p.prim = s.prim, p.prmode = s.prmode, p.prmodecont = s.prmodecont, p.ctx[0] = s.ctx[0], p.ctx[1] = s.ctx[1];
+    if (z == 0xFFFFFEu) {  // an underline piece: 8 lines high, from the box's underline texture
+        if ((c.tex0 & 0x3FFFu) != 0x3380u || y1 - y0 != 8 * 16) return;
+        if (y0 != g_uy0 || g_letter || x0 < g_ux0 - 16) {  // a new box
+            if (y0 < 40 * 16) return;  // the page's banner
+            g_line.clear(), g_letter = false;
+            g_uy0 = y0, g_ux0 = x0, g_ux1 = x1, ++g_boxes, g_last_y = y0;
+        }
+        g_ux1 = std::max(g_ux1, x1);
+        g_line.push_back(p);
+        return;
+    }
+    // a letter of the box whose underline was just drawn (its row, 8 lines high, in the 0x3140 font)
+    if (g_uy0 < 0 || g_letter || y1 - y0 != 8 * 16 || y0 < g_uy0 - 8 * 16 || y1 > g_uy0 + 8 * 16 || (c.tex0 & 0x3FFFu) != 0x3140u) return;
+    g_letter = true, g_first = p;
+    if (g_prev_boxes >= 3 && std::abs(g_uy0 - g_prev_last_y) <= 16) g_due = true;  // (a field is half a line off the other)  // the page's last box: ours right after this letter
+}
+void after(State &s) {
+    g_due = false;
+    replay(s);
+}
+void frame_end() {
+    static int quiet = 0;  // pictures without boxes in a row
+    if (g_boxes) g_prev_last_y = g_last_y, g_prev_boxes = g_boxes, quiet = 0;
+    else if (++quiet > 4) g_prev_boxes = 0, g_prev_last_y = -1;
+    g_last_y = g_uy0 = -1, g_boxes = 0, g_done = g_due = g_letter = false, g_line.clear();
+}
+}  // namespace battlebtn
+
+void set_battle_button(bool show, const std::string &text) {
+    {
+        std::lock_guard hold(battlebtn::g_lock);
+        battlebtn::g_text = text;
+    }
+    battlebtn::g_show.store(show, std::memory_order_relaxed);
+}
+bool battle_button_seen(int &x0, int &y0, int &x1, int &y1) {
+    x0 = battlebtn::g_x0.load(), y0 = battlebtn::g_y0.load(), x1 = battlebtn::g_x1.load(), y1 = battlebtn::g_y1.load();
+    const std::uint64_t at = battlebtn::g_seen.load(std::memory_order_relaxed);
+    return battlebtn::g_show.load(std::memory_order_relaxed) && at && at + 4 >= configrow::g_pictures.load(std::memory_order_relaxed);
+}
+
 void set_rainbow_palettes(const std::uint64_t *hashes, std::size_t count) {
     std::lock_guard hold(rainbow::g_lock);
     rainbow::g_known.assign(hashes, hashes + count);
@@ -2066,6 +2238,7 @@ static void draw_queue(State &s, int needed) {
     int move_x = 0, move_y = -lift_by * 16;  // the same in 1/16 pixels and lines, for the options page's extra row (configrow::sprite)
     if (draw && prim == 6 && configrow::look().on && configrow::g_show.load(std::memory_order_relaxed) && !configrow::sprite(s, needed, move_x, move_y))
         [[unlikely]] draw = false;
+    if (draw && battlebtn::g_show.load(std::memory_order_relaxed)) [[unlikely]] battlebtn::before(s, needed, prim);
     if (draw) {
         // Rainbow palettes: the tinted colours are drawn, the game's stay in the queue (a strip's next triangle reuses them)
         Vertex untinted[3];
@@ -2090,6 +2263,7 @@ static void draw_queue(State &s, int needed) {
         ++g_primitives;
         if (titlemenu::g_extra_due) [[unlikely]] titlemenu::draw_extra(s, needed);
         if (configrow::g_extra_due) [[unlikely]] configrow::draw_extra(s);
+        if (battlebtn::g_due) [[unlikely]] battlebtn::after(s);
     }
     if (configrow::g_help_due) [[unlikely]] configrow::draw_extra(s, true);
     switch (prim) {
@@ -3276,6 +3450,7 @@ void vblank(bool start) {
             wideui::frame_end();
             titlemenu::frame_end();
             configrow::frame_end();
+            battlebtn::frame_end();
             debug_tex_dump(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();

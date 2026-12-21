@@ -72,6 +72,7 @@
 #include "ps2/video.hpp"
 #include "stretch.hpp"
 #include "../runtime/src/gs/backend.hpp"
+#include "../runtime/src/gs/gs.hpp"
 #ifdef PS2_GPU
 #include "../runtime/src/gs/gpu/overlay.hpp"  // the quick menu's panel in the WebGPU present pass
 
@@ -1466,6 +1467,11 @@ void poll_achievements() {
 }
 
 void poll_updates() {
+    // PS2_UPDATE_SHOWN=1: tests: the title shows the update and its button without a check
+    if (static const bool shown = ps2::os::env("PS2_UPDATE_SHOWN") == "1"; shown && !g_update_available) {
+        g_update_available = true;
+        menu_paint(true);
+    }
     if (!g_update_check.valid() || g_update_check.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const auto result = g_update_check.get();
     if (g_checking_dev != pcsettings::current().dev_updates) {
@@ -1895,9 +1901,11 @@ SDL_Rect g_update_button{};  // the title's Update button in window pixels while
 constexpr double kTitleVersionLeft = 20.0, kTitleVersionTop = 2.0;
 std::string title_version() {
     const pcsettings::Standalone &st = pcsettings::standalone();
-    if (!st.source_tag.empty()) return st.source_tag;
-    if (!st.source_commit.empty()) return "dev " + st.source_commit.substr(0, 7);
-    return {};
+    std::string v;  // in capitals, as the title's words are
+    if (!st.source_tag.empty()) v = st.source_tag;
+    else if (!st.source_commit.empty()) v = "dev " + st.source_commit.substr(0, 7);
+    for (char &ch : v) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return v;
 }
 // the word onto a picture of the whole window; false when it is not shown
 void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
@@ -2001,25 +2009,10 @@ void title_put(const quickmenu::Picture &word, int ox, int oy, int w, int h, qui
     }
 }
 
-// A filled box (colour rgb, opacity a) with a one-line frame under what is drawn after it, in window pixels
-void title_box(int x0, int y0, int x1, int y1, std::uint32_t fill, double fill_a, std::uint32_t edge, int line, int w, int h, quickmenu::Picture &out) {
-    for (int y = std::max(0, y0); y < std::min(h, y1); ++y)
-        for (int x = std::max(0, x0); x < std::min(w, x1); ++x) {
-            const bool on_edge = x < x0 + line || x >= x1 - line || y < y0 + line || y >= y1 - line;
-            const std::uint32_t c = on_edge ? edge : fill;
-            const double sa = on_edge ? 0.9 : fill_a;
-            std::uint32_t &d = out.rgba[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)];
-            const double da = (d >> 24) / 255.0, na = sa + da * (1 - sa);
-            const auto mix = [&](int shift) {
-                const double v = ((c >> shift) & 0xFF) * sa + ((d >> shift) & 0xFF) * da * (1 - sa);
-                return static_cast<std::uint32_t>(std::clamp(std::lround(v / na), 0l, 255l)) << shift;
-            };
-            d = mix(0) | mix(8) | mix(16) | static_cast<std::uint32_t>(std::lround(na * 255)) << 24;
-        }
-}
-
 // The title's own additions in the game's menu font, faded with its rows: the program's name under the logo, and when a newer version
-// is out, "New update available" and an Update button in the top right corner (Triangle, U or a click: open_update_page).
+// is out, NEW UPDATE AVAILABLE and under it the game's Triangle icon and UPDATE in the top right corner (Triangle, U or a click:
+// open_update_page).
+int pad_style_now();
 void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, double px, double py, double squeeze, double height,
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
     const double advance = 13.0;
@@ -2047,36 +2040,46 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     const auto corner = [&](const quickmenu::Picture &word, double inset) {
         return static_cast<int>(std::lround(pic_x + pic_w - (kTitleVersionLeft + inset) * pic_w / 640.0)) - word.x - word.width;
     };
-    if (make("New update available", notice, 628.0, kTitleVersionTop, ox, oy)) title_put(notice, corner(notice, 0.0), oy, w, h, out);
-    if (!make("Triangle  Update", label, 622.0, kTitleVersionTop + 11.5, ox, oy)) return;
-    ox = corner(label, 6.0);
-    const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
-    const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
-    title_box(x0, y0, x1, y1, 0x00281408u, 0.65 * place.alpha, 0x00E8D8C8u, std::max(1, static_cast<int>(std::lround(py * 0.5))), w, h, out);
+    // as the title's own rows: capitals in the menu font, and the game's own Triangle icon before UPDATE, as its battle text puts a
+    // button's icon before what it does ("<circle> BUTTON DISPLAYS ARTS LIST")
+    if (make("NEW UPDATE AVAILABLE", notice, 628.0, kTitleVersionTop, ox, oy)) title_put(notice, corner(notice, 0.0), oy, w, h, out);
+    if (!make("UPDATE", label, 622.0, kTitleVersionTop + 13.0, ox, oy)) return;
+    ox = corner(label, 0.0);
+    static quickmenu::Picture icon;
+    const double icon_h = height * 1.9;  // the icon a little taller than the capitals, as in the game's text
+    int x0 = ox + label.x, y0 = oy + label.y;
+    if (gamemenu::button_icon(1, pad_style_now(), icon_h, px, py, place.alpha, 3, icon)) {
+        const int ix = ox + label.x - static_cast<int>(std::lround(5.0 * px)) - icon.width;
+        const int iy = oy + static_cast<int>(std::lround((height - icon_h) / 2 * py));
+        title_put(icon, ix, iy, w, h, out);
+        x0 = ix, y0 = std::min(y0, iy);
+    }
     title_put(label, ox, oy, w, h, out, true);
+    const int x1 = ox + label.x + label.width, y1 = std::max(oy + label.y + label.height, y0 + icon.height);
     g_update_button = {x0, y0, x1 - x0, y1 - y0};
 #endif
 }
 
-// Party switching (Settings > Gameplay): the battle's Switch Party button, top right of the game's picture, in the game's menu font in a
-// framed box like the title's Update button. L2 (keys.ini's L2 keys) or a click opens the Switch Party menu (gamemenu Page::party).
+// Party switching (Settings > Gameplay): the battle's Switch Party button, drawn by the GS as one of the game's own command boxes
+// (gs.cpp battlebtn), a row under them. L2 (keys.ini's L2 keys) or a click opens the Switch Party menu (gamemenu Page::party).
 bool g_party_button_on = false;
 std::string g_party_button_text;
 SDL_Rect g_party_button{};  // window pixels while drawn
-void party_button_draw(int w, int h, quickmenu::Picture &out) {
+// the button's box in window pixels, from where the GS drew it in the game's page (gs.cpp battlebtn): for a click on it
+void party_button_place() {
     g_party_button = {};
+    int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+    if (!ps2::gs::battle_button_seen(bx0, by0, bx1, by1)) return;
+    int w = 0, h = 0;
+    window_pixels(w, h);
     const double shape = ps2::g_options.widescreen ? ps2::display_aspect() : 4.0 / 3.0;
     const double pic_h = std::min<double>(w, h * shape) / shape, pic_w = pic_h * shape;
     const double pic_x = (w - pic_w) / 2, pic_y = (h - pic_h) / 2;
-    const double px = pic_w / 640.0, py = pic_h / 224.0;
-    static quickmenu::Picture label;
-    if (!gamemenu::title_word(gamemenu::font_safe(g_party_button_text), 7.0, 11.0, px, py, 1.0, 1.0, 3, label)) return;
-    const int ox = static_cast<int>(std::lround(pic_x + pic_w - 14.0 * px)) - label.x - label.width;
-    const int oy = static_cast<int>(std::lround(pic_y + 10.0 * py));
-    const int mx = std::max(2, static_cast<int>(std::lround(5.0 * px))), my = std::max(2, static_cast<int>(std::lround(2.0 * py)));
-    const int x0 = ox + label.x - mx, x1 = ox + label.x + label.width + mx, y0 = oy + label.y - my, y1 = oy + label.y + label.height + my;
-    title_box(x0, y0, x1, y1, 0x00281408u, 0.7, 0x00E8D8C8u, std::max(1, static_cast<int>(std::lround(py * 0.5))), w, h, out);
-    title_put(label, ox, oy, w, h, out, true);
+    static const bool wide_ui = ps2::os::env("PS2_WIDE_UI") == "1";
+    const double squeeze = ps2::g_options.widescreen && wide_ui ? (4.0 / 3.0) / ps2::display_aspect() : 1.0;
+    const auto to_x = [&](double game_x) { return pic_x + (320.0 + (game_x - 320.0) * squeeze) * pic_w / 640.0; };
+    const int x0 = static_cast<int>(std::lround(to_x(bx0))), x1 = static_cast<int>(std::lround(to_x(bx1)));
+    const int y0 = static_cast<int>(std::lround(pic_y + by0 * pic_h / 224.0)), y1 = static_cast<int>(std::lround(pic_y + by1 * pic_h / 224.0));
     g_party_button = {x0, y0, x1 - x0, y1 - y0};
 }
 
@@ -2086,7 +2089,7 @@ void menu_paint(bool show_again = true) {
     static const bool log_title_fade = !ps2::os::env("PS2_FADE_LOG").empty();  // tests: the title's fade, each drawing
     if (log_title_fade && (g_title_leave_at || g_title_back_at))
         std::fprintf(stderr, "[fade] %u ms title dark %.2f%s\n", SDL_GetTicks(), dark, g_title_back_at ? " (back)" : "");
-    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0 || (g_title_word_on && ps2::title_extra_place().shown) || g_party_button_on;
+    g_overlay_on = any_menu_open() || !g_note_text.empty() || dark > 0 || (g_title_word_on && ps2::title_extra_place().shown);
     if (!g_overlay_on) {
         if (g_gpu_present) show_panel(nullptr);
         g_touch_picture.width = 0;  // painted again on the next pass (touch_paint), over the game alone
@@ -2157,10 +2160,6 @@ void menu_paint(bool show_again = true) {
                 for (int x = 0; x < note.width && note.x + x < w; ++x)
                     g_menu_picture.rgba[static_cast<std::size_t>(note.y + y) * w + note.x + x] = note.rgba[static_cast<std::size_t>(y) * note.width + x];
         }
-    } else if (g_party_button_on && g_note_text.empty()) {
-        g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
-        g_menu_picture.rgba.assign(static_cast<std::size_t>(w) * static_cast<std::size_t>(h), 0);
-        party_button_draw(w, h, g_menu_picture);
     } else {
         quickmenu::Menu::draw_note(w, h, g_note_text, g_menu_picture, pcsettings::player_mode());
     }
@@ -3821,26 +3820,16 @@ bool load_menu_art(std::string &reason);
 void update_party_button() {
     const ps2::PartySwitchView pv = ps2::party_switch_view();
     bool want = pv.on && pv.battle && pv.preloaded && !any_menu_open();
-    static bool tried_art = false;
-    if (!pv.battle) tried_art = false;
-    if (want && !gamemenu::assets_ready() && !tried_art) {
-        tried_art = true;
-        std::string reason;
-        if (!load_menu_art(reason)) std::fprintf(stderr, "[party] no Switch Party button: the game's menu art cannot be read (%s)\n", reason.c_str());
-    }
-    want = want && gamemenu::assets_ready();
-    const std::string text = ps2::party_switch_requested() >= 0 ? "Switch next turn" : "L2  Switch Party";
-    int w = 0, h = 0;
-    window_pixels(w, h);
+    const std::string text = ps2::party_switch_requested() >= 0 ? "SWITCH NEXT TURN" : "L2 SWITCH PARTY";
     static std::string drawn;
-    const std::string now = want ? text + "," + std::to_string(w) + "x" + std::to_string(h) : "";
+    const std::string now = want ? text : "";
     g_party_button_on = want;
     g_party_button_text = text;
-    if (!want) g_party_button = {};
+    ps2::gs::set_battle_button(want, text);
+    party_button_place();
     if (now != drawn) {
         if (!drawn.empty() != !now.empty()) std::fprintf(stderr, "[party] the Switch Party button %s at frame %llu\n", want ? "shows" : "goes", static_cast<unsigned long long>(ps2::frames_run()));
         drawn = now;
-        menu_paint(false);
     }
     static const std::string spec = ps2::os::env("PS2_PARTY_MENU");
     if (!spec.empty()) {

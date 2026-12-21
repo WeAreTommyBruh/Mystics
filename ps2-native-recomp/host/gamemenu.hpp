@@ -79,6 +79,9 @@ bool assets_ready();
 // colour grey (1 the font's own) and alpha. The picture's x, y are left at 0. False when the game's art is not read yet.
 bool title_word(const std::string &text, double height, double advance, double px, double py, double grey, double alpha, int filter,
                 quickmenu::Picture &out);
+// one of the game's face-button icons (0 Square, 1 Triangle, 2 Circle, 3 Cross; pad_style as Prompts), `height` lines tall, as the
+// game draws them in its own text ("<circle> BUTTON DISPLAYS ARTS LIST")
+bool button_icon(int icon, int pad_style, double height, double px, double py, double alpha, int filter, quickmenu::Picture &out);
 // every character of the text has a letter in the game's font (keys' names are written out: font_safe)
 bool font_has(const std::string &text, std::string *missing = nullptr);
 // the text with what the font lacks written another way ("Left Bracket" for '[', accents left off, '?' for the rest)

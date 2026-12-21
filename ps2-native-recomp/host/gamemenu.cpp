@@ -400,6 +400,24 @@ bool title_word(const std::string &t, double height, double advance, double px, 
                 quickmenu::Picture &out) {
     return draw_title_word(t, height, advance, px, py, grey, alpha, filter, out);
 }
+bool button_icon(int icon, int pad_style, double height, double px, double py, double alpha, int filter, quickmenu::Picture &out) {
+    if (!g_assets.ready || icon < 0 || icon > 3 || px <= 0 || py <= 0) return false;
+    const Sheet &icons = pad_style == 1 ? g_assets.icons_xbox : pad_style == 2 ? g_assets.icons_nintendo : g_assets.icons;
+    // drawn as the prompts are: 22 texels square, 22 pixels across and 11 lines down in the game's pages; here `height` lines tall
+    static const double kU[4] = {1.0, 25.0, 50.2, 73.3};
+    const double w = 22 * height / 11;
+    out.width = std::max(1, static_cast<int>(std::ceil(w * px))), out.height = std::max(1, static_cast<int>(std::ceil(height * py)));
+    out.x = out.y = 0;
+    out.rgba.assign(static_cast<std::size_t>(out.width) * static_cast<std::size_t>(out.height), 0);
+    Canvas c;
+    c.out = &out;
+    c.sx = px, c.sy = py;
+    c.unclip();
+    g_filter = std::clamp(filter, 0, 3);
+    const double a = std::clamp(alpha, 0.0, 1.0) * 0x80;
+    sprite<int>(c, icons, kU[icon], 193.8, kU[icon] + 22.1, 215.8, 0, 0, w, height, Colour{0x80, 0x80, 0x80, a});
+    return true;
+}
 
 bool font_has(const std::string &t, std::string *missing) {
     bool all = true;

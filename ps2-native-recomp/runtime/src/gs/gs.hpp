@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace ps2::state {
@@ -127,7 +128,10 @@ bool title_extra_word(std::vector<std::uint32_t> &rgba, int &width, int &height)
 // The extra row of a game's own options page (ps2/video.hpp config_row): from the pad side each picture, the page is up and the extra row
 // is chosen; the GS answers with the picture the page was last seen settled in (its rows where the game puts them, not sliding in).
 void config_row_state(bool shown, bool selected);
-bool config_row_seen();  // the page was seen settled in one of the last few pictures
+bool config_row_seen();
+// the battle's Switch Party button, drawn as a command box (gs.cpp battlebtn); seen: drawn lately, with its box in the game's 640x224 page
+void set_battle_button(bool show, const std::string &text);
+bool battle_button_seen(int &x0, int &y0, int &x1, int &y1);  // the page was seen settled in one of the last few pictures
 
 // Base pointer and buffer width of the texture's mip levels 0 to 6 (TEX0, TEX1 MTBA, MIPTBP1/2), the same for both renderers.
 void mip_levels(const Context &c, std::uint32_t bp[7], std::uint32_t bw[7]);
