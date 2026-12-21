@@ -3967,6 +3967,17 @@ void update_party_button() {
         if (!drawn.empty() != !now.empty()) std::fprintf(stderr, "[party] the Switch Party button %s at frame %llu\n", want ? "shows" : "goes", static_cast<unsigned long long>(ps2::frames_run()));
         drawn = now;
     }
+    // PS2_BOSS_FIGHT=frame:monster: tests: the Debug & cheats boss fight starts at that frame (as its row does, from the field)
+    if (static const std::string boss = ps2::os::env("PS2_BOSS_FIGHT"); !boss.empty()) {
+        static bool fought = false;
+        static const unsigned long long at = std::strtoull(boss.c_str(), nullptr, 10);
+        if (!fought && ps2::frames_run() >= at) {
+            fought = true;
+            std::string why;
+            with_game_parked([&] { why = cheats::fight_monster(std::atoi(boss.c_str() + boss.find(':') + 1)); });
+            std::fprintf(stderr, "[cheats] PS2_BOSS_FIGHT at frame %llu: %s\n", static_cast<unsigned long long>(ps2::frames_run()), why.empty() ? "started" : why.c_str());
+        }
+    }
     static const std::string spec = ps2::os::env("PS2_PARTY_MENU");
     if (!spec.empty()) {
         static const unsigned long long at = std::strtoull(spec.c_str(), nullptr, 10);

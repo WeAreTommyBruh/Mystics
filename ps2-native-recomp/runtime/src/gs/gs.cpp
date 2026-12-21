@@ -3750,6 +3750,7 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
             wideui::frame_end();
             titlemenu::frame_end();
             configrow::frame_end();
+            battlebtn::frame_end();  // as vblank() does without the drawing thread: else the Switch Party box is drawn once, never again
             debug_tex_dump(h.arg0);
             if (!backend_on()) frame_stats(nullptr);  // PS2_GS_STATS only
 #ifdef PS2_GPU

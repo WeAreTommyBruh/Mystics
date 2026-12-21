@@ -713,4 +713,10 @@ std::string choose(int row, bool &close) {
     }
 }
 
+std::string fight_monster(int id) {
+    for (const Boss &b : kBosses)
+        if (b.id == id) return fight(b);
+    return "No such boss";
+}
+
 }  // namespace cheats

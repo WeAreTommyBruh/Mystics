@@ -36,5 +36,7 @@ std::string set_number(int row, unsigned value);
 // note (empty for nothing to say). close is set when the menu should give the game back at once (a teleport shows straight away).
 std::string side(int row, int step);
 std::string choose(int row, bool &close);
+// tests (window.cpp PS2_BOSS_FIGHT): the boss fight of the Debug & cheats page against that monster number; "" when it started
+std::string fight_monster(int id);
 
 }  // namespace cheats
