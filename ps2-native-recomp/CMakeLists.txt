@@ -954,7 +954,7 @@ if(PS2_GENERATED)
         # together by android/ (gradle), which builds this through android/app/build.gradle's externalNativeBuild.
         find_package(SDL2 REQUIRED)
         add_library(main SHARED host/main.cpp host/crash.cpp host/switch_file.cpp host/undub.cpp host/save_slots.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp
-                    host/settings.cpp host/stretch.cpp host/touch.cpp)
+                    host/settings.cpp host/mods.cpp host/stretch.cpp host/touch.cpp)
         target_sources(main PRIVATE host/profile_android.cpp)  # PS2_PROFILE: a sampling profile, written after PS2_PROFILE_SECONDS
         target_compile_definitions(main PRIVATE PS2_WINDOW PS2_PROFILE)
         target_link_libraries(main PRIVATE ps2game ps2runtime SDL2::SDL2 android log)
@@ -1014,7 +1014,7 @@ if(PS2_GENERATED)
         find_package(SDL2 QUIET)
     endif()
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
-        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp host/settings.cpp host/updates.cpp host/stretch.cpp host/touch.cpp)
+        target_sources(ps2run PRIVATE host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp host/settings.cpp host/mods.cpp host/updates.cpp host/stretch.cpp host/touch.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         # RetroAchievements (host/achievements.cpp): the official client library, third_party/rcheevos (MIT, v12.5.0)
         option(PS2_RETROACHIEVEMENTS "RetroAchievements support in the window build" ON)
@@ -1063,7 +1063,7 @@ if(PS2_GENERATED)
             set_target_properties(ps2run PROPERTIES WIN32_EXECUTABLE ON)
         endif()
         # the game controller path tested with SDL's virtual controllers, no game needed: ninja -C build/native-<game> ps2padtest
-        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp host/settings.cpp host/updates.cpp host/stretch.cpp host/touch.cpp)
+        add_executable(ps2padtest EXCLUDE_FROM_ALL host/pad_test.cpp host/window.cpp host/keymap.cpp host/quickmenu.cpp host/gamemenu.cpp host/cheats.cpp host/settings.cpp host/mods.cpp host/updates.cpp host/stretch.cpp host/touch.cpp)
         target_include_directories(ps2padtest PRIVATE runtime/src)
         target_link_libraries(ps2padtest PRIVATE ps2runtime SDL2::SDL2)
         # the keys.ini widescreen line, no game and no window needed: ninja -C build/native-<game> ps2keymapwidescreentest

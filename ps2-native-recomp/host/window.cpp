@@ -66,6 +66,7 @@
 #include "cheats.hpp"
 #include "touch.hpp"
 #include "settings.hpp"
+#include "mods.hpp"
 #include "ps2/crash.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
@@ -1467,11 +1468,6 @@ void poll_achievements() {
 }
 
 void poll_updates() {
-    // PS2_UPDATE_SHOWN=1: tests: the title shows the update and its button without a check
-    if (static const bool shown = ps2::os::env("PS2_UPDATE_SHOWN") == "1"; shown && !g_update_available) {
-        g_update_available = true;
-        menu_paint(true);
-    }
     if (!g_update_check.valid() || g_update_check.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
     const auto result = g_update_check.get();
     if (g_checking_dev != pcsettings::current().dev_updates) {
@@ -2765,6 +2761,27 @@ void with_game_parked(Work work) {
 }
 
 // The pages' rows, with the settings as they are now
+// a mod's On / Off on the Mods pages (host/mods.hpp): its note says whether the game uses it now or from the next start, and why not
+gamemenu::Row mod_toggle_row(const mods::Mod &m, int index) {
+    gamemenu::Row r;
+    r.kind = gamemenu::Row::toggle;
+    r.command = quickmenu::Command::mod_toggle;
+    r.index = index;
+    r.options = {"On", "Off"};
+    r.chosen = m.enabled ? 0 : 1;
+    // an incompatible or broken mod cannot be turned on, but one that is on can always be turned off
+    r.enabled = m.status == mods::Mod::ok || m.enabled;
+    switch (m.status) {
+    case mods::Mod::ok: r.note = m.active == m.enabled ? (m.active ? "active" : "inactive") : "next start"; break;
+    case mods::Mod::invalid: r.note = "broken"; break;
+    case mods::Mod::incompatible: r.note = "incompatible"; break;
+    case mods::Mod::missing_dependency: r.note = "needs a mod"; break;
+    case mods::Mod::conflict: r.note = "conflict"; break;
+    case mods::Mod::failed: r.note = "failed"; break;
+    }
+    return r;
+}
+
 std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
     using gamemenu::Row;
     using quickmenu::Command;
@@ -2828,6 +2845,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         open("Controls", P::controls, "Button icons and button hints.");
         open("Buttons and keys", P::keys, "Change the controller buttons and the keys.");
         open("System", P::system, "Gameplay, updates, title screen, quit.");
+        open("Mods", P::mods, "Turn mods on or off, see what each changes.");
         action("Return to the game", Command::resume, "Close the settings.", false);
         break;
     case P::display: {
@@ -3013,6 +3031,89 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
             rows.push_back(r);
         }
         action("Return to the battle", Command::resume, "Close this menu.", false);
+        break;
+    }
+    case P::mods: {
+        // host/mods.hpp: the mods in <user dir>/mods, enabled ones first in their order (enabled.txt). Left / Right turn one on or off for
+        // the next start; Enter shows all of it (P::mod_info)
+        const std::vector<mods::Mod> &list = mods::loaded();
+        heading("Installed mods");
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            const mods::Mod &m = list[i];
+            Row r = mod_toggle_row(m, static_cast<int>(i));
+            std::string label = m.name + (m.version.empty() ? "" : " " + m.version);
+            if (label.size() > 19) label = label.substr(0, 17) + "..";  // the value column starts 20 letters in
+            r.label = gamemenu::font_safe(label);
+            r.opens = true, r.target = P::mod_info;
+            if (m.status != mods::Mod::ok) r.help = "Not loaded: " + m.problem + ".";
+            else r.help = !m.description.empty() ? m.description : !m.author.empty() ? "By " + m.author + "." : "Enter: about this mod.";
+            r.help = gamemenu::font_safe(r.help);
+            rows.push_back(r);
+        }
+        if (list.empty()) {
+            Row r;
+            r.kind = Row::action;
+            r.label = "No mods installed";
+            r.enabled = false;
+            r.help = "Put mods in the mods folder, then choose Refresh.";
+            rows.push_back(r);
+        }
+        heading("More");
+        action("Refresh", Command::mods_refresh, "Look for mods added or removed since the game started.", false);
+        action("Open the mods folder", Command::mods_folder, "Show the folder where mods go.", false);
+        action("Return", Command::back, "Back to the list of settings.", false);
+        break;
+    }
+    case P::mod_info: {
+        // one mod: all the manifest says, and its On / Off
+        const std::vector<mods::Mod> &list = mods::loaded();
+        const int at = g_game.detail();
+        if (at < 0 || static_cast<std::size_t>(at) >= list.size()) {
+            action("Return", Command::back, "Back to the list of mods.", false);
+            break;
+        }
+        const mods::Mod &m = list[static_cast<std::size_t>(at)];
+        heading(gamemenu::font_safe(m.name).c_str());
+        const auto info = [&](const char *label, const std::string &value, const char *help) {
+            Row r;
+            r.kind = Row::choice;
+            r.command = Command::none_mod_info;
+            r.label = label;
+            r.options = {gamemenu::font_safe(value.empty() ? "-" : value)};
+            r.chosen = 0;
+            r.help = help;
+            rows.push_back(r);
+        };
+        Row t = mod_toggle_row(m, at);
+        t.label = "Use this mod";
+        t.help = m.status == mods::Mod::ok ? "On or off from the next start." : gamemenu::font_safe("Not loaded: " + m.problem + ".");
+        rows.push_back(t);
+        info("Author", m.author, "Who made it.");
+        info("Version", m.version, "Its version: other mods may need a version of it or newer.");
+        const char *state = m.status != mods::Mod::ok ? "not loaded"
+                            : m.active                 ? (m.enabled ? "active" : "active until the next start")
+                            : m.enabled                ? "on from the next start"
+                                                       : "inactive";
+        info("Status", state, "Whether the game is using it now.");
+        info("Changes", m.what(), "What kinds of files it has.");
+        if (m.status != mods::Mod::ok) {
+            heading("Problem");
+            for (const std::string &l : gamemenu::wrap(gamemenu::font_safe(m.problem), 54)) {
+                Row r;
+                r.kind = Row::line, r.label = l;
+                rows.push_back(r);
+            }
+        }
+        if (!m.description.empty()) {
+            heading("About");
+            for (const std::string &l : gamemenu::wrap(gamemenu::font_safe(m.description), 54)) {
+                Row r;
+                r.kind = Row::line, r.label = l;
+                rows.push_back(r);
+            }
+        }
+        heading("More");
+        action("Return", Command::back, "Back to the list of mods.", false);
         break;
     }
     }
@@ -3259,6 +3360,33 @@ void game_menu_draw(int w, int h) {
     }
 }
 
+// the Mods page's rows (host/mods.hpp): a mod on or off for the next start, the folders read again, the folder shown
+void mods_command(quickmenu::Command c, int index) {
+    using quickmenu::Command;
+    if (c == Command::none_mod_info) return;  // a line of the mod's page: nothing to change
+    if (c == Command::mods_refresh) {
+        mods::refresh();
+        g_game.set_key_note("Mods folder read again.");
+        return;
+    }
+    if (c == Command::mods_folder) {
+        std::error_code ec;
+        std::filesystem::create_directories(mods::root(), ec);
+        std::string where = ps2::os::utf8(std::filesystem::absolute(mods::root(), ec));
+        std::replace(where.begin(), where.end(), '\\', '/');
+        const std::string url = (where.rfind("/", 0) == 0 ? "file://" : "file:///") + where;  // file:///C:/... on Windows
+        const bool opened = SDL_OpenURL(url.c_str()) == 0;
+        std::fprintf(stderr, "[mods] %s the mods folder %s\n", opened ? "opened" : "could not open", url.c_str());
+        return;
+    }
+    const std::vector<mods::Mod> &list = mods::loaded();
+    if (index < 0 || static_cast<std::size_t>(index) >= list.size()) return;
+    const mods::Mod &m = list[static_cast<std::size_t>(index)];
+    std::string error;
+    if (!mods::set_enabled(m.id, !m.enabled, error)) std::fprintf(stderr, "[mods] %s: %s\n", m.id.c_str(), error.c_str());
+    mods::refresh();  // dependencies and conflicts again, with the new list
+}
+
 // what a request asks: the game's sound, then the change
 void game_request(const gamemenu::Request &r) {
     using quickmenu::Command;
@@ -3280,6 +3408,12 @@ void game_request(const gamemenu::Request &r) {
         }
         if (r.command == Command::back) {
             game_request(g_game.back());
+            return;
+        }
+        if (r.command == Command::mod_toggle || r.command == Command::mods_refresh || r.command == Command::mods_folder || r.command == Command::none_mod_info) {
+            mods_command(r.command, r.index);
+            g_game_content = true;
+            menu_paint();
             return;
         }
         if (r.command == Command::party_swap_0 || r.command == Command::party_swap_1 || r.command == Command::party_swap_2) {
@@ -3698,7 +3832,9 @@ void show_notice() {
     static bool game_opened = false;
     if (game_open_at && !game_opened && SDL_GetTicks() >= game_open_at) {
         game_opened = true;
-        open_game_menu("PS2_OPEN_GAME_MENU");
+        // PS2_OPEN_GAME_MENU=seconds:mods opens the Mods page instead
+        const bool mods_page = ps2::os::env("PS2_OPEN_GAME_MENU").find(":mods") != std::string::npos;
+        open_game_menu("PS2_OPEN_GAME_MENU", mods_page ? gamemenu::Page::mods : gamemenu::Page::categories);
     }
     // PS2_OPEN_MENU=seconds: the menu opens once that long after the start (screenshots of it in tests, where no key can be sent)
     static const Uint32 open_at = [] {

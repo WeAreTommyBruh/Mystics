@@ -21,7 +21,7 @@ enum class Command {
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     key_defaults,  // keys page: put back the default keys (asked once, like Quit)
     // the player's settings menu of a standalone game (host/settings.hpp), left and right go through the values
-    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape, skip_arts, battle_speed, party_switch, party_swap_0, party_swap_1, party_swap_2,
+    resolution, aspect, display_mode, vsync, button_hints, button_icons, volume, renderer, anti_blur, antialias, fsr, texture_filter, hd_textures, random_encounters, always_escape, skip_arts, battle_speed, party_switch, party_swap_0, party_swap_1, party_swap_2, mod_toggle, mods_refresh, mods_folder, none_mod_info,
     exp_multiplier,
     party_size,    // how many members a battle takes (ps2::set_party_size, GAME_PATCHES G13)
     solo_battles,  // Party size 1 as a switch of its own (off: 3)

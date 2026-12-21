@@ -6,6 +6,10 @@
 #include "ps2/os.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <functional>
+#include <map>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -118,39 +122,92 @@ struct Image {
     }
 };
 
+// Where a replaced file's sectors come from: the Japanese image, a mod's file, or another of the game's own files (an alias)
+struct Source {
+    enum Kind { japanese, file, game } kind = japanese;
+    std::uint32_t sector = 0;  // japanese, game: the first sector of the file there
+    std::string path;          // file
+    std::uint64_t bytes = 0;   // file: its size
+    std::string mod;           // file, game: the mod's id (messages)
+};
+
 struct Span {
-    std::uint32_t from, count, japanese;  // sectors past the end of the US disc, and where they are on the Japanese one
+    std::uint32_t from, count;  // sectors past the end of the US disc
+    std::size_t source;         // State::sources
 };
 
 struct State {
-    Image image;
+    Image image;  // the Japanese image (Japanese voices), or none
     std::mutex lock;
     std::uint32_t dir_sector = 0;
     std::vector<std::uint8_t> dir;  // FS.DIR's sectors as the game gets them
     std::uint32_t first = 0;        // the first sector past the US disc's end
     std::vector<Span> spans;        // in order of from
+    std::vector<Source> sources;
+    std::FILE *open_file = nullptr;  // the mod file read last (kept open: a file is read a few sectors at a time)
+    std::size_t open_source = SIZE_MAX;
 };
 
 std::unique_ptr<State> g_state;
+std::vector<FileOverride> g_files;
+std::function<void(const std::string &, const std::string &)> g_report;
+
+bool read_source(State &s, std::size_t index, std::uint64_t at, std::uint32_t count, std::uint8_t *out) {
+    const Source &src = s.sources[index];
+    switch (src.kind) {
+    case Source::japanese: return s.image.read(src.sector + at, count, out);
+    case Source::game: return ps2::disc::read(static_cast<std::uint32_t>(src.sector + at), count, out);
+    case Source::file: {
+        if (s.open_source != index) {
+            if (s.open_file) std::fclose(s.open_file);
+            s.open_file = ps2::os::open(src.path, "rb"), s.open_source = index;
+        }
+        std::memset(out, 0, std::size_t{count} * kSector);  // past the file's end: zeros, as a sector's unused end on the disc
+        if (!s.open_file) return false;
+#if defined(_WIN32)
+        if (_fseeki64(s.open_file, static_cast<long long>(at * kSector), SEEK_SET) != 0) return false;
+#else
+        if (fseeko(s.open_file, static_cast<off_t>(at * kSector), SEEK_SET) != 0) return false;
+#endif
+        std::fread(out, 1, std::size_t{count} * kSector, s.open_file);
+        return true;
+    }
+    }
+    return false;
+}
+
+thread_local bool t_in_patch = false;  // an alias's sectors are read through ps2::disc::read, which calls patch() again: that read is the disc's own
 
 bool patch(std::uint32_t sector, std::uint32_t count, std::uint8_t *out) {
+    if (t_in_patch) return false;
     State &s = *g_state;
     const std::uint64_t end = std::uint64_t{sector} + count;
     const std::uint32_t dir_sectors = static_cast<std::uint32_t>(s.dir.size() / kSector);
     for (std::uint64_t at = std::max(sector, s.dir_sector); at < std::min<std::uint64_t>(end, s.dir_sector + dir_sectors); ++at)
         std::memcpy(out + (at - sector) * kSector, &s.dir[(at - s.dir_sector) * kSector], kSector);
     if (end <= s.first) return false;
-    bool served = false;
+    bool served = false, japanese = false;
     std::lock_guard<std::mutex> hold(s.lock);
+    t_in_patch = true;
+    struct Leave {
+        ~Leave() { t_in_patch = false; }
+    } leave;
     auto it = std::upper_bound(s.spans.begin(), s.spans.end(), sector, [](std::uint32_t v, const Span &x) { return v < x.from; });
     if (it != s.spans.begin()) --it;
     for (; it != s.spans.end() && it->from < end; ++it) {
         const std::uint64_t from = std::max<std::uint64_t>(sector, it->from), to = std::min<std::uint64_t>(end, std::uint64_t{it->from} + it->count);
         if (from >= to) continue;
-        served |= s.image.read(it->japanese + (from - it->from), static_cast<std::uint32_t>(to - from), out + (from - sector) * kSector);
+        const bool ok = read_source(s, it->source, from - it->from, static_cast<std::uint32_t>(to - from), out + (from - sector) * kSector);
+        served |= ok;
+        japanese |= ok && s.sources[it->source].kind == Source::japanese;
+        static int said_mod = 0;
+        if (ok && s.sources[it->source].kind != Source::japanese && said_mod < 20 && from == it->from) {
+            ++said_mod;
+            std::fprintf(stderr, "[mods] the game reads a file of %s (%u sectors)\n", s.sources[it->source].mod.c_str(), it->count);
+        }
     }
     static bool said = false;
-    if (served && !said) said = true, std::fprintf(stderr, "[undub] the game reads its first Japanese voice (sector %u, %u sectors)\n", sector, count);
+    if (japanese && !said) said = true, std::fprintf(stderr, "[undub] the game reads its first Japanese voice (sector %u, %u sectors)\n", sector, count);
     return served;
 }
 
@@ -185,6 +242,51 @@ void fix_ram() {
 
 }  // namespace
 
+void set_files(std::vector<FileOverride> files, std::function<void(const std::string &, const std::string &)> report) {
+    g_files = std::move(files);
+    g_report = std::move(report);
+}
+
+namespace {
+
+// a row's name as tools/legaia2_files.py prints it: each 4-byte half backwards, without its zero bytes, in lower case
+std::string row_name(const std::uint8_t *r) {
+    std::string name;
+    for (int part : {0, 12}) {
+        std::string h;
+        for (int i = 3; i >= 0; --i)
+            if (r[part + i]) h += static_cast<char>(std::tolower(r[part + i]));
+        name += h;
+    }
+    return name;
+}
+
+// every file of the index by folder/file (a name repeated in a folder: the later ones file~2, file~3): its rows (a folder name can
+// occur more than once)
+std::map<std::string, std::vector<std::size_t>> file_rows(Index &index) {
+    std::map<std::string, std::vector<std::size_t>> rows;
+    for (std::size_t i = 1; i < index.rows();) {
+        const std::uint8_t *r = index.row(i);
+        // the last folder (systra) counts more rows than FS.DIR has: its files are the rows there are
+        const std::size_t count = std::min<std::size_t>(u16(r + 6), index.rows() - i - 1);
+        if (r[4] != 0 || !count) {
+            ++i;
+            continue;
+        }
+        const std::string folder = row_name(r);
+        std::map<std::string, int> seen;
+        for (std::size_t j = i + 1; j < i + 1 + count; ++j) {
+            const std::string file = row_name(index.row(j));
+            const int n = ++seen[file];
+            rows[folder + "/" + file + (n > 1 ? "~" + std::to_string(n) : "")].push_back(j);
+        }
+        i += 1 + count;
+    }
+    return rows;
+}
+
+}  // namespace
+
 bool start(const std::string &japanese_iso) {
     // the US index: what the voice rows are without the Japanese voices
     const auto us_dir = ps2::disc::find("FS.DIR"), us_bin = ps2::disc::find("FS.BIN");
@@ -206,62 +308,113 @@ bool start(const std::string &japanese_iso) {
         ps2::on_state_loaded(fix_ram);
     };
     keep_rows();
-    if (japanese_iso.empty()) return false;
+    if (japanese_iso.empty() && g_files.empty()) return false;
+    const std::vector<std::uint8_t> original = us->bytes;  // the disc's own rows: what an alias points at, whatever is replaced
 
     auto state = std::make_unique<State>();
-    auto fail = [&](const char *why) {
-        std::fprintf(stderr, "[undub] no Japanese voices: %s (%s)\n", why, japanese_iso.c_str());
-        if (state->image.file) std::fclose(state->image.file);
-        return false;
-    };
-    state->image.file = ps2::os::open(japanese_iso, "rb");
-    if (!state->image.file) return fail("cannot open the image");
-    const auto jp_dir = state->image.find("FS.DIR"), jp_bin = state->image.find("FS.BIN");
-    if (!jp_dir || !jp_bin || jp_dir->second > (1u << 20)) return fail("no FS.DIR and FS.BIN");
-    std::vector<std::uint8_t> jp_raw((jp_dir->second + kSector - 1) / kSector * kSector);
-    if (!state->image.read(jp_dir->first, static_cast<std::uint32_t>(jp_raw.size() / kSector), jp_raw.data())) return fail("cannot read FS.DIR");
-    jp_raw.resize(jp_dir->second);
-    auto jp = parse(jp_raw);
-    if (!jp || !jp->folder(kFolders[0])) return fail("FS.DIR not understood");
-
-    // each English file of the voice folders with a Japanese one of the same name: its Japanese sectors, past the US disc's end
     state->first = static_cast<std::uint32_t>((ps2::disc::sector_count() + 15) / 16 * 16);
     std::uint32_t next = state->first;
-    std::size_t matched = 0, total = 0;
-    std::string counts;
-    for (std::size_t f = 0; f < std::size(kFolders); ++f) {
-        const auto us_folder = us->folder(kFolders[f]), jp_folder = jp->folder(kFolders[f]);
-        if (!us_folder || !jp_folder) {
-            std::fprintf(stderr, "[undub] no folder %s on %s\n", kFolderNames[f], us_folder ? "the Japanese disc" : "the US disc");
-            continue;
-        }
-        std::size_t here = 0;
-        for (std::size_t i = us_folder->first; i < us_folder->first + us_folder->second; ++i)
-            for (std::size_t j = jp_folder->first; j < jp_folder->first + jp_folder->second; ++j) {
-                if (!us->same_name(i, *jp, j)) continue;
-                const std::uint32_t count = u16(jp->row(j) + 6);
-                state->spans.push_back({next, count, jp_bin->first + u32(jp->row(j) + 8)});
-                put16(us->row(i) + 6, count);
-                put32(us->row(i) + 8, next - us_bin->sector);
-                next += count;
-                ++here;
-                break;
+    // a row's file served from a source: its size and sector point past the US disc's end, where patch() serves the source
+    const auto serve = [&](std::size_t row, std::uint32_t count, Source src) {
+        state->sources.push_back(std::move(src));
+        state->spans.push_back({next, count, state->sources.size() - 1});
+        put16(us->row(row) + 6, count);
+        put32(us->row(row) + 8, next - us_bin->sector);
+        next += count;
+    };
+    bool japanese = false;
+    if (!japanese_iso.empty()) [&] {
+        auto fail = [&](const char *why) {
+            std::fprintf(stderr, "[undub] no Japanese voices: %s (%s)\n", why, japanese_iso.c_str());
+            if (state->image.file) std::fclose(state->image.file);
+            state->image.file = nullptr;
+        };
+        state->image.file = ps2::os::open(japanese_iso, "rb");
+        if (!state->image.file) return fail("cannot open the image");
+        const auto jp_dir = state->image.find("FS.DIR"), jp_bin = state->image.find("FS.BIN");
+        if (!jp_dir || !jp_bin || jp_dir->second > (1u << 20)) return fail("no FS.DIR and FS.BIN");
+        std::vector<std::uint8_t> jp_raw((jp_dir->second + kSector - 1) / kSector * kSector);
+        if (!state->image.read(jp_dir->first, static_cast<std::uint32_t>(jp_raw.size() / kSector), jp_raw.data())) return fail("cannot read FS.DIR");
+        jp_raw.resize(jp_dir->second);
+        auto jp = parse(jp_raw);
+        if (!jp || !jp->folder(kFolders[0])) return fail("FS.DIR not understood");
+        // each English file of the voice folders with a Japanese one of the same name: its Japanese sectors, past the US disc's end
+        std::size_t matched = 0, total = 0;
+        std::string counts;
+        for (std::size_t f = 0; f < std::size(kFolders); ++f) {
+            const auto us_folder = us->folder(kFolders[f]), jp_folder = jp->folder(kFolders[f]);
+            if (!us_folder || !jp_folder) {
+                std::fprintf(stderr, "[undub] no folder %s on %s\n", kFolderNames[f], us_folder ? "the Japanese disc" : "the US disc");
+                continue;
             }
-        matched += here;
-        total += us_folder->second;
-        counts += std::string(counts.empty() ? "" : ", ") + kFolderNames[f] + " " + std::to_string(here) + "/" + std::to_string(us_folder->second);
-    }
-    if (!matched) return fail("no voice files in common");
+            std::size_t here = 0;
+            for (std::size_t i = us_folder->first; i < us_folder->first + us_folder->second; ++i)
+                for (std::size_t j = jp_folder->first; j < jp_folder->first + jp_folder->second; ++j) {
+                    if (!us->same_name(i, *jp, j)) continue;
+                    serve(i, u16(jp->row(j) + 6), Source{Source::japanese, jp_bin->first + u32(jp->row(j) + 8), {}, 0, {}});
+                    ++here;
+                    break;
+                }
+            matched += here;
+            total += us_folder->second;
+            counts += std::string(counts.empty() ? "" : ", ") + kFolderNames[f] + " " + std::to_string(here) + "/" + std::to_string(us_folder->second);
+        }
+        if (!matched) return fail("no voice files in common");
+        japanese = true;
+        std::fprintf(stderr, "[undub] Japanese voices: %zu of %zu files (%s) from %s\n", matched, total, counts.c_str(), japanese_iso.c_str());
+    }();
+    if (!japanese && state->image.file) std::fclose(state->image.file), state->image.file = nullptr;
 
-    keep_rows();  // the Japanese rows
+    // the mods' game files (host/mods.cpp, highest priority first: each file once), served over the Japanese ones
+    std::size_t modded = 0;
+    if (!g_files.empty()) {
+        const auto rows = file_rows(*us);
+        if (ps2::os::env("PS2_MODS_LIST_FILES") == "1") for (const auto &[k, v] : rows) std::fprintf(stderr, "[mods] file %s (%zu)\n", k.c_str(), v.size());
+        const auto report = [&](const FileOverride &o, const std::string &why) {
+            if (g_report) g_report(o.mod, why);
+            else std::fprintf(stderr, "[mods] %s: %s\n", o.mod.c_str(), why.c_str());
+        };
+        for (const FileOverride &o : g_files) {
+            const auto at = rows.find(o.folder + "/" + o.file);
+            if (at == rows.end()) {
+                report(o, o.folder + "/" + o.file + " is not a file of the game (tools/legaia2_files.py list)");
+                continue;
+            }
+            Source src;
+            src.mod = o.mod;
+            std::uint32_t count = 0;
+            if (!o.alias.empty()) {
+                const auto from = rows.find(o.alias);
+                if (from == rows.end()) {
+                    report(o, o.alias + " is not a file of the game");
+                    continue;
+                }
+                const std::uint8_t *r = &original[us->root + from->second.front() * 16];
+                src.kind = Source::game, src.sector = us_bin->sector + u32(r + 8), count = u16(r + 6);
+            } else {
+                std::error_code ec;
+                const std::uint64_t bytes = std::filesystem::file_size(ps2::os::path(o.path), ec);
+                if (ec || bytes == 0 || bytes > 0xFFFFull * kSector) {
+                    report(o, o.path + (ec ? " cannot be read" : bytes == 0 ? " is empty" : " is too large (128 MB at most)"));
+                    continue;
+                }
+                src.kind = Source::file, src.path = o.path, src.bytes = bytes, count = static_cast<std::uint32_t>((bytes + kSector - 1) / kSector);
+            }
+            for (std::size_t row : at->second) serve(row, count, src);
+            ++modded;
+        }
+        if (modded) std::fprintf(stderr, "[mods] %zu game files replaced by mods\n", modded);
+    }
+    if (!japanese && !modded) return false;
+
+    keep_rows();  // this run's rows
     scramble(us->bytes);
     state->dir = std::move(us->bytes);
     state->dir.insert(state->dir.end(), tail.begin(), tail.end());
     state->dir_sector = us_dir->sector;
-    std::fprintf(stderr, "[undub] Japanese voices: %zu of %zu files (%s) from %s\n", matched, total, counts.c_str(), japanese_iso.c_str());
     g_state = std::move(state);
     ps2::disc::set_patch(patch);
-    return true;
+    return japanese;
 }
 
 }  // namespace undub

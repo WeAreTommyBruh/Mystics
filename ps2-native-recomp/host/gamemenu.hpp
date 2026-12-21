@@ -16,11 +16,12 @@
 namespace gamemenu {
 
 // the pages: the list of categories, then one page each
-enum class Page { categories, display, graphics, performance, audio, controls, keys, system, debug, party };  // party: the battle's Switch Party menu
+enum class Page { categories, display, graphics, performance, audio, controls, keys, system, debug, party, mods, mod_info };  // party: the battle's Switch Party menu; mods, mod_info: host/mods.hpp
 
 struct Row {
     enum Kind {
         header,   // a section heading: not chosen
+        line,     // a line of text (a mod's description): not chosen
         toggle,   // On / Off, shown as the game shows its own (both words, the chosen one light)
         choice,   // a value with arrows; Left and Right go through the values (also Enter, forward)
         slider,   // a gauge from 0 to `most`
@@ -33,13 +34,14 @@ struct Row {
     std::string label, value, help;
     quickmenu::Command command = quickmenu::Command::none;
     Page target = Page::categories;   // page
-    int index = 0;                    // key, button: which one; slider: its value
+    int index = 0;                    // key, button: which one; slider: its value; toggle: passed on in the request (the Mods page's mod)
     int most = 0;                     // slider
     std::vector<std::string> options; // toggle and short choices: every value, drawn side by side
     int chosen = -1;                  // the chosen one of `options`
     bool enabled = true;              // greyed out: shown, chosen for its help, but Enter and Left / Right only buzz
     bool confirm = false;             // action: the first Enter asks, the second does it
     std::string note;                 // a note after the value in the game's grey ("next start")
+    bool opens = false;               // toggle: Enter opens `target` (Left / Right still change it); the request carries `index`
 };
 
 // What the menu wants done after an input
@@ -81,6 +83,8 @@ bool title_word(const std::string &text, double height, double advance, double p
                 quickmenu::Picture &out);
 // one of the game's face-button icons (0 Square, 1 Triangle, 2 Circle, 3 Cross; pad_style as Prompts), `height` lines tall, as the
 // game draws them in its own text ("<circle> BUTTON DISPLAYS ARTS LIST")
+// text in lines of at most `width` letters, broken between words (a word longer than a line is cut)
+std::vector<std::string> wrap(const std::string &text, std::size_t width);
 bool button_icon(int icon, int pad_style, double height, double px, double py, double alpha, int filter, quickmenu::Picture &out);
 // every character of the text has a letter in the game's font (keys' names are written out: font_safe)
 bool font_has(const std::string &text, std::string *missing = nullptr);
@@ -92,6 +96,7 @@ public:
     using Rows = std::function<std::vector<Row>(Page)>;
     void set_rows(Rows rows) { rows_ = std::move(rows); }
     bool is_open() const { return open_; }
+    int detail() const { return detail_; }  // the `index` of the toggle whose Enter opened this page (the Mods page's mod)
     void open(Page first = Page::categories);  // (Back on the first page closes the menu)
     void close() { open_ = false, capture_ = -1; }
     Page page() const { return stack_.empty() ? Page::categories : stack_.back().page; }
@@ -123,6 +128,7 @@ private:
     };
     Rows rows_;
     bool open_ = false;
+    int detail_ = -1;
     std::vector<Place> stack_;
     std::vector<Row> shown_;  // the current page's rows as last asked for
     int capture_ = -1;

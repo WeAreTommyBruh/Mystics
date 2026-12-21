@@ -3,6 +3,7 @@
 #include "ps2/disc.hpp"
 
 #include <algorithm>
+#include <sstream>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -388,6 +389,8 @@ const char *page_title(Page p) {
     case Page::system: return "System";
     case Page::debug: return "Debug & cheats";
     case Page::party: return "Switch Party";
+    case Page::mods: return "Mods";
+    case Page::mod_info: return "Mod";
     }
     return "";
 }
@@ -533,7 +536,8 @@ void Menu::refresh() {
     fit();
 }
 
-bool Menu::selectable(int i) const { return i >= 0 && i < static_cast<int>(shown_.size()) && shown_[static_cast<std::size_t>(i)].kind != Row::header; }
+bool Menu::selectable(int i) const { return i >= 0 && i < static_cast<int>(shown_.size()) && shown_[static_cast<std::size_t>(i)].kind != Row::header &&
+                                                  shown_[static_cast<std::size_t>(i)].kind != Row::line; }
 
 void Menu::fit() {
     Place &p = place();
@@ -575,7 +579,8 @@ Request Menu::act(const Row &row, int step, bool by_enter) {
     };
     if (!row.enabled) return with({}, by_enter || row.kind == Row::toggle || row.kind == Row::choice || row.kind == Row::slider ? 3 : -1);
     switch (row.kind) {
-    case Row::header: return {};
+    case Row::header:
+    case Row::line: return {};
     case Row::page:
         if (!by_enter) return {};
         stack_.push_back(Place{row.target, 0, 0});
@@ -600,8 +605,21 @@ Request Menu::act(const Row &row, int step, bool by_enter) {
         if (row.command == quickmenu::Command::none) return with({Request::reset_page, quickmenu::Command::none, 1, page()}, 1);
         return with({Request::run, row.command, 1}, 1);
     case Row::toggle:
+        if (row.opens && by_enter) {
+            detail_ = row.index;
+            stack_.push_back(Place{row.target, 0, 0});
+            armed_ = -1;
+            Request r{Request::redraw, quickmenu::Command::none, 1, row.target, row.index};
+            refresh();
+            return with(r, 1);
+        }
+        [[fallthrough]];
     case Row::choice:
-    case Row::slider: return with({Request::run, row.command, step}, 0);
+    case Row::slider: {
+        Request r{Request::run, row.command, step};
+        r.index = row.index;
+        return with(r, 0);
+    }
     case Row::cheat: {
         Request r{Request::run, by_enter ? quickmenu::Command::debug_row : quickmenu::Command::debug_side, step};
         r.index = row.index;
@@ -767,6 +785,10 @@ void Menu::draw_content(const Prompts &prompts) {
             text(c, font_safe(r.label), 36, y, kHeading);
             continue;
         }
+        if (r.kind == Row::line) {
+            text(c, font_safe(r.label), kLabelX, y, kLight);
+            continue;
+        }
         hits_.push_back({28, 620, static_cast<int>(y - 3), static_cast<int>(y + 10), i, 0});
         text(c, font_safe(r.label), kLabelX, y, label);
         const std::uint32_t on = r.enabled ? kLight : kGrey;
@@ -836,7 +858,8 @@ void Menu::draw_content(const Prompts &prompts) {
                 x += text_width(v) + 12;
             }
             break;
-        case Row::header: break;
+        case Row::header:
+        case Row::line: break;
         }
         if (!r.note.empty() && x < 560) text_fit(c, font_safe(r.note), x, y, kGrey, 616 - x);
     }
@@ -885,6 +908,23 @@ void Menu::draw_content(const Prompts &prompts) {
     }
 
     if (chosen && p.selected >= p.top && p.selected < p.top + kRowsShown) bar_y_ = kRowTop + (p.selected - p.top) * kRowStep;
+}
+
+std::vector<std::string> wrap(const std::string &text, std::size_t width) {
+    std::vector<std::string> lines;
+    std::string line, word;
+    std::istringstream in(text);
+    while (in >> word) {
+        while (word.size() > width) {
+            if (!line.empty()) lines.push_back(line), line.clear();
+            lines.push_back(word.substr(0, width));
+            word.erase(0, width);
+        }
+        if (!line.empty() && line.size() + 1 + word.size() > width) lines.push_back(line), line.clear();
+        line += (line.empty() ? "" : " ") + word;
+    }
+    if (!line.empty()) lines.push_back(line);
+    return lines;
 }
 
 }  // namespace gamemenu

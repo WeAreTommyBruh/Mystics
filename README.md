@@ -125,7 +125,7 @@ being written (`Saving to: ...`, then `Saved to: ...`). Layout, checksum and fie
 
 ## Mods and HD textures
 
-- **Mods** go in `userdata/mods/`. See the [modding guide](docs/MODDING.md). *(dev build only)*
+- **Mods** go in `userdata/mods/`. Turn them on and off in **Settings → Mods**. They can replace game files (models, music, voices, data), textures and gameplay settings. See the [modding guide](docs/MODDING.md) and the [example mods](docs/example-mods).
 - **HD texture packs** go in `userdata/textures/`. Then turn on **HD textures** in the settings and restart.
 - A **PCSX2 texture pack** can be converted (needs Python with Pillow):
 

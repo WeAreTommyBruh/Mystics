@@ -1,4 +1,5 @@
 #include "settings.hpp"
+#include "mods.hpp"
 
 #include "keymap.hpp"
 #include "ps2/memory.hpp"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -59,72 +61,6 @@ std::vector<std::pair<std::string, std::string>> read_ini(const fs::path &path) 
         lines.emplace_back(trim(line.substr(0, equals)), trim(line.substr(equals + 1)));
     }
     return lines;
-}
-
-bool load_mod_patches(const fs::path &path, std::vector<ps2::Patch> &patches) {
-    std::ifstream in(path);
-    if (!in) return false;
-    const auto number = [](std::string_view word, int base, std::uint64_t &value) {
-        if (base == 16 && (word.starts_with("0x") || word.starts_with("0X"))) word.remove_prefix(2);
-        const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), value, base);
-        return error == std::errc{} && end == word.data() + word.size();
-    };
-    unsigned line_number = 0;
-    for (std::string line; std::getline(in, line);) {
-        ++line_number;
-        std::istringstream row(line.substr(0, line.find('#')));
-        std::string timing, address, width, value, extra;
-        if (!(row >> timing)) continue;
-        std::uint64_t at = 0, bytes = 0, data = 0;
-        if (!(row >> address >> width >> value) || row >> extra ||
-            (timing != "boot" && timing != "frame") || !number(address, 16, at) || !number(width, 10, bytes) ||
-            (bytes != 1 && bytes != 2 && bytes != 4 && bytes != 8) ||
-            at > ps2::kRamSize - bytes || at % bytes != 0 || !number(value, 16, data) ||
-            (bytes < 8 && data >= (std::uint64_t{1} << (8 * bytes)))) {
-            std::fprintf(stderr, "[mods] invalid patch in %s at line %u\n", ps2::os::utf8(path).c_str(), line_number);
-            return false;
-        }
-        patches.push_back({static_cast<std::uint8_t>(timing == "frame"), static_cast<std::uint8_t>(bytes),
-                           static_cast<std::uint32_t>(at), data});
-    }
-    return in.eof() && !in.bad();
-}
-
-void load_mods(const fs::path &root) {
-    std::ifstream list(root / "enabled.txt");
-    std::vector<std::string> seen;
-    std::vector<std::vector<ps2::Patch>> patch_sets;
-    for (std::string line; std::getline(list, line);) {
-        const std::string id = trim(line.substr(0, line.find('#')));
-        if (id.empty()) continue;
-        if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos) {
-            std::fprintf(stderr, "[mods] invalid folder name: %s\n", id.c_str());
-            continue;
-        }
-        if (std::find(seen.begin(), seen.end(), id) != seen.end()) continue;
-        seen.push_back(id);
-        const auto dir = root / id;
-        const auto patch = dir / "patches.txt";
-        const auto index = dir / "textures_index.tsv";
-        std::error_code ec;
-        const bool has_patch = fs::is_regular_file(patch, ec);
-        const bool has_index = fs::is_regular_file(index, ec);
-        if (!has_patch && !has_index) {
-            std::fprintf(stderr, "[mods] %s: no patches.txt or textures_index.tsv\n", id.c_str());
-            continue;
-        }
-        std::vector<ps2::Patch> entries;
-        if (has_patch && !load_mod_patches(patch, entries)) {
-            std::fprintf(stderr, "[mods] skipped %s: could not read valid patches\n", id.c_str());
-            continue;
-        }
-        if (has_index) ps2::g_options.mod_texture_indexes.push_back(ps2::os::utf8(index));
-        std::fprintf(stderr, "[mods] enabled %s (%zu patches%s)\n", id.c_str(), entries.size(), has_index ? ", textures" : "");
-        patch_sets.push_back(std::move(entries));
-    }
-    // The highest-priority mod is first in the list, so apply its writes last.
-    for (auto it = patch_sets.rbegin(); it != patch_sets.rend(); ++it)
-        ps2::g_options.patches.insert(ps2::g_options.patches.end(), it->begin(), it->end());
 }
 
 bool writable_dir(const fs::path &dir) {
@@ -640,9 +576,26 @@ bool prepare(int &argc, char **&argv) {
     g_settings.xbox_icons_now = s.xbox_icons;
     if (s.xbox_icons && ps2::os::env("PS2_PAD_ICONS").empty()) ps2::os::set_env("PS2_PAD_ICONS", "xbox");
     if (ps2::os::env("PS2_ANTI_BLUR").empty()) ps2::os::set_env("PS2_ANTI_BLUR", s.anti_blur ? "1" : "0");
-    ps2::set_gameplay_assists(g_standalone.gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
+    // mods (host/mods.hpp, docs/MODDING.md): read before the gameplay values go to the game, as a mod's [settings] set them for this run
+    // (the player's own settings stay as they are in settings.ini)
+    if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") mods::load(user / "mods");
+    else std::fprintf(stderr, "[mods] off for this start (%s)\n", mods_enabled ? "PS2_DISABLE_MODS" : "--no-mods");
+    bool no_encounters = s.no_random_encounters, escape = s.always_escape;
+    int exp_tenths = s.exp_multiplier_tenths, party_size = s.party_size;
+    {
+        std::string v;
+        const auto on = [](const std::string &x) { return x == "on" || x == "true" || x == "1"; };
+        if (mods::setting("random_encounters", v)) no_encounters = !on(v);
+        if (mods::setting("always_escape", v)) escape = on(v);
+        if (mods::setting("exp_multiplier", v)) exp_tenths = std::clamp(static_cast<int>(std::lround(std::strtod(v.c_str(), nullptr) * 10)), 0, 100);
+        if (mods::setting("party_size", v)) party_size = std::clamp(std::atoi(v.c_str()), 1, 3);
+        if (no_encounters != s.no_random_encounters || escape != s.always_escape || exp_tenths != s.exp_multiplier_tenths || party_size != s.party_size)
+            std::fprintf(stderr, "[mods] gameplay for this run: random encounters %s, always escape %s, EXP x%.1f, party size %d\n", no_encounters ? "off" : "on",
+                         escape ? "on" : "off", exp_tenths / 10.0, party_size);
+    }
+    ps2::set_gameplay_assists(g_standalone.gameplay_flags, no_encounters, escape, exp_tenths);
     ps2::set_party_limit(g_standalone.party_list, g_standalone.party_order_bytes, g_standalone.field_state, g_standalone.field_walking);
-    ps2::set_party_size(static_cast<unsigned>(s.party_size));
+    ps2::set_party_size(static_cast<unsigned>(party_size));
     ps2::set_party_switch(s.party_switch);
     ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
     ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());
@@ -654,7 +607,6 @@ bool prepare(int &argc, char **&argv) {
         if (g_standalone.scene_party_from && g_standalone.scene_party_to) ps2::keep_scene_party(g_standalone.scene_party_from, g_standalone.scene_party_to);
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
-    if (mods_enabled && ps2::os::env("PS2_DISABLE_MODS") != "1") load_mods(user / "mods");
     // the Japanese voices (Settings > Gameplay > Voices): host/main.cpp gives the Japanese disc to host/undub.cpp once the disc is open
     g_settings.japanese_disc = find_japanese_disc();
     g_settings.japanese_voices_now = s.japanese_voices && !g_settings.japanese_disc.empty();

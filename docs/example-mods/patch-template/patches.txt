@@ -1,0 +1,2 @@
+# timing  address   width  value     (boot: once before the game starts; frame: every vertical blank)
+# frame   ADDRESS   1      01
