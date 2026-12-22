@@ -55,6 +55,7 @@ std::uint8_t read8(std::uint32_t a);
 std::uint16_t read16(std::uint32_t a);
 std::uint32_t read32(std::uint32_t a);
 void write8(std::uint32_t a, std::uint8_t v);
+void write_block(std::uint32_t a, const std::uint8_t *data, std::size_t bytes);  // write8 for each byte, in one copy where it is all RAM
 void write16(std::uint32_t a, std::uint16_t v);
 void write32(std::uint32_t a, std::uint32_t v);
 // PS2_WATCH_IOP (hw.cpp): the library functions that write memory on the IOP's behalf say so here

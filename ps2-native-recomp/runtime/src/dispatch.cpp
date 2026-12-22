@@ -264,8 +264,12 @@ void check_program_units() {
     if (g_index.empty()) return;   // another program runs (set_program_units), or there are no units
     std::uint32_t off = 0, on = 0, low = 0xFFFFFFFFu, high = 0;
     for (const UnitWords &u : g_unit_groups) {
-        std::uint32_t changed = 0;
-        for (std::uint32_t k = u.first; k < u.first + u.count; ++k) changed += ld32(g_unit_words[k].first) != g_unit_words[k].second;
+        // gone when more than half of its words changed; counted only until that is decided, which for a unit still there is after half of them
+        std::uint32_t changed = 0, same = 0;
+        for (std::uint32_t k = u.first; same * 2 < u.count && changed * 2 <= u.count; ++k) {
+            const bool is = ld32(g_unit_words[k].first) == g_unit_words[k].second;
+            same += is, changed += !is;
+        }
         const UnitInfo *&slot = g_index[(u.unit->base - g_origin) / g_unit_size];
         const bool gone = changed * 2 > u.count;
         if (gone == (slot == nullptr)) continue;

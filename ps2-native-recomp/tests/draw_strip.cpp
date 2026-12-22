@@ -3,7 +3,7 @@
 // the next shape (box, depth pages, texture ranges), the commands, the tile lists and the GS state must be the same, bit for bit.
 // Random strips of 1 to 400 vertices over several packets, next to lists and fans, with vertices that do not draw, culled and empty
 // triangles, random scissors, registers that change between packets, textures over and beside the frame and depth buffers, a depth
-// buffer in the frame buffer's pages, triangles that read the very pixel they draw, scales 1 to 3. gpu.cpp is compiled into this test, so it needs no graphics chip and no game:
+// buffer in the frame buffer's pages, triangles that read the very pixel they draw, scales 1 to 4, with and without texture filtering (PS2_TEXTURE_FILTER) and video effects. gpu.cpp is compiled into this test, so it needs no graphics chip and no game:
 // ninja ps2drawstriptest && ./ps2drawstriptest
 #include "gs/gpu/gpu.cpp"
 
@@ -252,7 +252,7 @@ int main(int argc, char **argv) {
     gp::g_dec_on = false;   // the decode cache remembers textures from one way of drawing to the next
     ps2::gs::swizzle_tables(gp::g_swizzle);
     const bool lists = !gp::tiles::threaded();
-    for (std::uint32_t scale = 1; scale <= 3; ++scale) {
+    for (std::uint32_t scale = 1; scale <= 4; ++scale) {
         gp::g_scale = scale;
         gp::g_copy_words = (1u << 20) * scale * scale;
         gp::g_field_words = (1u << 19) * scale * scale;
@@ -261,11 +261,15 @@ int main(int argc, char **argv) {
         g_shapes_seen = g_batches_seen = 0;
         for (std::uint64_t n = 1; n <= cases; ++n) {
             g_seed = n * 0x9E3779B97F4A7C15ull + scale;
+            gp::g_texture_filter = pick({0u, 0u, 1u, 4u});
+            ps2::set_video_effects(pick({0u, 0u, 1u, 7u}));
             check(n, make_case(), lists && !gp::tiles::threaded());
         }
         std::printf("scale %u: %llu cases, %llu shapes in %llu batches each way, %d different\n", scale, static_cast<unsigned long long>(cases),
                     static_cast<unsigned long long>(g_shapes_seen / 2), static_cast<unsigned long long>(g_batches_seen / 2), g_failures - before);
     }
+    gp::g_texture_filter = 0;
+    ps2::set_video_effects(0);
     // a batch that fills up in the middle of a strip (65,536 shapes), and lists started while it is drawn (kStreamStep)
     for (std::uint64_t n = 1; n <= 2; ++n) {
         g_seed = n * 0xD1342543DE82EF95ull;

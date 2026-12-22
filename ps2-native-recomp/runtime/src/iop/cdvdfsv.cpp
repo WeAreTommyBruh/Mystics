@@ -68,7 +68,10 @@ std::uint32_t stream_full() {
     return (g_stream_banks - 1) * (g_stream_buffer / g_stream_banks);
 }
 
-std::uint64_t delay(std::uint32_t sectors) { return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(200); }
+std::uint64_t delay(std::uint32_t sectors) {
+    if (disc::native_loading()) return usec_to_cycles(disc::read_usec(sectors, 200));
+    return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(200);  // the same rounding as always
+}
 
 void read_to_ee(std::uint32_t sector, std::uint32_t count, std::uint32_t dst) {
     std::vector<std::uint8_t> data(static_cast<std::size_t>(count) * disc::kSector);
@@ -102,7 +105,7 @@ void install_cdvdfsv() {
         }
         std::vector<std::uint8_t> data(static_cast<std::size_t>(j.b) * disc::kSector);
         disc::read(j.a, j.b, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
+        write_block(j.c, data.data(), data.size());
         sif::complete_call(0x80000595u);
     });
     sif::register_hle_server(0x80000592u, [](std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {

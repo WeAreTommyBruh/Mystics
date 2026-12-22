@@ -1,3 +1,4 @@
+#include "ps2/disc.hpp"
 #include "spu2.hpp"
 
 #include "hw.hpp"
@@ -1137,7 +1138,11 @@ void dma(int core, std::uint32_t madr, std::uint32_t words, bool to_spu, int cha
     // syllable of a voice line for good (#258). 48 cycles a word is one 64-byte block (the size of the chip's input queue) per
     // sample of the chip. The real rate is not documented here (psx-spx measures 4 cycles a word for the first console's bus and doubts
     // that the sound chip keeps up with it), so this figure rests on the game.
-    if (channel >= 0) kernel::schedule(kernel::now() + 64 + static_cast<std::uint64_t>(words) * 48, kernel::Job{kernel::kJobDmaDone, static_cast<std::uint32_t>(channel)});
+    // Native loading (ps2/disc.hpp): a sound bank (more than 4 KB) goes in eight times as fast; 4 KB at the old pace is still the least it
+    // takes, so a driver has the same time to get ready. Voice lines and streams come in small pieces and keep their timing.
+    std::uint64_t cost = static_cast<std::uint64_t>(words) * 48;
+    if (words > 1024 && disc::native_loading()) cost = std::max<std::uint64_t>(1024 * 48, static_cast<std::uint64_t>(words) * 6);
+    if (channel >= 0) kernel::schedule(kernel::now() + 64 + cost, kernel::Job{kernel::kJobDmaDone, static_cast<std::uint32_t>(channel)});
 }
 
 // The game stopped the DMA channel of the core (the start bit written as 0): the auto-DMA blocks that were still waiting to go into the

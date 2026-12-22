@@ -64,10 +64,12 @@
 #include "quickmenu.hpp"
 #include "gamemenu.hpp"
 #include "cheats.hpp"
+#include "third_person.hpp"
 #include "touch.hpp"
 #include "settings.hpp"
 #include "mods.hpp"
 #include "ps2/crash.hpp"
+#include "ps2/disc.hpp"
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "ps2/video.hpp"
@@ -757,7 +759,7 @@ void play_pad_script() {
 
 void apply_mouse_mode() {
     // a mouse that pushes a stick needs the pointer locked in the window, else it runs into the window's edge
-    const bool want = g_window && g_keys.mouse_stick != 0 && !any_menu_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
+    const bool want = g_window && (g_keys.mouse_stick != 0 || third_person::active()) && !any_menu_open() && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_INPUT_FOCUS);
     if ((SDL_GetRelativeMouseMode() == SDL_TRUE) != want) SDL_SetRelativeMouseMode(want ? SDL_TRUE : SDL_FALSE);
     g_mouse_sum_x = g_mouse_sum_y = 0;
     g_mouse_vx = g_mouse_vy = 0.0;
@@ -1039,7 +1041,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         const bool walking = ldx || ldy;
         push_stick(walking ? ldx : g_last_dx, walking ? ldy : g_last_dy, rx, ry);
     }
-    if (g_keys.mouse_stick) {
+    if (g_keys.mouse_stick && !third_person::active()) {
         std::uint8_t mx = 0x80, my = 0x80;
         mouse_stick_value(mx, my);
         std::uint8_t &sx = g_keys.mouse_stick == 1 ? lx : rx, &sy = g_keys.mouse_stick == 1 ? ly : ry;
@@ -1095,6 +1097,7 @@ void freecam_set(int mode) {
     if (g_free.mode == mode) return;
     g_free = FreeCam{};
     g_free.mode = mode;
+    third_person::hold(mode != 0);
     if (mode == 1) {
         float distance = 0;
         g_free.pivot = ps2::read_ee(0x41C890, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
@@ -1127,6 +1130,40 @@ void freecam_update() {
         g_free.pitch = std::max(-1.2f, std::min(1.2f, g_free.pitch - looky * 0.012f));
     }
     freecam_push();
+}
+
+// The third person camera's (third_person.hpp) setting and its look controls: the right stick, I J K L and the mouse. Once per pass of the
+// window's loop, which runs more often than the game's frames, so the turn goes by time.
+void third_person_update() {
+    if (pcsettings::standalone().on) third_person::set_enabled(pcsettings::current().third_person);
+    static bool was = false;
+    static Uint64 before = 0;
+    const Uint64 now = SDL_GetPerformanceCounter();
+    const float seconds = std::min(0.1f, static_cast<float>(now - before) / static_cast<float>(SDL_GetPerformanceFrequency()));
+    before = now;
+    const bool active = third_person::active() && !any_menu_open();
+    if (active != was) {
+        was = active;
+        apply_mouse_mode();  // the pointer is locked in the window while it turns the view
+    }
+    if (!active) return;
+    SDL_GameController *pad = g_pads[0];
+    const auto axis = [&](SDL_GameControllerAxis a) {
+        const float f = pad ? SDL_GameControllerGetAxis(pad, a) / 32767.0f : 0.0f, m = std::min(1.0f, std::fabs(f));
+        return m < 0.15f ? 0.0f : std::copysign((m - 0.15f) / 0.85f * ((m - 0.15f) / 0.85f * 0.6f + 0.4f), f);  // finer near the middle
+    };
+    const Uint8 *k = SDL_GetKeyboardState(nullptr);
+    float yaw = axis(SDL_CONTROLLER_AXIS_RIGHTX) + (k[SDL_SCANCODE_L] ? 1 : 0) - (k[SDL_SCANCODE_J] ? 1 : 0);
+    float pitch = -axis(SDL_CONTROLLER_AXIS_RIGHTY) + (k[SDL_SCANCODE_I] ? 1 : 0) - (k[SDL_SCANCODE_K] ? 1 : 0);
+    yaw = std::clamp(yaw, -1.0f, 1.0f) * 2.6f * seconds;
+    pitch = std::clamp(pitch, -1.0f, 1.0f) * 1.7f * seconds;
+    if (SDL_GetRelativeMouseMode() == SDL_TRUE) {
+        const float speed = 0.0022f * static_cast<float>(g_keys.mouse_speed > 0 ? g_keys.mouse_speed : 1.0);
+        yaw += (g_keys.mouse_invert & 1 ? -1.0f : 1.0f) * speed * static_cast<float>(g_mouse_sum_x);
+        pitch -= (g_keys.mouse_invert & 2 ? -1.0f : 1.0f) * speed * static_cast<float>(g_mouse_sum_y);
+    }
+    g_mouse_sum_x = g_mouse_sum_y = 0;
+    if (yaw || pitch) third_person::look(yaw, pitch);
 }
 
 void poll_port(int port) {
@@ -1293,6 +1330,15 @@ void window_pixels(int &w, int &h) {
 }
 
 void menu_paint(bool show_again);
+
+// F7, L1 + R3: Gameplay > Camera without opening the settings
+void switch_camera() {
+    pcsettings::Settings &s = pcsettings::current();
+    s.third_person = !s.third_person;
+    pcsettings::save();
+    std::fprintf(stderr, "[camera] %s\n", s.third_person ? "third person" : "the game's own");
+}
+
 double screen_hz();
 std::uint32_t interpolation_steps();
 void apply_interpolation();
@@ -1586,6 +1632,9 @@ void player_values(quickmenu::Values &v) {
     else if (!s.vsync) v.smooth_motion = "On (needs VSync)";
     else if (!interpolation_steps()) v.smooth_motion = "On (needs a 120 Hz screen)";
     else v.smooth_motion = "On (" + std::to_string(static_cast<int>(screen_hz() + 0.5)) + " Hz)";
+    v.taa = !s.taa ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
+    v.camera_mode = s.third_person ? "Third person" : "Game";
+    v.native_loading = s.native_loading;
     v.ambient_occlusion = !s.ambient_occlusion ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
     v.depth_of_field = !s.depth_of_field ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
     v.real_time_lighting = !s.real_time_lighting ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
@@ -1675,7 +1724,7 @@ std::uint32_t interpolation_steps() {
 
 void apply_interpolation() {
     const pcsettings::Settings &s = pcsettings::current();
-    ps2::set_video_effects((s.ambient_occlusion ? 1u : 0u) | (s.depth_of_field ? 2u : 0u) | (s.real_time_lighting ? 4u : 0u));
+    ps2::set_video_effects((s.ambient_occlusion ? 1u : 0u) | (s.depth_of_field ? 2u : 0u) | (s.real_time_lighting ? 4u : 0u) | (s.taa ? 8u : 0u));
 #ifdef PS2_GPU
     const bool on = g_gpu_present && s.smooth_motion && s.vsync && current_speed() <= 1;
     if (g_gpu_present) ps2::gs::gpu::set_interpolation(on ? interpolation_steps() : 0);
@@ -1826,6 +1875,17 @@ void player_command(quickmenu::Command c, int step) {
     case Command::smooth_motion:
         s.smooth_motion = !s.smooth_motion;
         apply_interpolation();
+        break;
+    case Command::taa:
+        s.taa = !s.taa;
+        apply_interpolation();
+        break;
+    case Command::camera_mode:
+        s.third_person = !s.third_person;  // third_person_update follows it at the next frame
+        break;
+    case Command::native_loading:
+        s.native_loading = !s.native_loading;
+        ps2::disc::set_native_loading(s.native_loading);  // the next read
         break;
     case Command::ambient_occlusion:
         s.ambient_occlusion = !s.ambient_occlusion;
@@ -2449,7 +2509,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
-                            c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion || c == Command::taa || c == Command::camera_mode || c == Command::native_loading ||
                             c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::battle_speed || c == Command::party_switch || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
@@ -2582,7 +2642,7 @@ void menu_command_now(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
-    case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field:
+    case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field: case Command::taa: case Command::camera_mode: case Command::native_loading:
     case Command::real_time_lighting:
     case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::battle_speed: case Command::party_switch: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
@@ -2862,6 +2922,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
                 !s.fsr);
         toggle("FSR 1", Command::fsr, s.fsr, "AMD FSR 1 upscaling and sharpening.");
         choice("Anti-aliasing", Command::antialias, v.antialias, "FXAA smooths edges, SSAA draws bigger.");
+        toggle("Temporal AA", Command::taa, s.taa, g_gpu_present ? "Steadier edges, less shimmer (TAA)." : "Needs the GPU renderer.", "", g_gpu_present);
         choice("Texture filter", Command::texture_filter, v.texture_filter, "Smoother textures far away (GPU).", s.renderer != pcsettings::kRendererSoftware);
         {
             static const char *const kTwoD[4] = {"Soft", "Sharp", "Sharpest", "Bilinear"};
@@ -2936,6 +2997,8 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
     }
     case P::system: {
         heading("Gameplay");
+        options("Camera", Command::camera_mode, {"Game", "Third person"}, s.third_person ? 1 : 0, "Third person: right stick or mouse. F7.");
+        toggle("Native loading", Command::native_loading, s.native_loading, "Load at this computer's speed.");
         toggle("Random battles", Command::random_encounters, !s.no_random_encounters, "Monsters attack as you walk.");
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
         options("Battle Speed", Command::battle_speed, {"1x", "2x", "3x"}, s.battle_speed - 1, "Faster battles. Commands stay at 1x.");
@@ -3144,6 +3207,7 @@ void reset_game_page(gamemenu::Page page) {
     case P::graphics:
         s.look = d.look, s.fsr = d.fsr, s.ssaa = d.ssaa, s.texture_filter = d.texture_filter, s.hd_textures = d.hd_textures;
         s.sharp_2d = g_sharp_next = d.sharp_2d;
+        s.taa = d.taa;
         s.ambient_occlusion = d.ambient_occlusion, s.depth_of_field = d.depth_of_field, s.real_time_lighting = d.real_time_lighting;
         g_look = pcsettings::effective_look(s);
         ps2::set_video_options(static_cast<std::uint32_t>(g_look));
@@ -3163,6 +3227,8 @@ void reset_game_page(gamemenu::Page page) {
     case P::keys: s.pad_map = pcsettings::default_pad_map(); break;
     case P::system:
         s.no_random_encounters = d.no_random_encounters, s.always_escape = d.always_escape, s.skip_arts = d.skip_arts, s.party_switch = d.party_switch, s.battle_speed = d.battle_speed, s.exp_multiplier_tenths = d.exp_multiplier_tenths;
+        s.third_person = d.third_person, s.native_loading = d.native_loading;
+        ps2::disc::set_native_loading(s.native_loading);
         s.party_size = d.party_size, s.rainbow_lang = d.rainbow_lang;
         ps2::set_gameplay_assists(pcsettings::standalone().gameplay_flags, s.no_random_encounters, s.always_escape, s.exp_multiplier_tenths);
         ps2::set_party_size(static_cast<unsigned>(s.party_size));
@@ -4077,6 +4143,15 @@ void poll() {
             freecam_set((g_free.mode + 1) % 2);  // off, look around
             continue;
         }
+        if (e.type == SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F7 && !any_menu_open() && pcsettings::standalone().on) {
+            switch_camera();
+            continue;
+        }
+        if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK && g_pads[0] && !any_menu_open() && pcsettings::standalone().on &&
+            SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) {
+            switch_camera();  // L1 + R3 (R3 alone is the speed-up)
+            continue;
+        }
         if (e.type == SDL_CONTROLLERBUTTONDOWN && e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK && g_pads[0] && !any_menu_open() &&
             SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_LEFTSHOULDER) && SDL_GameControllerGetButton(g_pads[0], SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) {
             freecam_set((g_free.mode + 1) % 2);  // L1 + R1 + L3
@@ -4140,7 +4215,7 @@ void poll() {
             }
             apply_mouse_mode();
         }
-        if (e.type == SDL_MOUSEMOTION && g_keys.mouse_stick) {
+        if (e.type == SDL_MOUSEMOTION && (g_keys.mouse_stick || third_person::active())) {
             g_mouse_sum_x += e.motion.xrel;
             g_mouse_sum_y += e.motion.yrel;
         }
@@ -4157,6 +4232,7 @@ void poll() {
     window_stage("reading the controllers");
     const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
     freecam_update();
+    third_person_update();
     for (int port = 0; port < ps2::pad_count(); ++port) poll_port(port);
     if (touch::take_menu_tap() && !any_menu_open()) open_quick("the Menu button of the touch controls was tapped");
     touch_paint();
@@ -5101,6 +5177,11 @@ int run_window(const std::function<int()> &emulate) {
     if (g_other_renderer) g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());  // PS2_SCALE can say more than the painter's 4
     std::fprintf(stderr, "[window] %s\n", !g_gpu_present ? "presenting through SDL" : ps2::gs::backend_on() ? "presented by PCSX2's renderer" : "presenting through WebGPU");
     apply_interpolation();
+    if (pcsettings::standalone().on) {
+        // reading ahead on its own thread keeps a slow drive from stopping the game's thread; both follow PS2_NATIVE_LOADING, PS2_DISC_STREAM
+        ps2::disc::set_native_loading(pcsettings::current().native_loading);
+        ps2::disc::set_streaming(true);
+    }
     if (!g_gpu_present && !create_renderer()) return 1;
     if (pcsettings::standalone().on && g_speedup.load(std::memory_order_relaxed) > 1) apply_vsync();  // PS2_SPEEDUP=1
     const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();

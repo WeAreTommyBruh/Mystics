@@ -19,7 +19,9 @@
 
 #include "big_stack_thread.hpp"
 #ifdef PS2_WINDOW
+#include "cheats.hpp"
 #include "settings.hpp"
+#include "third_person.hpp"
 #include "window.hpp"
 #endif
 #ifdef __ANDROID__
@@ -1180,6 +1182,7 @@ int main(int argc, char **argv) {
 #endif
     };
 #ifdef PS2_WINDOW
+    if (cheats::available(pcsettings::standalone().serial) || !ps2::os::env("PS2_THIRD_PERSON").empty()) third_person::start();  // Legaia 2's only
     if (window) {
         log_machine();
         return run_window(emulate);

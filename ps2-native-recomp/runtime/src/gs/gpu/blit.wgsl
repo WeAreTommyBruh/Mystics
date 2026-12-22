@@ -13,7 +13,7 @@ struct Blit {
     out_height: u32,
     options: u32,
     depth: u32,    // where the game's depth buffer under this picture is in `pixels` (0xFFFFFFFF: none)
-    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting
+    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting, bit 3 temporal AA
     zpsm: u32,     // the depth buffer's format (0x30 32-bit, 0x31 24-bit, 0x32 and 0x3A 16-bit)
     pad: u32,
 }
@@ -648,5 +648,11 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
         if ((blit.effects & 1u) != 0u) { c *= ambient(uv); }
         if ((blit.effects & 4u) != 0u) { c *= directional_lighting(uv); }
     }
-    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    // the temporal AA leaves the game's 2D alone: it is told by alpha 0 (taa.inc; this picture then goes to a texture, not to the window)
+    var scene_here = 1.0;
+    if (blit.depth != 0xFFFFFFFFu && (blit.effects & 8u) != 0u) {
+        let p = source_pixel(uv);
+        if (depth_masked(log_depth(p.x, p.y))) { scene_here = 0.0; }
+    }
+    return vec4<f32>(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), scene_here);
 }

@@ -399,8 +399,12 @@ void apply_request() {
 }
 }  // namespace party_switch
 
+std::atomic<void (*)()> g_frame_hook{nullptr};
+std::atomic<bool (*)(std::uint16_t &, std::uint8_t *)> g_stick_hook{nullptr};
+
 void write_ee_requests() {
     write_pokes();
+    if (const auto hook = g_frame_hook.load(std::memory_order_relaxed)) hook();
     run_test_calls();
     party_switch::keep_reserve_hidden();
     party_switch::test_swap();
@@ -672,6 +676,12 @@ void latch_pads() {
         for (int p = 0; p < kPads; ++p) pads[p] = g_pad_in[p];
         apply = g_pad_dirty;
         g_pad_dirty = 0;
+    }
+    if (const auto hook = g_stick_hook.load(std::memory_order_relaxed)) {
+        static bool changed = false;  // once more after the last change: the pad goes back to what the player holds
+        const bool now = g_options.replay_path.empty() && hook(pads[0].buttons, pads[0].axes);
+        if (now || changed) apply |= 1u;
+        changed = now;
     }
     quick::pads_hook(pads, apply);
     title::frame(pads[0], apply);
@@ -1161,6 +1171,13 @@ bool read_ee(std::uint32_t address, void *out, std::size_t size) {
     if (address >= kRamSize || size > kRamSize - address) return false;
     std::memcpy(out, PS2_RAM + address, size);
     return true;
+}
+
+void set_frame_hook(void (*hook)()) { g_frame_hook.store(hook, std::memory_order_relaxed); }
+void set_stick_hook(bool (*hook)(std::uint16_t &, std::uint8_t *)) { g_stick_hook.store(hook, std::memory_order_relaxed); }
+void write_ee_now(std::uint32_t address, const void *bytes, std::size_t size) {
+    address &= 0x1FFFFFFFu;
+    if (address < kRamSize && size <= kRamSize - address) std::memcpy(PS2_RAM + address, bytes, size);
 }
 
 void write_ee_later(std::uint32_t address, std::vector<std::uint8_t> bytes) {

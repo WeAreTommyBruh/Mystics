@@ -3,13 +3,17 @@
 #include "ps2/hitch.hpp"
 #include "ps2/os.hpp"
 #include "disc_folder.hpp"
+#include "disc_stream.hpp"
 #include "load_stats.hpp"
+#include "ps2/system.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 
@@ -109,6 +113,42 @@ void index_layer(std::uint32_t pvd_sector, std::uint32_t base) {
 
 void self_check();
 
+// -1: not said by the environment
+int asked(const char *name) {
+    const std::string value = os::env(name);
+    return value.empty() ? -1 : value != "0";
+}
+
+std::atomic<bool> g_native_loading{false}, g_streaming{false};
+
+// PS2_LOAD_LOG=1: every read the game made, with the frame it was in (native loading compared with the drive's pace)
+bool load_log() {
+    static const bool on = !os::env("PS2_LOAD_LOG").empty();
+    return on;
+}
+
+}
+
+void set_native_loading(bool on) { g_native_loading.store(on, std::memory_order_relaxed); }
+
+bool native_loading() {
+    static const int env = asked("PS2_NATIVE_LOADING");
+    return env >= 0 ? env != 0 : g_native_loading.load(std::memory_order_relaxed);
+}
+
+std::uint64_t read_usec(std::uint32_t sectors, std::uint32_t per_sector) {
+    // Not zero: a game may start a read and only then set up what the read's end uses (cdvd.cpp seek_cycles). 2 KB in 2 us is 1 GB/s.
+    if (native_loading()) return 100 + static_cast<std::uint64_t>(sectors) * 2;
+    return 400 + static_cast<std::uint64_t>(sectors) * per_sector;
+}
+
+void set_streaming(bool on) { g_streaming.store(on, std::memory_order_relaxed); }
+
+namespace {
+bool streaming() {
+    static const int env = asked("PS2_DISC_STREAM");
+    return env >= 0 ? env != 0 : g_streaming.load(std::memory_order_relaxed);
+}
 }
 
 bool open(const std::string &path) {
@@ -135,7 +175,9 @@ bool open(const std::string &path) {
     // leaked nor kept locked.
     std::FILE *previous = g_file;
     g_file = file;
-    const bool opened = open(path, static_cast<std::uint64_t>(end), [file](std::uint64_t offset, void *out, std::size_t bytes) -> std::size_t {
+    const auto stream = std::make_shared<Stream>(path, static_cast<std::uint64_t>(end));
+    const bool opened = open(path, static_cast<std::uint64_t>(end), [file, stream](std::uint64_t offset, void *out, std::size_t bytes) -> std::size_t {
+        if (streaming() && stream->read(offset, out, bytes)) return bytes;
         // A failed seek reads nothing (read() then says "short read") instead of the sectors at the old position.
 #if defined(_WIN32)
         if (_fseeki64(file, static_cast<long long>(offset), SEEK_SET) != 0) return 0;
@@ -143,7 +185,7 @@ bool open(const std::string &path) {
         if (fseeko(file, static_cast<off_t>(offset), SEEK_SET) != 0) return 0;
 #endif
         return std::fread(out, 1, bytes, file);
-    });
+    }, [stream](std::uint64_t offset, std::size_t bytes) { return !streaming() || stream->ready(offset, bytes); });
     if (previous) std::fclose(previous);
     return opened;
 }
@@ -184,6 +226,7 @@ bool read(std::uint32_t sector, std::uint32_t count, void *out) {
     const cost::Timer time_it(cost::kDisc);
     const std::size_t want = static_cast<std::size_t>(count) * kSector;
     if (cost::on()) cost::g_disc_bytes += want;
+    if (load_log() && g_indexed) std::fprintf(stderr, "[load] frame %llu sector %u count %u\n", static_cast<unsigned long long>(ps2::frame_count()), sector, count);
     const auto started = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
     // sectors past the end of the image are read only by a patch (set_patch), which serves them
     const std::uint64_t total = g_size / kSector;

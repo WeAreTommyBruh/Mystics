@@ -106,6 +106,7 @@ void finish_read(std::uint32_t reason = 1) {
 constexpr std::uint32_t kSeekJob = 1;  // the last word of a kJobCdRead that is a sceCdSeek (a read has 0 there)
 
 std::uint64_t read_cycles(std::uint32_t sectors) {
+    if (disc::native_loading()) return usec_to_cycles(disc::read_usec(sectors, 250));
     return usec_to_cycles(400) + static_cast<std::uint64_t>(sectors) * usec_to_cycles(250);
 }
 
@@ -195,7 +196,7 @@ void install_cdvd() {
         }
         std::vector<std::uint8_t> data(static_cast<std::size_t>(j.b) * disc::kSector);
         disc::read(j.a, j.b, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
+        write_block(j.c, data.data(), data.size());
         finish_read(1);  // SCECdFuncRead
     });
     register_hle_library("cdvdman", 0x0101);
@@ -395,7 +396,7 @@ void install_cdvd() {
         if (!g_st.active || sectors == 0 || (dst & 0x1FFFFFFFu) >= kRamSize) { c.r[2] = 0; return; }
         std::vector<std::uint8_t> data(static_cast<std::size_t>(sectors) * disc::kSector);
         disc::read(g_st.position, sectors, data.data());
-        for (std::size_t i = 0; i < data.size(); ++i) write8(dst + static_cast<std::uint32_t>(i), data[i]);
+        write_block(dst, data.data(), data.size());
         g_st.position += sectors;
         c.r[2] = sectors;
     });

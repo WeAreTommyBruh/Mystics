@@ -76,6 +76,15 @@ void write8(std::uint32_t a, std::uint8_t v) {
     hw::write(p, v, 1);
 }
 
+void write_block(std::uint32_t a, const std::uint8_t *data, std::size_t bytes) {
+    const std::uint32_t p = phys(a);
+    if (bytes && !g_watch_hi && is_ram(p) && bytes <= kRamSize && (p & (kRamSize - 1)) + bytes <= kRamSize) {
+        std::memcpy(g_ram + (p & (kRamSize - 1)), data, bytes);
+        return;
+    }
+    for (std::size_t i = 0; i < bytes; ++i) write8(a + static_cast<std::uint32_t>(i), data[i]);
+}
+
 void write16(std::uint32_t a, std::uint16_t v) {
     const std::uint32_t p = phys(a);
     if (g_watch_hi) watch_store(p, 2, v);

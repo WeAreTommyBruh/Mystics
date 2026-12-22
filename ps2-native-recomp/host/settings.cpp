@@ -206,6 +206,9 @@ void load_settings() {
         }
         else if (name == "hd_textures") g_settings.hd_textures = value == "on";
         else if (name == "smooth_motion") g_settings.smooth_motion = value == "on";
+        else if (name == "taa") g_settings.taa = value == "on";
+        else if (name == "camera") g_settings.third_person = value == "third_person";
+        else if (name == "native_loading") g_settings.native_loading = value != "off";
         else if (name == "ambient_occlusion") g_settings.ambient_occlusion = value == "on";
         else if (name == "depth_of_field") g_settings.depth_of_field = value == "on";
         else if (name == "real_time_lighting") g_settings.real_time_lighting = value == "on";
@@ -342,6 +345,9 @@ bool save() {
          << "party_size = " << s.party_size << "\n"
          << "hd_textures = " << (s.hd_textures ? "on" : "off") << "\n"
          << "smooth_motion = " << (s.smooth_motion ? "on" : "off") << "\n"
+         << "taa = " << (s.taa ? "on" : "off") << "\n"
+         << "camera = " << (s.third_person ? "third_person" : "game") << "\n"
+         << "native_loading = " << (s.native_loading ? "on" : "off") << "\n"
          << "ambient_occlusion = " << (s.ambient_occlusion ? "on" : "off") << "\n"
          << "depth_of_field = " << (s.depth_of_field ? "on" : "off") << "\n"
          << "real_time_lighting = " << (s.real_time_lighting ? "on" : "off") << "\n"

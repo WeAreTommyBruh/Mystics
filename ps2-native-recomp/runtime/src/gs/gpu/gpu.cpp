@@ -4116,6 +4116,17 @@ bool fit_low_resolution(std::uint32_t width, std::uint32_t height) {
     return r.group != nullptr;
 }
 
+namespace taa {  // taa.inc
+bool wanted();
+bool fit(std::uint32_t w, std::uint32_t h);
+WGPUTextureView begin();  // where the picture is drawn to
+void encode(WGPUCommandEncoder enc);
+void draw(WGPURenderPassEncoder rp);  // the result
+bool active();
+void drawn_at(float x, float y);  // how far off its place the picture's 3D is drawn, in window pixels
+void forget();
+}
+
 // The picture onto the window's texture: the blit (blit.wgsl) and the overlay panel, one render pass. With `pipeline` (PS2_BLIT_CHECK)
 // that present pass instead of g_blit, and no overlay.
 void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPassTimestampWrites *timestamps, WGPURenderPipeline pipeline = nullptr) {
@@ -4131,7 +4142,24 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     const float w = static_cast<float>(g_surface_width), h = static_cast<float>(g_surface_height);
     float vw = 0.0f, vh = 0.0f, dw = 0.0f, dh = 0.0f;
     picture_sizes(vw, vh, dw, dh);
-    const bool low = !pipeline && dw < vw && fit_low_resolution(static_cast<std::uint32_t>(dw), static_cast<std::uint32_t>(dh));
+    // temporal AA: the blit at the drawn size into its texture, then what it makes of it (stretched) to the window
+    const bool temporal = !pipeline && taa::wanted() && taa::fit(static_cast<std::uint32_t>(dw), static_cast<std::uint32_t>(dh));
+    if (!pipeline && !temporal) taa::forget();
+    if (temporal) {
+        WGPURenderPassColorAttachment into = color;
+        into.view = taa::begin();
+        WGPURenderPassDescriptor td = rd;
+        td.colorAttachments = &into;
+        WGPURenderPassEncoder tp = wgpuCommandEncoderBeginRenderPass(enc, &td);
+        wgpuRenderPassEncoderSetPipeline(tp, g_blit);
+        wgpuRenderPassEncoderSetBindGroup(tp, 0, g_held.on ? g_held.group : g_blit_group, 0, nullptr);
+        wgpuRenderPassEncoderDraw(tp, 3, 1, 0, 0);
+        wgpuRenderPassEncoderEnd(tp);
+        wgpuRenderPassEncoderRelease(tp);
+        taa::encode(enc);
+        rd.timestampWrites = nullptr;
+    }
+    const bool low = !pipeline && !temporal && dw < vw && fit_low_resolution(static_cast<std::uint32_t>(dw), static_cast<std::uint32_t>(dh));
     if (low) {  // the blit at the drawn size into its texture, then (below) that texture stretched to the window
         WGPURenderPassColorAttachment small = color;
         small.view = g_low.view;
@@ -4147,7 +4175,8 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     }
     WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
     wgpuRenderPassEncoderSetViewport(rp, (w - vw) * 0.5f, (h - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
-    if (low) {
+    if (temporal) taa::draw(rp);
+    else if (low) {
         wgpuRenderPassEncoderSetPipeline(rp, g_low.pipeline);
         wgpuRenderPassEncoderSetBindGroup(rp, 0, g_low.group, 0, nullptr);
     } else {
@@ -4160,9 +4189,30 @@ void encode_present(WGPUCommandEncoder enc, WGPUTextureView view, const WGPUPass
     wgpuRenderPassEncoderRelease(rp);
 }
 
+// what temporal AA made of the picture last drawn, onto a texture of the window's size (PS2_PRESENT_DUMP)
+void encode_taa_result(WGPUCommandEncoder enc, WGPUTextureView view) {
+    WGPURenderPassColorAttachment color = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+    color.view = view;
+    color.loadOp = WGPULoadOp_Clear;
+    color.storeOp = WGPUStoreOp_Store;
+    WGPURenderPassDescriptor rd = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    rd.colorAttachmentCount = 1;
+    rd.colorAttachments = &color;
+    float vw = 0.0f, vh = 0.0f, dw = 0.0f, dh = 0.0f;
+    picture_sizes(vw, vh, dw, dh);
+    WGPURenderPassEncoder rp = wgpuCommandEncoderBeginRenderPass(enc, &rd);
+    wgpuRenderPassEncoderSetViewport(rp, (static_cast<float>(g_surface_width) - vw) * 0.5f, (static_cast<float>(g_surface_height) - vh) * 0.5f, vw, vh, 0.0f, 1.0f);
+    taa::draw(rp);
+    wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
+    draw_overlay(rp);
+    wgpuRenderPassEncoderEnd(rp);
+    wgpuRenderPassEncoderRelease(rp);
+}
+
 // PS2_BLIT_CHECK: the present pass of g_blit and of g_blit_ref into two textures of the window's size, read back and compared byte by byte.
 // Runs after a profiled submit has finished, so the picture and present()'s parameters are the ones the window just got.
-// PS2_PRESENT_DUMP=<folder> (with PS2_GPU_PROFILE in a window): each profiled picture as the window gets it, <folder>/present_<frame>.ppm
+// PS2_PRESENT_DUMP=<folder> (with PS2_GPU_PROFILE in a window): each profiled picture as the window gets it, <folder>/present_<frame>.ppm;
+// with temporal AA also the picture before it, plain_<frame>.ppm
 void blit_check() {
     const std::uint32_t w = g_surface_width, h = g_surface_height;
     static const std::string dump = os::env("PS2_PRESENT_DUMP");
@@ -4177,7 +4227,8 @@ void blit_check() {
     WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
     for (int i = 0; i < 2; ++i) {
         WGPUTextureView v = wgpuTextureCreateView(tex[i], nullptr);
-        encode_present(enc, v, nullptr, i && g_blit_ref ? g_blit_ref : g_blit);
+        if (!i && !g_blit_ref && taa::active()) encode_taa_result(enc, v);
+        else encode_present(enc, v, nullptr, i && g_blit_ref ? g_blit_ref : g_blit);
         wgpuTextureViewRelease(v);
         WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
         src.texture = tex[i];
@@ -4201,14 +4252,14 @@ void blit_check() {
     wgpuBufferMapAsync(read, WGPUMapMode_Read, 0, static_cast<std::uint64_t>(row) * h * 2, cb);
     wait_until(done);
     const auto *mapped = static_cast<const std::uint8_t *>(wgpuBufferGetConstMappedRange(read, 0, static_cast<std::size_t>(row) * h * 2));
-    if (mapped && !dump.empty()) {
-        const std::string path = dump + "/present_" + std::to_string(frame_count()) + ".ppm";
+    for (int i = 0; mapped && !dump.empty() && i < (taa::active() ? 2 : 1); ++i) {
+        const std::string path = dump + (i ? "/plain_" : "/present_") + std::to_string(frame_count()) + ".ppm";
         if (std::FILE *f = os::open(path.c_str(), "wb")) {
             std::fprintf(f, "P6\n%u %u\n255\n", w, h);
             const bool bgra = g_surface_format == WGPUTextureFormat_BGRA8Unorm || g_surface_format == WGPUTextureFormat_BGRA8UnormSrgb;
             std::vector<std::uint8_t> line(static_cast<std::size_t>(w) * 3);
             for (std::uint32_t y = 0; y < h; ++y) {
-                const std::uint8_t *a = mapped + static_cast<std::size_t>(row) * y;
+                const std::uint8_t *a = mapped + static_cast<std::size_t>(row) * (y + static_cast<std::size_t>(h) * i);
                 for (std::uint32_t x = 0; x < w; ++x) {
                     line[x * 3] = a[x * 4 + (bgra ? 2 : 0)];
                     line[x * 3 + 1] = a[x * 4 + 1];
@@ -6033,6 +6084,55 @@ struct SetupWrites {
     return {may_write_z, z_possible && (pass_fb_no_z || fail_fb_no_z)};
 }
 
+// Temporal AA draws the 3D of every picture a part of a window pixel off, each time elsewhere (taa.inc averages them: that is what smooths an edge
+// that stands still). 3D: triangles with perspective (STQ) and a real depth test; the 2D stays in place. The place changes only when the drawing
+// moves on to the other display buffer, so one picture is never drawn with two, and is kept with the buffer for when it is shown.
+namespace jitter {
+struct Place { std::uint32_t fbp = kNoDepth; int x = 0, y = 0; };  // 1/16 PS2 pixels
+Place g_of[2], g_now;
+std::uint32_t g_shown[2] = {kNoDepth, kNoDepth}, g_index = 0;
+bool g_next = false;                   // a picture was shown since the last change
+float g_unit_x = 0.0f, g_unit_y = 0.0f;  // 1/16 PS2 pixels in one window pixel
+
+float halton(std::uint32_t i, std::uint32_t base) {
+    float f = 1.0f, r = 0.0f;
+    for (; i; i /= base) r += (f /= static_cast<float>(base)) * static_cast<float>(i % base);
+    return r;
+}
+
+void step(std::uint32_t fbp) {
+    if (g_next && (fbp == g_shown[0] || fbp == g_shown[1])) {
+        g_next = false;
+        g_index = g_index % 8 + 1;
+        g_now.x = static_cast<int>(std::lround((halton(g_index, 2) - 0.5f) * g_unit_x));
+        g_now.y = static_cast<int>(std::lround((halton(g_index, 3) - 0.5f) * g_unit_y));
+    }
+    g_now.fbp = fbp;
+    if (fbp == g_shown[0] || fbp == g_shown[1]) g_of[fbp == g_shown[0] ? 0 : 1] = g_now;
+}
+
+inline void shift(int &ofx, int &ofy, std::uint32_t flags, std::uint64_t test, std::uint32_t fbp) {
+    if ((flags & (512u | 16u)) != 512u || ((test >> 17) & 3u) < 2u || !(ps2::video_effects() & 8u) || !g_surface) return;
+    if (fbp != g_now.fbp) step(fbp);
+    ofx -= g_now.x;
+    ofy -= g_now.y;
+}
+
+// A picture is shown: where its 3D was drawn
+Place shown(std::uint32_t fbp, float unit_x, float unit_y) {
+    g_unit_x = unit_x;
+    g_unit_y = unit_y;
+    g_next = true;
+    if (fbp != g_shown[0] && fbp != g_shown[1]) {  // a buffer not seen lately takes the place of the one shown longest ago
+        g_shown[1] = g_shown[0];
+        g_of[1] = g_of[0];
+        g_shown[0] = fbp;
+        g_of[0] = Place{};
+    }
+    return g_of[fbp == g_shown[0] ? 0 : 1];
+}
+}  // namespace jitter
+
 void draw(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
     std::uint64_t attr = st.prim;
@@ -6071,7 +6171,8 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::uint32_t *setup = cache.setup;
     const std::uint32_t flags = cache.flags;
     const bool fst = flags & 16u, iip = flags & 1u;
-    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    if (prim >= 3 && prim <= 5) jitter::shift(ofx, ofy, flags, c.test, setup[1]);
     const int scax0 = static_cast<int>(setup[10] & 0xFFFFu), scax1 = static_cast<int>(setup[10] >> 16);
     const int scay0 = static_cast<int>(setup[11] & 0xFFFFu), scay1 = static_cast<int>(setup[11] >> 16);
     const auto sx = [&](const Vertex &p) { return (static_cast<float>(p.x) - static_cast<float>(ofx)) / 16.0f; };
@@ -6538,7 +6639,7 @@ void draw(const State &st, const Vertex *v, int count) {
 
 // Batched triangle-strip submission: hoists strip-invariant state, setup-cache, hazard, and capacity checks
 // out of the per-triangle loop and writes triangle records directly into g_batch.prims. Falls back to
-// per-triangle draw() whenever mipmaps, upscaled texture checks (kUpscaledSource, the centred 1:1 copies), fb/z texture
+// per-triangle draw() whenever mipmaps, textures the GS drew itself (with upscaling, filtering or effects), the centred 1:1 copies, fb/z texture
 // overlap, a shared fb/z page, or live/trace modes are active so output is bit-for-bit identical (tests/draw_strip.cpp).
 void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_mask) {
     if (verts < 3 || !draw_mask) return;
@@ -6576,10 +6677,18 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
     }
     const std::uint32_t *setup = cache.setup;
     const std::uint32_t flags = cache.flags;
-    if (cache.mip_top || (g_scale > 1 && (flags & 2u) && ((flags & 16384u) || !cache.mip[0]))) {
+    if (cache.mip_top || (g_scale > 1 && (flags & 2u) && !(flags & 16384u) && !cache.mip[0])) {
         fallback(i);
         return;
     }
+    // What draw() asks of every textured triangle's texels: did the GS draw them (kUpscaledSource, kRenderedSource), do they touch the frame or depth
+    // buffer (kFilterTexture)? No for the whole texture and the whole scissor box is no for every triangle; else draw() asks one by one.
+    const bool drawn_texels = (flags & 2u) && ((g_scale > 1 && (flags & 16384u)) || g_texture_filter || ((flags & 65536u) && (attr & 0x40u)));
+    if (drawn_texels && rendered(cache.tex)) {
+        fallback(i);
+        return;
+    }
+    const std::uint32_t source_bits = (flags & 2u) && g_texture_filter ? kFilterTexture : 0u;
     const int scax0 = static_cast<int>(setup[10] & 0xFFFFu), scax1 = static_cast<int>(setup[10] >> 16);
     const int scay0 = static_cast<int>(setup[11] & 0xFFFFu), scay1 = static_cast<int>(setup[11] >> 16);
     const int sx0 = std::max(scax0, 0), sy0 = std::max(scay0, 0);
@@ -6605,15 +6714,17 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
         const bool fb_untouched = upper_byte && !b.fb_writes_upper;
         const Range &tex = cache.tex;
         if (sx0 <= sx1 && sy0 <= sy1) {
-            if (!fb_untouched) {
-                const Range fb_max = region(b.fbp, b.fbw, b.fpsm, sx0, sy0, sx1, sy1);
+            // (the box that grows by this strip reaches from the batch's corner to the scissor's: both in one region)
+            const int bx1 = std::max(sx1, b.maxx), by1 = std::max(sy1, b.maxy);
+            if (!fb_untouched || drawn_texels) {
+                const Range fb_max = region(b.fbp, b.fbw, b.fpsm, sx0, sy0, bx1, by1);
                 if (tex.overlaps(b.fb_range.lo, b.fb_range.hi) || tex.overlaps(fb_max.lo, fb_max.hi)) {
                     fallback(i);
                     return;
                 }
             }
-            if (b.zwrite && !z_untouched) {
-                const Range z_max = region(b.zbp, b.fbw, b.zpsm, sx0, sy0, sx1, sy1);
+            if ((b.zwrite && (!z_untouched || drawn_texels)) || (source_bits && (flags & 512u))) {
+                const Range z_max = region(b.zbp, b.fbw, b.zpsm, sx0, sy0, bx1, by1);
                 if (tex.overlaps(b.z_range.lo, b.z_range.hi) || tex.overlaps(z_max.lo, z_max.hi)) {
                     fallback(i);
                     return;
@@ -6628,7 +6739,8 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
     }
     const Context &c = st.ctx[(attr >> 9) & 1u];
     const bool fst = (flags & 16u) != 0, iip = (flags & 1u) != 0;
-    const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
+    if (prim >= 3 && prim <= 5) jitter::shift(ofx, ofy, flags, c.test, setup[1]);
     const float samples = static_cast<float>(g_scale);
     const std::uint32_t setup10 = setup[10], setup11 = setup[11];
     const std::uint32_t setup_index = static_cast<std::uint32_t>(b.setups.size() / kSetupWords - 1);
@@ -6648,6 +6760,7 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
         const int minx = box[0], miny = box[1], maxx = box[2], maxy = box[3];
         if (minx > maxx || miny > maxy) continue;
         dst[0] = setup_index;
+        dst[1] |= source_bits;
         dst[2] = static_cast<std::uint32_t>(minx) | (static_cast<std::uint32_t>(miny) << 16);
         dst[3] = static_cast<std::uint32_t>(maxx) | (static_cast<std::uint32_t>(maxy) << 16);
         dst += kPrimWords;
@@ -7685,6 +7798,10 @@ void picture_key(const DisplaySource &src, std::uint32_t effects, std::uint32_t 
 
 #include "frame_interp_wgsl.hpp"
 #include "frame_interp.inc"
+#include "taa_wgsl.hpp"
+namespace {  // (encode_present, above, declares its functions)
+#include "taa.inc"
+}
 
 // The depth under the picture `src`, when an effect wants it: copied into a slot at this point of the frame's work, and the slot
 // holding the picture's own depth returned (kNoDepth without effects). Every frame the game finishes goes through here, shown or not:
@@ -7803,6 +7920,11 @@ bool present(const DisplaySource &src) {
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;
+    if ((ps2::video_effects() & 8u) && vw > 0.0f && vh > 0.0f) {
+        const float ux = 16.0f * static_cast<float>(src.width) / vw, uy = 16.0f * static_cast<float>(src.height) / vh;
+        const jitter::Place at = jitter::shown(src.fbp, ux, uy);
+        taa::drawn_at(static_cast<float>(at.x) / ux, static_cast<float>(at.y) / uy);
+    }
     ++g_field;
     g_have_previous = true;
     g_last_width = src.width;
