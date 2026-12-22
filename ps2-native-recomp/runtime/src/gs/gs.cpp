@@ -1990,9 +1990,10 @@ std::vector<Piece> g_line;         // the underline pieces of the box being draw
 int g_boxes = 0;
 int g_uy0 = -1, g_ux0 = 0, g_ux1 = 0;  // the box's underline (1/16, without the offset)
 int g_last_y = -1, g_prev_last_y = -1, g_prev_boxes = 0;
+int g_gap = 0, g_prev_gap = 0;     // the smallest step down between two rows of boxes (1/16), this picture and the one before
 bool g_done = false, g_due = false, g_letter = false;
 Piece g_first{};                   // the first letter of the box
-constexpr int kRow = 26;           // lines lower than the last box
+constexpr int kRow = 24;           // lines lower than the last box when the page's own row step was not seen (the game's is 24)
 void replay(State &s) {
     g_done = true;
     std::string text;
@@ -2003,7 +2004,8 @@ void replay(State &s) {
     if (g_line.empty() || text.empty()) return;
     const int width = (static_cast<int>(text.size()) - 1) * 10 + 16;
     const int bx0 = g_ux0 - 8 * 16, bx1 = g_ux1 + 30 * 16, by0 = g_uy0 - 8 * 16, by1 = by0 + 16 * 16;
-    const int wide = std::max(0, (width + 2 * 40) * 16 - (bx1 - bx0)), mid = (bx0 + bx1) / 2, down = kRow * 16;
+    const int wide = std::max(0, (width + 2 * 40) * 16 - (bx1 - bx0)), mid = (bx0 + bx1) / 2;
+    const int down = g_prev_gap >= 16 * 16 && g_prev_gap <= 40 * 16 ? g_prev_gap : kRow * 16;  // one of the page's own rows lower
     const std::uint64_t prim = s.prim, prmode = s.prmode, prmodecont = s.prmodecont;
     const Context ctx0 = s.ctx[0], ctx1 = s.ctx[1];
     const Vertex q[3] = {s.queue[0], s.queue[1], s.queue[2]};
@@ -2103,6 +2105,7 @@ void before(State &s, int needed, std::uint32_t prim) {
         if (y0 != g_uy0 || g_letter || x0 < g_ux0 - 16) {  // a new box
             if (y0 < 40 * 16) return;  // the page's banner
             g_line.clear(), g_letter = false;
+            if (g_uy0 >= 0 && y0 - g_uy0 > 8 * 16 && (!g_gap || y0 - g_uy0 < g_gap)) g_gap = y0 - g_uy0;
             g_uy0 = y0, g_ux0 = x0, g_ux1 = x1, ++g_boxes, g_last_y = y0;
         }
         g_ux1 = std::max(g_ux1, x1);
@@ -2120,9 +2123,9 @@ void after(State &s) {
 }
 void frame_end() {
     static int quiet = 0;  // pictures without boxes in a row
-    if (g_boxes) g_prev_last_y = g_last_y, g_prev_boxes = g_boxes, quiet = 0;
+    if (g_boxes) g_prev_last_y = g_last_y, g_prev_boxes = g_boxes, g_prev_gap = g_gap, quiet = 0;
     else if (++quiet > 4) g_prev_boxes = 0, g_prev_last_y = -1;
-    g_last_y = g_uy0 = -1, g_boxes = 0, g_done = g_due = g_letter = false, g_line.clear();
+    g_last_y = g_uy0 = -1, g_boxes = 0, g_gap = 0, g_done = g_due = g_letter = false, g_line.clear();
 }
 }  // namespace battlebtn
 

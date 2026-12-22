@@ -335,6 +335,10 @@ void keep_reserve_hidden() {
         return;
     }
     if (rd(kSwitch) != 1) return;
+    // Until the first party menu the reserve is still a member to the battle (the count stays 4 through setup), and the opening camera
+    // would show her at the formation's fourth spot: she waits off-stage from the moment she has an actor
+    if (rd(kPartyCount) == 4 && !rd(kSavedActor))
+        if (const std::uint32_t a = rd(kActors + 4 * kReserve) & 0x1FFFFFFu; a >= 0x100000u && a < 0x2000000u - 0x100u) put_off_stage(a);
     if (rd(kPartyCount) == 4 && party_menu_up()) {
         wr(kPartyCount, 3);
         hide_reserve();
