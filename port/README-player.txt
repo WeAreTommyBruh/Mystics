@@ -10,11 +10,10 @@ Starting
 2. Put it in the disc/ folder next to this program (or drop it onto the program once).
 3. Start Legaia2. The game starts directly at its own boot screens.
 
-Settings (F1, or hold Select and press Start / Guide on a controller, or SETTINGS under
-NEW GAME / CONTINUE on the title screen)
+Settings (SETTINGS on the title screen, or Settings at the bottom of the game's CONFIG page)
 ------------------------------------------------------------------
-  Display settings holds Resolution, Aspect ratio, Display and VSync. Graphics holds
-  the renderer and picture filters. Gameplay holds Speed-up and gameplay options.
+  On the field, F1 (or hold Select and press Start on a controller) opens Debug & cheats,
+  which has a Settings row too. Esc closes the game.
 
   Resolution      640x480, 1280x720, 1920x1080, 2560x1440, 3840x2160 (those your screen
                   can show). The game is drawn at up to 4x its own resolution (896 real
@@ -46,11 +45,20 @@ NEW GAME / CONTINUE on the title screen)
                   one step, up to 4x, then scales the image to the window), or SSAA + FXAA
   UI filtering    Soft, Sharp, Sharpest or Bilinear. Bilinear smooths eligible 2D art
                   on the GPU compute renderer. Applies at the next start.
+  Temporal AA     On: steadier edges and less shimmer. Text and menus stay sharp. Needs a
+                  GPU renderer. Off by default.
   Volume
-  Speed-up        2x, 3x or 4x: how fast F3 (or clicking the right stick, R3, on a controller)
-                  runs the game while it is on; press it again for normal speed. The real
-                  speed is what your PC can draw (about 2.5-3x on a Radeon RX 5600 XT); the
-                  sound is cut short while it is on.
+  Camera          Game, or Third person: an over-the-shoulder view on the field. F7, or L1 + R3
+                  on a controller, switches it too. Look with the right stick, the mouse or
+                  I J K L.
+  Native loading  On (default): loads at your PC's speed instead of the PS2 disc drive's
+  Battle Speed    1x, 2x or 3x. Choosing commands stays at 1x.
+  Skip Arts       On: hold L3 (X on the keyboard) to rush through Arts and story scenes
+  Party switching On: a Switch Party button (L2) in battle
+  Mods            turn mods in userdata/mods/ on or off, from the next start
+
+Speed-up: F3 (or clicking the right stick, R3, on a controller) runs the game at up to 4x;
+press it again for normal speed. A PC that cannot keep 4x runs as fast as it can.
   Keyboard and mouse controls   change any key
 Changes are saved in userdata/settings.ini. Options marked for the next start apply after restarting.
 
@@ -77,7 +85,7 @@ Not for sharing
 This program contains code translated from the game's own program. Keep it for yourself,
 with your own disc; do not share it or upload it.
 
-Licences: see LICENSES/. Built with PS2-Native-Recomp (MIT), SDL2 (zlib), wgpu-native.
+Licences: see LICENSES/. Built with PS2-Native-Recomp (GPL-3.0-or-later), SDL2 (zlib), wgpu-native.
 PlayStation and PS2 are trademarks of Sony Interactive Entertainment. Legaia 2: Duel Saga
 is a trademark of Sony Interactive Entertainment Inc. This program is not affiliated with
 or endorsed by Sony or any game publisher.

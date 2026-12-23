@@ -1,5 +1,9 @@
 # Where ps2-native-recomp/ came from, and what changed
 
+> **Update 2026-12-21:** the vendored copy is now at upstream **v0.1.0** (commit `bc8859d` in this repository). Upstream is
+> GPL-3.0-or-later since that version; the older MIT text is in `ps2-native-recomp/LICENSE-MIT.txt`. The rest of this page describes
+> the first copy, from 2026-11-28.
+
 `ps2-native-recomp/` in this repo is a vendored copy of
 [exoteric33/ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp) (MIT; itself
 built on [snuri00/ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri), at

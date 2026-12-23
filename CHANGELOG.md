@@ -1,0 +1,131 @@
+# Changelog
+
+What changed in Mystics, newest first. Downloads and full notes for each release are on the
+[releases page](https://github.com/WeAreTommyBruh/Mystics/releases).
+
+## Unreleased (Devbuild)
+
+In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbuild) for how to get it.
+
+### New
+- **Third person camera.** An over-the-shoulder view while you walk around. Settings → System → Camera, F7, or L1 + R3. Look with the right
+  stick, the mouse or I J K L. It stops at walls, and battles keep the game's own camera. Off by default.
+- **Temporal AA.** Settings → Graphics → Temporal AA steadies edges and thin lines that shimmer. Menus and text stay sharp. Needs a GPU
+  renderer. Off by default.
+- **Native loading.** The game loads at your PC's speed instead of the PS2 disc drive's. Settings → System → Native loading. On by default.
+- **Mods page.** Settings → Mods turns mods on and off and shows what each one changes. Mods can now replace game files, say which other mods
+  they need or clash with, and set gameplay options. See the [modding guide](docs/MODDING.md).
+- **Party switching.** Settings → System → Party switching adds a Switch Party button (L2) in battle. Off by default.
+- **Battle Speed.** Battles at 1x, 2x or 3x. Choosing commands stays at 1x.
+- **Skip Arts.** Hold L3 (X on the keyboard) to rush through Arts and story scenes. Off by default.
+- **Update button.** The title screen's update button now uses the game's own letters and Triangle icon.
+
+### Faster
+- 3D drawing takes less processor time when the picture is upscaled. In one test battle at 4x the average went from 146 to 155 fps, with about
+  13% less processor time per frame. With anisotropic filtering on there was no gain, as the graphics card is the limit there.
+- Black screens while loading are shorter, counted in frames at 60 a second:
+
+  | | Native loading off | On |
+  |---|---|---|
+  | Loading a save | 78 | 32 |
+  | Title menu | 64 | 34 |
+  | Changing area | 86 | 24 |
+
+### Fixed
+- With texture filtering or the depth effects on, some triangles were drawn without their filter or were not marked as 2D.
+
+### Under the hood
+- ps2-native-recomp updated to v0.1.0. Its license changed from MIT to GPL-3.0-or-later.
+
+### Not tested yet
+- The third person camera indoors, while talking and in menus.
+- These features on Windows and Android.
+
+## v0.1.9 (2026-12-16)
+
+### New
+- Each of the 12 save slots is also kept as its own file, and `port/legaia2_save.py` imports and exports saves.
+- Memory card slot 2 has its own card. New cards start formatted.
+- A note shows which card file is being written while the game saves.
+- The title screen shows the version, and an Update button when a newer one is out.
+- Debug & cheats can play the opening movie.
+- Gentler ambient occlusion and real-time lighting, and less processor use while waiting for the next frame.
+
+### Fixed
+- The game freezing when you quit from Settings opened on the field.
+- Sound stopping after opening Settings or Debug & cheats on the field.
+- A see-through disc around glowing things with real-time lighting on.
+- A console window opening beside the game on Windows.
+- The title's SETTINGS row and version disappearing while a note was shown.
+
+## v0.1.8 (2026-12-15)
+
+### New
+- Settings and Debug & cheats drawn in the game's own look, opened from the title screen, the CONFIG page or F1 on the field.
+- Esc quits the game. Start moved to Enter on the keyboard.
+- Ambient occlusion and Rainbow Lang.
+- Boot logos keep their 4:3 shape in widescreen.
+- Return to title screen, and the enemy's HP bar while picking commands.
+- If the game crashes on start with the chosen renderer, the next start uses Vulkan.
+- Faster texture uploads and drawing, mostly on AMD RX 5000 cards.
+
+### Fixed
+- The Windows setup looking stuck at "Extracting archive...", and unpacking without `unzip`.
+- Maxed stats going back to normal after a battle.
+- HP and MP numbers drawn over labels in the item target list.
+- SETTINGS on the title screen not selectable without a save.
+- Grey patches in the battle sky with real-time lighting on.
+
+## v0.1.7 (2026-12-12)
+
+### New
+- Japanese voices from your own Japanese disc.
+- Depth of field and real-time lighting.
+- Resizable settings menu, and typed values in Debug and cheats.
+- EXP multiplier below 1x.
+- Smoother 4x speed-up and a faster title screen demo.
+
+### Fixed
+- RecompLauncher setup sitting at 5%, and the game not finding the disc right after setup.
+- Real-time lighting smearing, and VSync turning off, during speed-up.
+- The settings menu being too small at high resolutions.
+
+## v0.1.6 (2026-12-10)
+
+### New
+- A settings menu you can drag around while the game keeps running.
+- Smooth motion for 120 Hz and faster screens.
+- Debug and cheats: teleport, boss fights, stats, money and items.
+- Speed-up is always 4x.
+
+### Fixed
+- Speed-up dropping back to 1x after a few seconds.
+- Resolution doing nothing in Borderless, and a blocky picture behind the menu after changing it.
+- Walking instead of running when two direction keys were pressed.
+
+## v0.1.5 (2026-12-08)
+
+### New
+- 21:9 widescreen.
+- Smoother 4x speed-up with sound at the same pitch.
+- RecompLauncher support.
+- Lang can go to the reserve (experimental).
+
+### Fixed
+- Speed jumping, choppy pictures and cut-off sound during speed-up.
+- The title logo stretched in widescreen, and menu letters losing strokes at 21:9.
+
+## v0.1.4 (2026-12-07)
+- New: update check at start and from the menu, with a Stable and a Preview channel.
+- Fixed: Bilinear UI filtering skipping the party's face icons.
+
+## v0.1.3 (2026-12-02)
+- New: Bilinear and Anisotropic texture filtering, EXP multiplier, character renaming, settings in groups.
+- Fixed: SSAA giving every resolution the same internal scale, and the results banner showing the wrong EXP.
+
+## v0.1.2 (2026-11-30)
+- New: the menu shows when FSR pauses SSAA.
+- Fixed: FSR and FXAA being skipped at common sizes.
+
+## v0.1 and v0.1.1 (2026-11-29)
+- First community playtests.

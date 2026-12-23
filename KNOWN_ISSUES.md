@@ -16,6 +16,9 @@ The inherited toolchain (`CC`/`CXX`/`LDFLAGS` from retcomm cmake-clang) points a
 libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Limitations inherited from PS2-Native-Recomp
+- Since v0.1.0 the framework also has a faster renderer made from PCSX2's (`PS2_GS=pcsx2`). In the Avalon battle at 4x it ran at about 189 to
+  208 fps against 148 to 159. Mystics keeps the older one, because the widescreen UI, ambient occlusion, lighting, the title's SETTINGS row,
+  the Switch Party box, Smooth motion and Temporal AA are only in that one.
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
   Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before
   these changes the graphics chip was the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them
@@ -53,6 +56,15 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Ambient occlusion, depth of field and real-time lighting (GAME_PATCHES.md W7–W9) need the GPU renderer and were tested on Linux
   Vulkan only. They have not been checked together with Smooth motion, on native Windows, or on waters and transparent surfaces other
   than the Yuno river.
+- Third person camera (dev build only, GAME_PATCHES.md G14): checked on the field in a hidden Linux window, with F7, L1 + R3, the right
+  stick and the mouse. Not checked indoors, while talking, in menus, or in a visible window. Black areas show where a map ends, as the game
+  has nothing there.
+- Temporal AA (dev build only, GAME_PATCHES.md W10): the picture gets slightly softer, and it cost about 7 points of graphics card load on
+  the RX 5600 XT (72 % to 79 % at 60 fps). It needs the GPU renderer. With Smooth motion it ran without errors at a simulated 120 Hz, but
+  those pictures were not looked at. Changing the resolution while it is on was not checked.
+- Native loading (dev build only, GAME_PATCHES.md R1): two runs with the same input are no longer exactly alike, because the game waits for
+  this computer's disc. Turn it off for repeatable tests. A slow or sleeping drive, and Japanese voices or mods together with it, were not checked.
+- `ps2padtest` (tests/): 1 of 88 checks fails, "quick menu open: the game gets no button". Not looked into yet.
 - Android (dev build only): tested on one phone (Snapdragon 888), it reaches the intro but is far below 60 fps (about 7 fps in the
   title's attract demo, with the CPU near 100%). VU1 programs run compiled on ARM as on PC; an earlier report that they did not was
   the attract demo's programs missing from every build (recorded since 2026-12-12).

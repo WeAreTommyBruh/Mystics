@@ -53,7 +53,7 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 
 Open the settings from **SETTINGS** on the title screen, or from **Settings** at the bottom of the game's own CONFIG page. While walking around the field, **F1** (or Select + Start on a controller) opens **Debug & cheats**, which has a Settings row too. Everything is saved between launches. **Esc** closes the game.
 
-*(dev build only)* means the feature is not in a release yet: build the newest source from the `dev-build` branch to get it.
+*(dev build only)* means the feature is not in a release yet. See [Devbuild](#devbuild) to get it.
 
 ### Gameplay
 
@@ -65,9 +65,23 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 | Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. *(dev build only)* |
 | Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
+| Camera | **Game**, or **Third person**: an over-the-shoulder view on the field (see below). *(dev build only)* |
+| Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. *(dev build only)* |
+| Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. *(dev build only)* |
+| Skip Arts | Hold L3 (X on the keyboard) to rush through Arts and story scenes. *(dev build only)* |
+| Party switching | A Switch Party button (L2) in battle. *(dev build only)* |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |
+
+#### Third person camera *(dev build only)*
+
+Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The same buttons turn it off again.
+
+- Look around with the right stick, the mouse, or I J K L.
+- The camera moves closer when a wall is behind you.
+- It works while you walk around. Battles keep the game's own camera.
+- You can see black areas where a map ends, because the game never built anything there.
 
 ### Display and graphics
 
@@ -75,6 +89,7 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
+| Temporal AA | Steadier edges and less shimmer while menus and text stay sharp. Slightly softer picture. Needs a GPU renderer. *(dev build only)* |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
@@ -90,7 +105,7 @@ From Debug & cheats (F1 on the field) you can teleport to any area, start any of
 The game checks for updates when it starts. Open **Settings → System → Check for updates** to check again.
 
 - **Stable** follows the published releases.
-- **Dev build** follows the newest source code. Features marked *(dev build only)* in this page are only there so far.
+- **Preview** follows the newest source code, the [Devbuild](#devbuild).
 
 When a newer version is out, the title screen shows **New update available** and an **Update** button (press Triangle, click it, or press U on the
 keyboard). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
@@ -98,6 +113,40 @@ source and build again with your disc.
 
 The title screen shows the version you are running in its top left corner: the release (for example `v0.1.9`), or `dev` and the
 commit for a build between releases.
+
+What changed in each version is in the [changelog](CHANGELOG.md).
+
+## Devbuild
+
+The Devbuild is the newest source, from the `dev-build` branch. It gets new features first, and new bugs too, so **back up your
+`userdata` folder** before you use it.
+
+**Only in the Devbuild for now:**
+
+- Third person camera, Temporal AA and Native loading
+- Battle Speed, Skip Arts, Party switching and Party size
+- The Mods page, and mods that replace game files
+- Xbox button icons
+- RetroAchievements and the Android version
+
+**To get it:**
+
+```bash
+git clone -b dev-build https://github.com/WeAreTommyBruh/Mystics.git
+```
+
+Put your `.iso` in the `disc` folder and build as in [How to install](#how-to-install). To keep your saves and settings, copy your old
+`userdata` folder into the new one.
+
+**To update it later**, run this in the Mystics folder, then build again:
+
+```bash
+git pull
+```
+
+**Not tested enough yet:** the third person camera indoors, while talking and in menus, and the newest features on Windows. If something
+looks wrong, turn off the newest settings first, then [report it](https://github.com/WeAreTommyBruh/Mystics/issues) with a screenshot and
+the version from the title screen. More in [known issues](KNOWN_ISSUES.md).
 
 ## Achievements (Dev-Build Only)
 
@@ -162,3 +211,8 @@ Install `Mystics-arm64.apk`, open it and tap **Choose disc image** to pick your 
 - Built on [ps2-native-recomp](https://github.com/exoteric33/ps2-native-recomp) by exoteric33, itself built on [ps2-web-recomp](https://github.com/snuri00/ps2-web-recomp) by Samir Nuri
 
 [All contributors](https://github.com/WeAreTommyBruh/Mystics/graphs/contributors)
+
+## License
+
+Mystics' own files are [MIT](LICENSE). `ps2-native-recomp/` is [GPL-3.0-or-later](ps2-native-recomp/LICENSE) since its v0.1.0, because it
+now includes graphics code from PCSX2 (see its [notice](ps2-native-recomp/NOTICE.txt)).

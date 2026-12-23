@@ -10,7 +10,7 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | Item | Value |
 |---|---|
 | Host | Debian 13, Linux 6.12, 8 cores, 21 GB RAM, AMD RX 5600/5700 (Navi 10) + Vega iGPU, Vulkan |
-| Framework | exoteric33/ps2-native-recomp, cloned 2026-11-28 (HEAD `5ebcc59`) |
+| Framework | exoteric33/ps2-native-recomp, cloned 2026-11-28 (HEAD `5ebcc59`), updated to v0.1.0 on 2026-12-21 (`bc8859d`) |
 | Compiler | clang 22.1.8 via `deps/bin/clang++` (`--no-default-config`, system libstdc++ 14 for `<format>`) |
 | SDL2 | 2.32.10 built from source into `deps/sdl2` (X11, Wayland, PulseAudio, PipeWire, ALSA, HIDAPI) |
 | Disc | `Legaia 2 - Duel Saga (USA).iso`, BOOT2 `cdrom0:\SLUS_204.14;1`, PCSX2 CRC `F2EEC598` |
@@ -46,7 +46,7 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) with Display, Graphics, Gameplay, Debug and Updates pages, persisted in `userdata/settings.ini`; navigation, mouse and live changes tested in a Linux window; Windows untested |
 | 13 | 16:9 + resolution scaling | PARTIAL | Hor+ 16:9, 21:9 and Fill window in field and battle (GAME_PATCHES.md W1, W4, W5); internal scale 1x-4x and Borderless resolution tested in a window (2026-12-10); see KNOWN_ISSUES B1 for 4K |
 | 14 | Full playthrough | TODO | |
-| 15 | Optimisation | PARTIAL | Reused GS drawing setup, specialised the common packed vertex stream, reduced depth-effects work and split dense raster batches on Navi 10. |
+| 15 | Optimisation | PARTIAL | Reused GS drawing setup, specialised the common packed vertex stream, reduced depth-effects work and split dense raster batches on Navi 10; upscaled bilinear triangle strips take a fast path (2026-12-22). |
 | 16 | Standalone build | PARTIAL | `build.sh` puts the game in the repo root (Legaia2, libSDL2 via $ORIGIN, standalone.ini, LICENSES) next to `disc/`; Windows: `build.sh --windows` (cross-compiled, tested under Wine) or `build-windows.bat` (native, not yet tested) |
 
 ## Feature verification (Step 8)
@@ -65,6 +65,18 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | Full story | NOT TESTED | |
 
 ## Test log
+
+- 2026-12-22 third person camera, temporal AA, native loading, faster strips (`6e14246`), Linux Vulkan, RX 5600 XT, Ryzen 5 3400G:
+  - Avalon battle at 4x, no frame limit, average of 4 runs: 146 to 155 fps, processor time per frame 20.2 to 17.6 ms. With 4x or 2x plus
+    anisotropic filtering the frame rate did not change.
+  - New features off: 41 pictures (battle and camp, 4x, anisotropic) byte-identical to `f5c96e6`. Native loading off: save state and sound
+    identical at frame 4690, checked before the strip change went in.
+  - Black frames with native loading off and on (headless, no read-ahead): loading a save 78 / 32, title menu 64 / 34, area change 86 / 24.
+  - Temporal AA: picture change between frames standing still in the camp 0.98 to 0.24; graphics card load 72 % to 79 % at 60 fps.
+  - Third person in a hidden window: F7, L1 + R3, right stick, mouse, walls, and back to the game's camera in battle.
+  - `ps2drawstriptest`: 100,000 cases, 0 different (the old code failed 804 of 16,000 with filtering and effects). `ps2discstreamtest` and the
+    cdvd, spu2, adma, program units and draw setup tests pass. `ps2padtest`: 1 of 88 checks fails.
+  - Not run on this commit: the full `build.sh`, the Windows cross-build and Android.
 
 - 2026-12-12 Linux Vulkan performance, RX 5600 XT: at 4× internal resolution with the owner's 1080p settings, Avalon rose from
   77.5–78.6 to 102.2–103.4 uncapped emulated frames/s. The benchmark covered frames 12450–13489 from the same save state.
@@ -127,6 +139,11 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
 | 3D texture filtering | Game default / Bilinear / Anisotropic 2x, 4x, 8x (GPU renderer) | next start | settings.ini |
 | Smooth motion | Off / On: in-between frames on 120 Hz+ screens (GAME_PATCHES.md W6) | live | settings.ini |
+| Temporal AA | Off (default) / On, GPU renderer only (GAME_PATCHES.md W10) | live | settings.ini (`taa`) |
+| Camera | Game (default) / Third person; F7 or L1 + R3 (GAME_PATCHES.md G14) | live | settings.ini (`camera`) |
+| Native loading | On (default) / Off (GAME_PATCHES.md R1) | live | settings.ini (`native_loading`) |
+| Battle Speed, Skip Arts, Party switching | 1x (default) to 3x; Off (default) / On; Off (default) / On ([party switch notes](docs/party-switch-re.md)) | live (Party switching: next battle) | settings.ini (`battle_speed`, `skip_arts`, `party_switch`) |
+| Mods | on / off for each mod, in order (docs/MODDING.md) | next start | userdata/mods/enabled.txt |
 | Ambient occlusion, Depth of field | Off / On each (GAME_PATCHES.md W7) | live | settings.ini |
 | Real-time lighting | Off (default) / On (GAME_PATCHES.md W8) | live | settings.ini |
 | HD textures | Off (default) / On, pack in `userdata/textures/` | next start | settings.ini |

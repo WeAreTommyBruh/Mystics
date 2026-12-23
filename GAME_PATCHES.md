@@ -201,6 +201,31 @@ Status: TESTED 2026-12-11 on Linux Vulkan at 4x internal resolution (1280x720, S
 `lang_room.state` at frame 9602 use `PS2_POKE` to set the area path to `data/field/aa_pam/yuno.pam`, map 0, field state `0xE`; save at
 9750; reload and hold `--press 9760:ldown:200`; save at 9980. Other waters and transparent surfaces not yet checked.
 
+## W10. Temporal AA (runtime display option, no change to the game's code)
+
+Settings > Graphics > Temporal AA (settings.ini `taa`, off by default; `runtime/src/gs/gpu/taa.inc`, shaders in `taa_wgsl.hpp`). Each picture's 3D
+is drawn a different part of a pixel off (8 Halton steps, one offset per display buffer), and the pictures are blended over time.
+
+- The game gives no motion vectors, so motion is measured from the pictures, with Smooth motion's block search (W6) and a finer search after it.
+- Only textured triangles with perspective and a real depth test are moved. 2D is marked by an alpha of 0 and is neither moved nor blended.
+- The old picture is limited to the colours around each pixel in the new one, and dropped where the match is poor. That also covers cuts, so there
+  is no separate cut detection.
+- It runs when a picture is shown in a window. Headless frame captures never show it.
+
+Status: TESTED 2026-12-22 in a hidden Linux window (RX 5600 XT): standing still in the camp the change from picture to picture fell from 0.98 to 0.24,
+2D stayed sharp, and a cut to battle left no ghost. The picture gets slightly softer.
+
+## R1. Native loading (runtime option, no change to the game's code)
+
+Settings > System > Native loading (settings.ini `native_loading`, on by default in the standalone game; `runtime/src/disc.cpp`, `disc_stream.hpp`).
+Disc reads normally take as long on the game's clock as the PS2's drive did. With this on, a read takes 100 us plus 2 us per sector, and a second
+thread reads ahead (256 KB pieces, 2 MB ahead, 64 MB kept). The game's own fades and loading code run as before.
+
+Headless runs leave it off, so they stay repeatable. `PS2_NATIVE_LOADING=0/1` and `PS2_DISC_STREAM=0/1` win over the setting; `PS2_LOAD_LOG=1` logs.
+
+Status: TESTED headless 2026-12-22: black frames when loading a save 78 to 32, title menu 64 to 34, area change 86 to 24. `ps2discstreamtest`
+checks the reading thread.
+
 ## G12. Rainbow Lang (Settings > Gameplay, display only, no change to the game's code)
 
 Settings > Gameplay > Rainbow Lang (settings.ini `rainbow_lang`, off by default, live) tints Lang's model through the colours: bands that
@@ -331,6 +356,22 @@ F6, or L1 + R1 + L3, turns the look-around camera on and off: the right stick or
 
 Status: the toggle was TESTED headless 2026-12-04 in the Hunter's Wood field state (a yawed matrix at `0x8000` turned the picture, pitch 0.3 looked down,
 a -15000 position change moved the camera forward). Look directions were set from those captures. Field scenes only; the host input code is untested in a window.
+
+## G14. Third person camera (host feature, uses G7's code toggle)
+
+Settings > System > Camera (settings.ini `camera = game/third_person`), F7, or L1 + R3 (`host/third_person.cpp`). It writes its own view matrix to
+`0x8000` and sets the halfword at `0x1001C`, as the free camera does; while the free camera (F6) is on, it has priority. The work is done once a
+frame at the vertical blank, on the game's thread.
+
+- The view sits behind and to the right of the player. It is active only while the player can walk around (`cheats::on_field`).
+- Look with the right stick, the mouse or I J K L. After a second of walking without looking, the view eases round behind the player.
+- The game turns the left stick by its own camera, so the stick and d-pad are turned by the difference first: up is always where the view looks.
+- Walls come from the area's collision mesh (`*(0x41C790)`). The camera moves in when one is behind it. Small things such as posts are looked past.
+
+`PS2_THIRD_PERSON=1` turns it on for a test, or `distance,height,side,pitch,yaw` tries another place. `PS2_THIRD_PERSON_LOG=1` logs.
+
+Status: TESTED 2026-12-22 on the field in a hidden window, with keyboard, a virtual controller and the mouse. Not checked indoors, while talking or
+in menus.
 
 ## G8. Xbox button icons and button names (runtime option, no change to the game's code)
 
