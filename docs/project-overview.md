@@ -41,8 +41,8 @@ Put the `.iso` in `disc/`, then:
 ./build.sh --windows   # Linux: the same, plus Legaia2.exe cross-compiled with llvm-mingw
 ```
 
-On Windows, `build-windows.bat` installs the toolchain with winget (llvm-mingw, CMake, Ninja, Python,
-Git for Windows, 7-Zip) and runs the same `build.sh` in Git Bash.
+On Windows, `build-windows.bat` downloads the toolchain (llvm-mingw, CMake, Ninja, Python, MinGit, BusyBox) into
+`ps2-native-recomp/tools/portable` with the engine's `scripts/portable.ps1`, without winget or administrator rights, and runs the same `build.sh` in Git Bash.
 
 `build.sh` builds its own SDL2 into `deps/` on first run on Linux (no root needed), then runs
 `ps2-native-recomp/scripts/port.sh` to build the translator tools, extract the boot executable, translate

@@ -32,6 +32,9 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   | Changing area | 86 | 24 |
 
 ### Fixed
+- Windows setup stopping with "Missing: Kitware.CMake". It no longer uses winget: the build tools are downloaded into the Mystics folder.
+- Setting up a second time in RecompLauncher could spoil the saved path of the disc image on Windows.
+- The first Linux build ending without a message.
 - With texture filtering or the depth effects on, some triangles were drawn without their filter or were not marked as 2D.
 
 ### Under the hood

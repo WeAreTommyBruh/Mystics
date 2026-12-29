@@ -69,7 +69,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   title's attract demo, with the CPU near 100%). VU1 programs run compiled on ARM as on PC; an earlier report that they did not was
   the attract demo's programs missing from every build (recorded since 2026-12-12).
 - The Windows build is tested under Wine only (cross-compiled on Linux with `build.sh --windows`), not on a real Windows PC yet.
-  `build-windows.bat` (native build on Windows) has not been run on Windows yet.
+  Players have run `build-windows.bat` on Windows, but its new tool download (no winget) has not been run there yet.
 - Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
   RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
 - Debug and cheats (GAME_PATCHES.md G11) was tested headless only (2026-12-09).

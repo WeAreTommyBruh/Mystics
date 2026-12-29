@@ -13,7 +13,7 @@
 #      translates the EE code to C++, explores headless to find code the static pass missed,
 #      compiles recorded VU programs, builds the native runner
 #   3. puts the game in this folder: Legaia2 (Legaia2.exe on Windows) next to disc/, ready to start
-# On Windows this runs in Git Bash; build-windows.bat installs what it needs and starts it.
+# On Windows this runs in Git Bash; build-windows.bat downloads what it needs and starts it.
 set -euo pipefail
 trap 'code=$?; [ $code = 0 ] || echo "The build did not finish (exit code $code)." >&2' EXIT
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -27,7 +27,8 @@ while [ $# -gt 0 ]; do
     --windows) cross=1 ;;
     --prepare) prepare=1 ;;
     -*) opts+=("$1") ;;
-    *) if [ -z "$ISO" ] && [ -f "$1" ]; then ISO="$1"; else opts+=("$1"); fi ;;
+    *) [ $windows_host = 0 ] || set -- "${1//\\//}" "${@:2}"  # D:\disc.iso -> D:/disc.iso
+       if [ -z "$ISO" ] && [ -f "$1" ]; then ISO="$1"; else opts+=("$1"); fi ;;
   esac
   shift
 done
@@ -59,10 +60,12 @@ remember_disc() {
   [ $prepare = 1 ] && [ -n "$ISO" ] || return 0
   local disc ini="$ROOT/userdata/settings.ini"
   disc="$(cd "$(dirname "$ISO")" && pwd)/$(basename "$ISO")"
-  [ $windows_host = 0 ] || disc="$(cygpath -w "$disc")"
+  # D:\folder\disc.iso; pwd -W because the portable Git (MinGit) has no cygpath
+  if [ $windows_host = 1 ]; then disc="$(cd "$(dirname "$ISO")" && pwd -W)/$(basename "$ISO")"; disc="${disc//\//\\}"; fi
   mkdir -p "$ROOT/userdata"
   if [ -f "$ini" ] && grep -q '^disc *=' "$ini"; then
-    awk -v d="$disc" '/^disc *=/ { print "disc = " d; next } { print }' "$ini" > "$ini.tmp" && mv "$ini.tmp" "$ini"
+    # through the environment: awk -v would read the \n in D:\new as a line break
+    disc="$disc" awk '/^disc *=/ { print "disc = " ENVIRON["disc"]; next } { print }' "$ini" > "$ini.tmp" && mv "$ini.tmp" "$ini"
   else
     printf 'disc = %s\n' "$disc" >> "$ini"
   fi

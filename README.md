@@ -35,7 +35,7 @@ No game files are included here. You build the game yourself from your disc.
 3. Run the build for your system (below). It takes about 10 to 30 minutes.
 4. Start the game: `Legaia2.exe` on Windows, `Legaia2` on Linux. It is in the main folder.
 
-**Windows:** double-click `build-windows.bat`. The first time, it installs the tools it needs.
+**Windows:** double-click `build-windows.bat`. The first time, it downloads the tools it needs (about 300 MB) into the Mystics folder.
 
 **Linux (Debian/Ubuntu):** install the tools, then run the build:
 
