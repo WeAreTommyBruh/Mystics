@@ -15,7 +15,8 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - **Native loading.** The game loads at your PC's speed instead of the PS2 disc drive's. Settings → System → Native loading. On by default.
 - **Mods page.** Settings → Mods turns mods on and off and shows what each one changes. Mods can now replace game files, say which other mods
   they need or clash with, and set gameplay options. See the [modding guide](docs/MODDING.md).
-- **Party switching.** Settings → System → Party switching adds a Switch Party button (L2) in battle. Off by default.
+- **Party switching.** Settings → System → Party switching adds a Switch Party button (L2) to the battle menu with TACTICS, BATTLE, RUN and
+  AUTO. Off by default.
 - **Battle Speed.** Battles at 1x, 2x or 3x. Choosing commands stays at 1x.
 - **Skip Arts.** Hold L3 (X on the keyboard) to rush through Arts and story scenes. Off by default.
 - **Update button.** The title screen's update button now uses the game's own letters and Triangle icon.

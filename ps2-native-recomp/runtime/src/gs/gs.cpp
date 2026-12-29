@@ -1973,7 +1973,7 @@ namespace battlebtn {
 // purple fading to the right; z 0xFFFFFD, 16 lines high, the top 24 pixels right of the bottom), the yellow underline (sprites of
 // texture 0x3380, z 0xFFFFFE, 8 lines from the top, from 8 pixels in to 30 short of the right) and white letters in the menu font
 // (sprites, z 0xFFFFFF). The strips mostly take the packed strip path past kick(), so a box is found by its underline; ours is the
-// page's last box again (the one last in the picture before), a row lower and as wide as the label needs: its two passes drawn as
+// page's last box again (the one last in the picture before), a row lower and widened to both sides as the label needs: its two passes drawn as
 // the game's (same corners, colours and blending), its underline pieces, and the label in the game's font, right after the first
 // letter of that box with the registers the game drew it with.
 std::mutex g_lock;
@@ -2004,7 +2004,7 @@ void replay(State &s) {
     if (g_line.empty() || text.empty()) return;
     const int width = (static_cast<int>(text.size()) - 1) * 10 + 16;
     const int bx0 = g_ux0 - 8 * 16, bx1 = g_ux1 + 30 * 16, by0 = g_uy0 - 8 * 16, by1 = by0 + 16 * 16;
-    const int wide = std::max(0, (width + 2 * 40) * 16 - (bx1 - bx0)), mid = (bx0 + bx1) / 2;
+    const int half = std::max(0, (width + 2 * 40) * 16 - (bx1 - bx0)) / 2, mid = (bx0 + bx1) / 2;  // wider by `half` on each side, so it stays under the others
     const int down = g_prev_gap >= 16 * 16 && g_prev_gap <= 40 * 16 ? g_prev_gap : kRow * 16;  // one of the page's own rows lower
     const std::uint64_t prim = s.prim, prmode = s.prmode, prmodecont = s.prmodecont;
     const Context ctx0 = s.ctx[0], ctx1 = s.ctx[1];
@@ -2019,7 +2019,7 @@ void replay(State &s) {
         ++g_setup_generation, ++g_ui_generation;
     };
     // the two passes: triangles of the letter's registers less the texture, blended as the game blends them
-    const int X0 = bx0 + ofx, X1 = bx1 + wide + ofx, Y0 = by0 + down + ofy, Y1 = by1 + down + ofy;
+    const int X0 = bx0 - half + ofx, X1 = bx1 + half + ofx, Y0 = by0 + down + ofy, Y1 = by1 + down + ofy;
     const std::uint32_t xs[4] = {static_cast<std::uint32_t>(X0 + 24 * 16), static_cast<std::uint32_t>(X1), static_cast<std::uint32_t>(X0),
                                  static_cast<std::uint32_t>(X1 - 24 * 16)};
     const std::uint32_t ys[4] = {static_cast<std::uint32_t>(Y0), static_cast<std::uint32_t>(Y0), static_cast<std::uint32_t>(Y1),
@@ -2043,7 +2043,7 @@ void replay(State &s) {
         s.queue[0] = v[1], s.queue[1] = v[2], s.queue[2] = v[3];
         draw_queue(s, 3);
     }
-    // the underline: pieces right of the middle move right, the one across it stretches
+    // the underline: its ends move out with the box's, the piece across the middle stretches
     const auto palette = [&](const Piece &p) {  // its own palette (a texture of 8 or 4 bits)
         const std::uint64_t tex0 = p.ctx[c].tex0;
         const std::uint32_t psm = static_cast<std::uint32_t>((tex0 >> 20) & 0x3Fu);
@@ -2055,15 +2055,16 @@ void replay(State &s) {
         const int pofx = static_cast<int>(p.ctx[c].xyoffset & 0xFFFFu);
         for (int i = 0; i < 2; ++i) s.queue[i] = p.v[i], s.queue[i].y += static_cast<std::uint32_t>(down);
         const int a = static_cast<int>(p.v[0].x) - pofx, b = static_cast<int>(p.v[1].x) - pofx;
-        if (std::min(a, b) >= mid) s.queue[0].x += wide, s.queue[1].x += wide;
-        else if (std::max(a, b) > mid) (a > b ? s.queue[0] : s.queue[1]).x += wide;
+        const bool right = std::min(a, b) >= mid, across = !right && std::max(a, b) > mid;
+        s.queue[0].x += static_cast<std::uint32_t>(right || (across && a > b) ? half : -half);
+        s.queue[1].x += static_cast<std::uint32_t>(right || (across && b > a) ? half : -half);
         draw_queue(s, 2);
     }
     // the label in the letters' font and registers, in the middle of the box
     use(l);
     palette(l);
     const int top = std::min(static_cast<int>(l.v[0].y), static_cast<int>(l.v[1].y)) + down;
-    int x = mid + wide / 2 - width * 8 + ofx;
+    int x = mid - width * 8 + ofx;
     for (char ch : text) {
         int u = 0, v = 0;
         bool low = false;
@@ -2081,7 +2082,7 @@ void replay(State &s) {
     s.prim = prim, s.prmode = prmode, s.prmodecont = prmodecont, s.ctx[0] = ctx0, s.ctx[1] = ctx1;
     s.queue[0] = q[0], s.queue[1] = q[1], s.queue[2] = q[2];
     ++g_setup_generation, ++g_ui_generation;
-    g_x0.store(bx0 / 16), g_x1.store((bx1 + wide) / 16), g_y0.store((by0 + down) / 16), g_y1.store((by1 + down) / 16);
+    g_x0.store((bx0 - half) / 16), g_x1.store((bx1 + half) / 16), g_y0.store((by0 + down) / 16), g_y1.store((by1 + down) / 16);
     g_seen.store(configrow::g_pictures.load(std::memory_order_relaxed), std::memory_order_relaxed);
 }
 // every primitive before it is drawn (kick): finds the boxes by their underlines and letters

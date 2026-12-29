@@ -207,7 +207,8 @@ Settings > Graphics > Temporal AA (settings.ini `taa`, off by default; `runtime/
 is drawn a different part of a pixel off (8 Halton steps, one offset per display buffer), and the pictures are blended over time.
 
 - The game gives no motion vectors, so motion is measured from the pictures, with Smooth motion's block search (W6) and a finer search after it.
-- Only textured triangles with perspective and a real depth test are moved. 2D is marked by an alpha of 0 and is neither moved nor blended.
+- Only triangles with perspective and a real depth test are moved. Triangles with Q = 1 at every corner have none and stay put (the AP gauges in
+  battle shook with it on until 2026-12-29). 2D is marked by an alpha of 0 and is neither moved nor blended.
 - The old picture is limited to the colours around each pixel in the new one, and dropped where the match is poor. That also covers cuts, so there
   is no separate cut detection.
 - It runs when a picture is shown in a window. Headless frame captures never show it.

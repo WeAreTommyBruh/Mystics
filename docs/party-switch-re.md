@@ -144,7 +144,7 @@ help-line pointer `0x4A43BC` (gp-0xEB4, rewritten each frame by `0x11A73C`) is: 
 **Exchange** (place p ↔ unit 3): swap the 0x1560 unit bytes (no pointers into the unit array; only `0x49F018` and one gp word point
 at units), set `+0x1444` back to the place's stat block, swap stat blocks p/3, actor words, list words and the order bytes
 `0x3FDC9C[p]/[3]`; the incoming actor takes the outgoing one's `+0x20..+0x2F`/`+0x80..+0x8F`, then unit 3 is hidden again.
-Unit `+0x1440` (0..4 at load; the game rewrites it) must travel with the unit: resetting it per place made the member's command
+Unit `+0x1440` (0..4 at load; the game rewrites it; seen since: the unit this one looks at) must travel with the unit: resetting it per place made the member's command
 input be skipped.
 
 **Results (headless, worktree build):**
@@ -231,3 +231,23 @@ place's row as the keys would, `PS2_MENU_ASSETS` names the art for a `--disc` ru
 * NOT VERIFIED. A KO'd reserve greyed out: a reserve at 0 HP before the battle is loaded with 1 HP, so it could not be produced.
   Mouse click and the controller's L2 were not driven (offscreen, no pad); whether the game itself uses L2 in battle was not checked
   (the button does not keep L2 from the game).
+
+## Step 5 (2026-12-29): scrambled models, and the button only on the party menu
+
+**Scrambled model when a switched-in member attacks: fixed.** While the party menu is up, the game already reads the first attacker's
+motions (`0x129858`: `data/battle/plyNNb.mov` and that member's effects and sounds) and keeps the place they are for in `0x4A42A4`
+(gp-0xFCC, -1 none). At the attack it only compares the place, so after a switch in that place the member coming in was drawn with the
+motions of the one who went out. It showed with one switch too, whenever the switched place acted first. `swap_battle_place` now calls
+the game's own `0x12AB60` when the place matches: it sets the word to -1 and drops what was read or queued, and the game reads the right
+files when the attack starts.
+
+**Button.** Drawn, and L2 and the click taken, only while the help line is "SELECT PARTY ACTION". A switch is therefore always made at
+once from the player's side, and the "Switch next turn" text is gone. The box is widened to both sides, so it is centred under AUTO.
+
+**Results (Gather Crab, from a card save at the Demiurge Tower):**
+* PASS. Sharon into place 2, AUTO chosen 140 and 3 frames after the switch: her own attack animations and Arts (Peach Surprise,
+  Crescent Hee). Before the fix the same run was scrambled.
+* PASS. Two switches (Sharon into place 1, then Maya into place 2): Maya's Inferno and Toxic Cloud with her own model; the battle ends in
+  state 0xF.
+* PASS. The switch made through the menu in a window (`PS2_PARTY_MENU`); the button goes when BATTLE or AUTO is chosen.
+* NOT VERIFIED. L2 on a real controller and a mouse click.

@@ -6085,7 +6085,8 @@ struct SetupWrites {
 }
 
 // Temporal AA draws the 3D of every picture a part of a window pixel off, each time elsewhere (taa.inc averages them: that is what smooths an edge
-// that stands still). 3D: triangles with perspective (STQ) and a real depth test; the 2D stays in place. The place changes only when the drawing
+// that stands still). 3D: triangles with perspective (STQ) and a real depth test; the 2D stays in place, also where it is drawn as STQ triangles
+// with a depth test but no perspective (Q 1 at every corner: Legaia 2's AP gauges in battle). The place changes only when the drawing
 // moves on to the other display buffer, so one picture is never drawn with two, and is kept with the buffer for when it is shown.
 namespace jitter {
 struct Place { std::uint32_t fbp = kNoDepth; int x = 0, y = 0; };  // 1/16 PS2 pixels
@@ -6111,7 +6112,9 @@ void step(std::uint32_t fbp) {
     if (fbp == g_shown[0] || fbp == g_shown[1]) g_of[fbp == g_shown[0] ? 0 : 1] = g_now;
 }
 
-inline void shift(int &ofx, int &ofy, std::uint32_t flags, std::uint64_t test, std::uint32_t fbp) {
+// v: the first triangle's three corners
+inline void shift(int &ofx, int &ofy, std::uint32_t flags, std::uint64_t test, std::uint32_t fbp, const Vertex *v) {
+    if (v[0].q == 1.0f && v[1].q == 1.0f && v[2].q == 1.0f) return;
     if ((flags & (512u | 16u)) != 512u || ((test >> 17) & 3u) < 2u || !(ps2::video_effects() & 8u) || !g_surface) return;
     if (fbp != g_now.fbp) step(fbp);
     ofx -= g_now.x;
@@ -6172,7 +6175,7 @@ void draw(const State &st, const Vertex *v, int count) {
     const std::uint32_t flags = cache.flags;
     const bool fst = flags & 16u, iip = flags & 1u;
     int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
-    if (prim >= 3 && prim <= 5) jitter::shift(ofx, ofy, flags, c.test, setup[1]);
+    if (prim >= 3 && prim <= 5 && count >= 3) jitter::shift(ofx, ofy, flags, c.test, setup[1], v);
     const int scax0 = static_cast<int>(setup[10] & 0xFFFFu), scax1 = static_cast<int>(setup[10] >> 16);
     const int scay0 = static_cast<int>(setup[11] & 0xFFFFu), scay1 = static_cast<int>(setup[11] >> 16);
     const auto sx = [&](const Vertex &p) { return (static_cast<float>(p.x) - static_cast<float>(ofx)) / 16.0f; };
@@ -6740,7 +6743,7 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
     const Context &c = st.ctx[(attr >> 9) & 1u];
     const bool fst = (flags & 16u) != 0, iip = (flags & 1u) != 0;
     int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
-    if (prim >= 3 && prim <= 5) jitter::shift(ofx, ofy, flags, c.test, setup[1]);
+    if (prim >= 3 && prim <= 5) jitter::shift(ofx, ofy, flags, c.test, setup[1], v + i);
     const float samples = static_cast<float>(g_scale);
     const std::uint32_t setup10 = setup[10], setup11 = setup[11];
     const std::uint32_t setup_index = static_cast<std::uint32_t>(b.setups.size() / kSetupWords - 1);

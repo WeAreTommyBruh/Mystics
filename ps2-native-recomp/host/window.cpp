@@ -2117,7 +2117,8 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
 }
 
 // Party switching (Settings > Gameplay): the battle's Switch Party button, drawn by the GS as one of the game's own command boxes
-// (gs.cpp battlebtn), a row under them. L2 (keys.ini's L2 keys) or a click opens the Switch Party menu (gamemenu Page::party).
+// (gs.cpp battlebtn), a row under them, only on the round's party menu (SELECT PARTY ACTION: TACTICS, BATTLE, RUN, AUTO), where a
+// switch is made at once. L2 (keys.ini's L2 keys) or a click opens the Switch Party menu (gamemenu Page::party).
 bool g_party_button_on = false;
 std::string g_party_button_text;
 SDL_Rect g_party_button{};  // window pixels while drawn
@@ -4021,8 +4022,8 @@ bool load_menu_art(std::string &reason);
 // PS2_PARTY_MENU=frame:place (opens the Switch Party menu at that frame and picks the place's row 90 frames later, as the keys would)
 void update_party_button() {
     const ps2::PartySwitchView pv = ps2::party_switch_view();
-    bool want = pv.on && pv.battle && pv.preloaded && !any_menu_open();
-    const std::string text = ps2::party_switch_requested() >= 0 ? "SWITCH NEXT TURN" : "L2 SWITCH PARTY";
+    const bool want = pv.on && pv.input && pv.preloaded && !any_menu_open();
+    const std::string text = "L2 SWITCH PARTY";
     static std::string drawn;
     const std::string now = want ? text : "";
     g_party_button_on = want;

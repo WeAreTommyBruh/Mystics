@@ -345,6 +345,11 @@ void keep_reserve_hidden() {
     }
 }
 
+// While the party menu is up the game already reads the first attacker's motions (0x129858) and keeps the place they are for in gp-0xFCC.
+// After a switch in that place they are still the member's who went out, and the one coming in was drawn with them: a scrambled model.
+// Its own routine forgets them (the place back to -1, what was read or queued dropped), and it reads the right ones.
+constexpr std::uint32_t kGp = 0x4A5270, kReadAheadPlace = kGp - 0xFCC, kForgetReadAhead = 0x12AB60;
+
 bool swap_battle_place(std::uint32_t place) {
     if (place > 2 || !in_battle() || !party_menu_up()) return false;
     const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
@@ -366,6 +371,7 @@ bool swap_battle_place(std::uint32_t place) {
     std::memcpy(PS2_RAM + ab + 0x20, PS2_RAM + aa + 0x20, 0x10);  // the member coming in stands where the one going out stood
     std::memcpy(PS2_RAM + ab + 0x80, PS2_RAM + aa + 0x80, 0x10);
     hide_reserve();
+    if (rd(kReadAheadPlace) == place) call_ee_later(kForgetReadAhead, kGp, 0);
     std::fprintf(stderr, "[party] place %u: unit %u <-> reserve, list %d/%d at frame %llu\n", place, place, static_cast<std::int32_t>(rd(kList + 4 * place)),
                  static_cast<std::int32_t>(rd(kList + 4 * kReserve)), static_cast<unsigned long long>(g_frames));
     return true;
