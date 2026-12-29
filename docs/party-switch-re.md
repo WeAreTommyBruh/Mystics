@@ -241,6 +241,17 @@ motions of the one who went out. It showed with one switch too, whenever the swi
 the game's own `0x12AB60` when the place matches: it sets the word to -1 and drops what was read or queued, and the game reads the right
 files when the attack starts.
 
+**Switched-in member runs on the spot and strikes the air: fixed.** Each battle actor carries its place number at `+0xAE` (s16); its
+movement (`0x11C6C8`) finds its unit through it. The switch exchanged the units and the actor pointers but not this number, so the member
+who went out ran to the enemy from off-stage while the one attacking stayed put, and weapon trails, hit effects and the Art banners were
+missing. `swap_battle_place` now exchanges it. (`+0xAC` is the model's own number and stays with the actor.)
+
+**Mystic of a switched-in member: fixed.** Setup loads the party's Mystics as units 10 and up from the list at `0x314848`; the table at
+`0x419CF8` (one word per place, -1 none) says which of them a place calls. The routine that fills both (`0x26B6C4`) covers three places, so
+the reserve's Mystic was not loaded, and Sharon's Thunderbolt Bow played its motions on Galea's model. The toggle at `0x26B84C`
+(`port/legaia2.toggles`, under `0x10024` like the preload) makes it four, and `swap_battle_place` exchanges the two table words.
+A save state taken in a battle that began before this has no Mystic for the reserve: the wrong model shows, nothing stops.
+
 **Button.** Drawn, and L2 and the click taken, only while the help line is "SELECT PARTY ACTION". A switch is therefore always made at
 once from the player's side, and the "Switch next turn" text is gone. The box is widened to both sides, so it is centred under AUTO.
 
@@ -250,4 +261,8 @@ once from the player's side, and the "Switch next turn" text is gone. The box is
 * PASS. Two switches (Sharon into place 1, then Maya into place 2): Maya's Inferno and Toxic Cloud with her own model; the battle ends in
   state 0xF.
 * PASS. The switch made through the menu in a window (`PS2_PARTY_MENU`); the button goes when BATTLE or AUTO is chosen.
+* PASS. Distance from attacker to enemy, closest during the attack: 9,739 without a switch; 34,759 (never moved) switched before the
+  place number fix; 10,539 after it (Sharon into 2; Sharon into 2 then Kazan into 1), 13,709 (Kazan switched out and back in).
+* PASS. Mystics: unit 13 is loaded (Arrode, model 210); Sharon in place 0 calls Arrode; Kazan switched out of place 2 and into place 0
+  calls Deva; Lang's Galea unchanged. With the switch off, main memory at the first party menu is byte-identical to the build before.
 * NOT VERIFIED. L2 on a real controller and a mouse click.

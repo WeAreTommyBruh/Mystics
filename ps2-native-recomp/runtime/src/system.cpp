@@ -290,8 +290,9 @@ constexpr std::uint32_t kUnits = 0x49F018, kUnitSize = 0x1560, kActors = 0x32524
 constexpr std::uint32_t kList = 0x314808, kListCopy = 0x40CD48, kOrder = 0x3FDC9C, kPartyCount = 0x49F084, kSwitch = 0x10024, kFieldState = 0x49E8A4;
 // The battle's current help line (gp-0xEB4, rewritten every frame): "SELECT PARTY ACTION" only while the round's party menu is up
 constexpr std::uint32_t kBanner = 0x4A43BC, kPartyMenuText = 0x42D280;
-constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000;
+constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000, kActorPlace = 0xAE;
 constexpr std::uint32_t kReserve = 3;
+constexpr std::uint32_t kMystics = 0x419CF8;  // per place: the index of its Mystic among the loaded ones, -1 none (0x26B6C4)
 
 std::uint32_t rd(std::uint32_t a) { std::uint32_t v; std::memcpy(&v, PS2_RAM + a, 4); return v; }
 void wr(std::uint32_t a, std::uint32_t v) { std::memcpy(PS2_RAM + a, &v, 4); }
@@ -364,6 +365,10 @@ bool swap_battle_place(std::uint32_t place) {
     }
     swap_bytes(kBlocks + place * kBlockSize, kBlocks + kReserve * kBlockSize, kBlockSize);
     swap_bytes(kActors + 4 * place, kActors + 4 * kReserve, 4);
+    // The actor's own place number (s16): its movement (0x11C6C8) reads the unit through it. Left as it was, the member who went out ran to the
+    // enemy from off-stage while the one attacking ran on the spot and struck the air.
+    swap_bytes(aa + kActorPlace, ab + kActorPlace, 2);
+    swap_bytes(kMystics + 4 * place, kMystics + 4 * kReserve, 4);  // which loaded Mystic (units 10 and up) the place calls: it goes with its owner
     swap_bytes(kList + 4 * place, kList + 4 * kReserve, 4);
     swap_bytes(kListCopy + 4 * place, kListCopy + 4 * kReserve, 4);  // the battle's own copy of the list
     if (PS2_RAM[kOrder + place] == static_cast<std::uint8_t>(rd(kList + 4 * kReserve)) && PS2_RAM[kOrder + 3] == static_cast<std::uint8_t>(rd(kList + 4 * place)))
