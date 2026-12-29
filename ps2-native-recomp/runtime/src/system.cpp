@@ -852,6 +852,17 @@ std::uint64_t read_patch_word(std::uint32_t address, std::uint8_t bytes) {
 std::atomic<int> g_wide_request{-1};             // -1 nothing asked, 0 off, 1 on
 std::vector<std::uint64_t> g_wide_original;      // per line of wide_patches: the word at boot, before any patch
 
+// Legaia 2's slot machine is a flat screen laid out for 4:3: in 16:9 its backgrounds stretched while the rest was drawn in toward the
+// middle, so the coin counter left its box. It is shown 4:3 while it runs. Its start routine (0x16BF40) sets the field state to 25 and
+// the main loop's update to 0x16BEA8; 16:9 comes back when it ends.
+bool g_wide_held = false;  // 16:9 was taken away for it
+void hold_4_3_on_flat_screens(bool asked) {
+    if (asked) g_wide_held = false;  // the player's choice made just now is what counts
+    const bool slot = ld32(0x49E8A4) == 25 && ld32(0x49E964) == 0x16BEA8;
+    if (slot && g_options.widescreen) g_options.widescreen = false, g_wide_held = true;
+    else if (!slot && g_wide_held) g_options.widescreen = true, g_wide_held = false;
+}
+
 void apply_patches(bool boot) {
     const int wide = g_wide_request.exchange(-1);
     if (wide >= 0 && (wide != 0) != g_options.widescreen) {
@@ -859,6 +870,7 @@ void apply_patches(bool boot) {
         std::fprintf(stderr, "[wide] frame %llu: widescreen %s\n", static_cast<unsigned long long>(g_frames), wide ? "on" : "off");
     }
     if (g_other_program) return;   // the patches are for the boot program's memory
+    if (!boot && !g_options.widescreen_built) hold_4_3_on_flat_screens(wide >= 0);
     if (boot && g_wide_original.size() != g_options.wide_patches.size()) {
         g_wide_original.clear();
         for (const Patch &p : g_options.wide_patches) g_wide_original.push_back(read_patch_word(p.address, p.bytes));

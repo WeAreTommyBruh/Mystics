@@ -13,6 +13,10 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - **Skip Arts.** Press L3 (X on the keyboard) once to skip the Art being played or a story scene. Hold it to keep skipping, press again to
   stop. Off by default.
 
+### Fixed
+- The Phorchoon slot machine was out of shape in widescreen, with the coin count outside its box. It is now shown in 4:3, and widescreen
+  comes back when you leave it.
+
 ### Not tested yet
 - The third person camera indoors, while talking and in menus.
 - These features on Windows and Android.
