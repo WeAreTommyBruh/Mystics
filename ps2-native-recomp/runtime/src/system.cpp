@@ -291,7 +291,6 @@ constexpr std::uint32_t kList = 0x314808, kListCopy = 0x40CD48, kOrder = 0x3FDC9
 // The battle's current help line (gp-0xEB4, rewritten every frame): "SELECT PARTY ACTION" only while the round's party menu is up
 constexpr std::uint32_t kBanner = 0x4A43BC, kPartyMenuText = 0x42D280;
 constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000, kActorPlace = 0xAE;
-constexpr std::uint32_t kReserve = 3;
 constexpr std::uint32_t kMystics = 0x419CF8;  // per place: the index of its Mystic among the loaded ones, -1 none (0x26B6C4)
 
 std::uint32_t rd(std::uint32_t a) { std::uint32_t v; std::memcpy(&v, PS2_RAM + a, 4); return v; }
@@ -305,45 +304,66 @@ void swap_bytes(std::uint32_t a, std::uint32_t b, std::uint32_t n) {
 bool in_battle() { const std::uint32_t s = rd(kFieldState); return s == 0xA || s == 0xB; }
 bool party_menu_up() { return rd(kBanner) == kPartyMenuText; }
 
-// The reserve's unit is loaded and the count is 4 only between setup and the first party menu: put it back to 3 (once per battle).
-// The hidden unit's actor pointer and flags are kept in EE RAM next to the switch (kernel area the game does not use), so a save
-// state taken mid-battle keeps them: 0x10028 the actor, 0x1002C the flags.
-constexpr std::uint32_t kSavedActor = 0x10028, kSavedFlags = 0x1002C;
-std::uint32_t reserve_unit() { return (rd(kUnits) & 0x1FFFFFFu) + kReserve * kUnitSize; }
+// The two reserves (the list's fourth and fifth words, the party order's last two). Their units are loaded, and the count is 4, only between
+// setup and the first party menu: then the count goes back to 3 and both are hidden (once per battle). The hidden unit's actor pointer
+// and flags are kept in EE RAM next to the switch (kernel area the game does not use), so a save state taken mid-battle keeps them.
+// The second waits as unit 9, the last enemy place, which setup never fills (port/legaia2.toggles 0x12553C).
+struct Reserve { std::uint32_t place, unit, saved_actor, saved_flags; };
+constexpr Reserve kReserves[2] = {{3, 3, 0x10028, 0x1002C}, {4, 9, 0x10030, 0x10034}};
+std::uint32_t unit_at(std::uint32_t unit) { return (rd(kUnits) & 0x1FFFFFFu) + unit * kUnitSize; }
+bool valid_actor(std::uint32_t a) { return a >= 0x100000u && a < 0x2000000u - 0x100u; }
+// loaded, hidden and still there (an enemy called in as the sixth would take unit 9)
+bool waits(const Reserve &r) {
+    return rd(r.saved_actor) != 0 && static_cast<std::int32_t>(rd(kList + 4 * r.place)) >= 0 && rd(kActors + 4 * r.unit) == 0;
+}
 // An actor (0x325240 word, unit +0x12C0) stands at floats +0x20/+0x24/+0x28; +0x80.. holds its home spot. The model is drawn from
-// another list whatever the flags say, so the waiting member is moved far behind the stage.
-constexpr float kOffStage = 120000.0f;
+// another list whatever the flags say, so the waiting member is moved so far behind the stage that it is less than a pixel tall (at 120000
+// it could be seen behind the enemies on an open field; a party member stands 15360 from the middle).
+constexpr float kOffStage = 1.0e8f;
 void put_off_stage(std::uint32_t actor) {
     std::memcpy(PS2_RAM + actor + 0x28, &kOffStage, 4);
     std::memcpy(PS2_RAM + actor + 0x88, &kOffStage, 4);
 }
-// Unit 3 looks like an empty place to the battle (flags of a slot never loaded, no actor) while it waits in the reserve
-void hide_reserve() {
-    const std::uint32_t actor = rd(kActors + 4 * kReserve);
-    wr(kSavedActor, actor);
-    wr(kSavedFlags, rd(reserve_unit() + kUnitFlags));
+// The unit looks like an empty place to the battle (flags of a slot never loaded, no actor) while it waits in the reserve
+void hide_reserve(const Reserve &r) {
+    const std::uint32_t actor = rd(kActors + 4 * r.unit);
+    wr(r.saved_actor, actor);
+    wr(r.saved_flags, rd(unit_at(r.unit) + kUnitFlags));
     if (const std::uint32_t a = actor & 0x1FFFFFFu) put_off_stage(a);
-    wr(kActors + 4 * kReserve, 0);
-    wr(reserve_unit() + kUnitFlags, kEmptyFlags);
+    wr(kActors + 4 * r.unit, 0);
+    wr(unit_at(r.unit) + kUnitFlags, kEmptyFlags);
 }
-void unhide_reserve() {
-    wr(kActors + 4 * kReserve, rd(kSavedActor));
-    wr(reserve_unit() + kUnitFlags, rd(kSavedFlags));
+void unhide_reserve(const Reserve &r) {
+    wr(kActors + 4 * r.unit, rd(r.saved_actor));
+    wr(unit_at(r.unit) + kUnitFlags, rd(r.saved_flags));
+}
+// The list's fifth word: the party order's fifth member, where the fourth is the order's too (a script's own list has -1 there). Written
+// until the four before it are loaded.
+void write_second_reserve() {
+    if (rd(kSwitch) != 1 || (in_battle() && rd(kPartyCount) >= 3)) return;
+    const std::int32_t first = static_cast<std::int32_t>(rd(kList + 4 * 3));
+    const std::int32_t second = static_cast<std::int8_t>(PS2_RAM[kOrder + 4]);
+    const bool ours = first >= 0 && first == static_cast<std::int8_t>(PS2_RAM[kOrder + 3]) && second >= 0 && second <= 4 && second != first;
+    wr(kList + 4 * 4, ours ? static_cast<std::uint32_t>(second) : ~0u);
 }
 void keep_reserve_hidden() {
+    write_second_reserve();
     if (!in_battle()) {
-        if (rd(kSavedActor)) wr(kSavedActor, 0);
+        for (const Reserve &r : kReserves) if (rd(r.saved_actor)) wr(r.saved_actor, 0);
         return;
     }
-    if (rd(kSwitch) != 1) return;
-    // Until the first party menu the reserve is still a member to the battle (the count stays 4 through setup), and the opening camera
-    // would show her at the formation's fourth spot: she waits off-stage from the moment she has an actor
-    if (rd(kPartyCount) == 4 && !rd(kSavedActor))
-        if (const std::uint32_t a = rd(kActors + 4 * kReserve) & 0x1FFFFFFu; a >= 0x100000u && a < 0x2000000u - 0x100u) put_off_stage(a);
-    if (rd(kPartyCount) == 4 && party_menu_up()) {
-        wr(kPartyCount, 3);
-        hide_reserve();
+    if (rd(kSwitch) != 1 || rd(kPartyCount) != 4) return;
+    // Until the first party menu a reserve is still a member to the battle (the count stays 4 through setup), and the opening camera
+    // would show them at the formation's spots: they wait off-stage from the moment they have an actor
+    const bool menu = party_menu_up();
+    for (const Reserve &r : kReserves) {
+        if (static_cast<std::int32_t>(rd(kList + 4 * r.place)) < 0) continue;
+        const std::uint32_t a = rd(kActors + 4 * r.unit) & 0x1FFFFFFu;
+        if (!valid_actor(a)) continue;
+        if (menu) hide_reserve(r);
+        else if (!rd(r.saved_actor)) put_off_stage(a);
     }
+    if (menu) wr(kPartyCount, 3);
 }
 
 // While the party menu is up the game already reads the first attacker's motions (0x129858) and keeps the place they are for in gp-0xFCC.
@@ -351,49 +371,52 @@ void keep_reserve_hidden() {
 // Its own routine forgets them (the place back to -1, what was read or queued dropped), and it reads the right ones.
 constexpr std::uint32_t kGp = 0x4A5270, kReadAheadPlace = kGp - 0xFCC, kForgetReadAhead = 0x12AB60;
 
-bool swap_battle_place(std::uint32_t place) {
-    if (place > 2 || !in_battle() || !party_menu_up()) return false;
+bool swap_battle_place(std::uint32_t place, int which) {
+    if (place > 2 || which < 0 || which > 1 || !in_battle() || !party_menu_up()) return false;
+    const Reserve &r = kReserves[which];
     const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
-    if (!units || !rd(kSavedActor) || static_cast<std::int32_t>(rd(kList + 4 * kReserve)) < 0) return false;
-    unhide_reserve();
-    const std::uint32_t ua = units + place * kUnitSize, ub = units + kReserve * kUnitSize;
-    const std::uint32_t aa = rd(kActors + 4 * place) & 0x1FFFFFFu, ab = rd(kActors + 4 * kReserve) & 0x1FFFFFFu;
+    if (!units || !waits(r)) return false;
+    unhide_reserve(r);
+    const std::uint32_t ua = units + place * kUnitSize, ub = units + r.unit * kUnitSize;
+    const std::uint32_t aa = rd(kActors + 4 * place) & 0x1FFFFFFu, ab = rd(kActors + 4 * r.unit) & 0x1FFFFFFu;
     swap_bytes(ua, ub, kUnitSize);
     for (const std::uint32_t u : {ua, ub}) {  // the stat block stays with the place (+0x1440, the index its data was loaded under, goes with the unit)
         const std::uint32_t slot = (u - units) / kUnitSize;
         wr(u + kUnitBlock, kBlocks + slot * kBlockSize);
     }
-    swap_bytes(kBlocks + place * kBlockSize, kBlocks + kReserve * kBlockSize, kBlockSize);
-    swap_bytes(kActors + 4 * place, kActors + 4 * kReserve, 4);
+    swap_bytes(kBlocks + place * kBlockSize, kBlocks + r.unit * kBlockSize, kBlockSize);
+    swap_bytes(kActors + 4 * place, kActors + 4 * r.unit, 4);
     // The actor's own place number (s16): its movement (0x11C6C8) reads the unit through it. Left as it was, the member who went out ran to the
     // enemy from off-stage while the one attacking ran on the spot and struck the air.
     swap_bytes(aa + kActorPlace, ab + kActorPlace, 2);
-    swap_bytes(kMystics + 4 * place, kMystics + 4 * kReserve, 4);  // which loaded Mystic (units 10 and up) the place calls: it goes with its owner
-    swap_bytes(kList + 4 * place, kList + 4 * kReserve, 4);
-    swap_bytes(kListCopy + 4 * place, kListCopy + 4 * kReserve, 4);  // the battle's own copy of the list
-    if (PS2_RAM[kOrder + place] == static_cast<std::uint8_t>(rd(kList + 4 * kReserve)) && PS2_RAM[kOrder + 3] == static_cast<std::uint8_t>(rd(kList + 4 * place)))
-        std::swap(PS2_RAM[kOrder + place], PS2_RAM[kOrder + 3]);  // the party order follows, so the field and the next battle keep the switch
+    swap_bytes(kMystics + 4 * place, kMystics + 4 * r.place, 4);  // which loaded Mystic (units 10 and up) the place calls: it goes with its owner
+    swap_bytes(kList + 4 * place, kList + 4 * r.place, 4);
+    if (which == 0) swap_bytes(kListCopy + 4 * place, kListCopy + 4 * r.place, 4);  // the battle's own copy of the list (four words)
+    else wr(kListCopy + 4 * place, rd(kList + 4 * place));
+    if (PS2_RAM[kOrder + place] == static_cast<std::uint8_t>(rd(kList + 4 * r.place)) && PS2_RAM[kOrder + r.place] == static_cast<std::uint8_t>(rd(kList + 4 * place)))
+        std::swap(PS2_RAM[kOrder + place], PS2_RAM[kOrder + r.place]);  // the party order follows, so the field and the next battle keep the switch
     std::memcpy(PS2_RAM + ab + 0x20, PS2_RAM + aa + 0x20, 0x10);  // the member coming in stands where the one going out stood
     std::memcpy(PS2_RAM + ab + 0x80, PS2_RAM + aa + 0x80, 0x10);
-    hide_reserve();
+    hide_reserve(r);
     if (rd(kReadAheadPlace) == place) call_ee_later(kForgetReadAhead, kGp, 0);
-    std::fprintf(stderr, "[party] place %u: unit %u <-> reserve, list %d/%d at frame %llu\n", place, place, static_cast<std::int32_t>(rd(kList + 4 * place)),
-                 static_cast<std::int32_t>(rd(kList + 4 * kReserve)), static_cast<unsigned long long>(g_frames));
+    std::fprintf(stderr, "[party] place %u: unit %u <-> reserve %d, list %d/%d at frame %llu\n", place, place, which + 1, static_cast<std::int32_t>(rd(kList + 4 * place)),
+                 static_cast<std::int32_t>(rd(kList + 4 * r.place)), static_cast<unsigned long long>(g_frames));
     return true;
 }
 
-// PS2_PARTY_SWAP=frame:place (test hook): asked for at that frame, made at the next round's party menu
+// PS2_PARTY_SWAP=frame:place[:reserve 0/1] (test hook): asked for at that frame, made at the next round's party menu
 void test_swap() {
     static const char *spec = std::getenv("PS2_PARTY_SWAP");
     static bool done = false;
     if (!spec || done) return;
     static const std::uint64_t frame = std::strtoull(spec, nullptr, 10);
     static const char *colon = std::strchr(spec, ':');
-    if (g_frames >= frame && colon && swap_battle_place(static_cast<std::uint32_t>(std::atoi(colon + 1)))) done = true;
+    static const char *second = colon ? std::strchr(colon + 1, ':') : nullptr;
+    if (g_frames >= frame && colon && swap_battle_place(static_cast<std::uint32_t>(std::atoi(colon + 1)), second ? std::atoi(second + 1) : 0)) done = true;
 }
 // The player's side (Settings > Gameplay > Party switching, the battle's Switch Party menu): the window thread asks, the EE thread does
 std::atomic<bool> g_enabled{std::getenv("PS2_PARTY_SWITCH") && std::atoi(std::getenv("PS2_PARTY_SWITCH")) == 1};  // (tests: PS2_PARTY_SWITCH=1)
-std::atomic<int> g_requested{-1};  // a place 0..2 to switch with the reserve at the next party menu; -1 none
+std::atomic<int> g_requested{-1};  // a place 0..2 to switch at the next party menu, +4 for the second reserve; -1 none
 // The setting writes the switch only outside a battle, so it takes effect from the next one. Off and never turned on: nothing written.
 void apply_setting() {
     if (in_battle()) return;
@@ -404,9 +427,10 @@ void apply_setting() {
 }
 // A request made during an action waits here for the next round's party menu (the swap uses no turn)
 void apply_request() {
-    const int place = g_requested.load(std::memory_order_relaxed);
-    if (place < 0 || !party_menu_up()) return;
-    if (swap_battle_place(static_cast<std::uint32_t>(place)) || !in_battle() || !rd(kSavedActor)) g_requested.store(-1, std::memory_order_relaxed);
+    const int asked = g_requested.load(std::memory_order_relaxed);
+    if (asked < 0 || !party_menu_up()) return;
+    const int which = asked >> 2;
+    if (swap_battle_place(static_cast<std::uint32_t>(asked & 3), which) || !in_battle() || !waits(kReserves[which])) g_requested.store(-1, std::memory_order_relaxed);
 }
 }  // namespace party_switch
 
@@ -1133,8 +1157,13 @@ void set_party_switch(bool on) {
     static const bool forced = std::getenv("PS2_PARTY_SWITCH") && std::atoi(std::getenv("PS2_PARTY_SWITCH")) == 1;  // tests
     party_switch::g_enabled.store(on || forced, std::memory_order_relaxed);
 }
-void request_party_switch(int place) { party_switch::g_requested.store(place >= 0 && place <= 2 ? place : -1, std::memory_order_relaxed); }
-int party_switch_requested() { return party_switch::g_requested.load(std::memory_order_relaxed); }
+void request_party_switch(int place, int reserve) {
+    party_switch::g_requested.store(place >= 0 && place <= 2 ? place + (reserve == 1 ? 4 : 0) : -1, std::memory_order_relaxed);
+}
+int party_switch_requested() {
+    const int asked = party_switch::g_requested.load(std::memory_order_relaxed);
+    return asked < 0 ? -1 : asked & 3;
+}
 
 PartySwitchView party_switch_view() {
     using namespace party_switch;
@@ -1143,10 +1172,10 @@ PartySwitchView party_switch_view() {
     v.battle = in_battle();
     v.input = v.battle && party_menu_up();  // a switch asked for now is made at once; later in the round it waits for the next one
     const std::uint32_t units = rd(kUnits) & 0x1FFFFFFu;
-    v.preloaded = v.on && v.battle && units && rd(kSavedActor) != 0 && static_cast<std::int32_t>(rd(kList + 4 * kReserve)) >= 0;
-    for (int i = 0; i < 4; ++i) {
+    for (int k = 0; k < 2; ++k) v.loaded[k] = v.on && v.battle && units && waits(kReserves[k]);
+    for (int i = 0; i < 5; ++i) {
         PartySwitchView::Member &m = v.members[i];
-        const std::int32_t c = static_cast<std::int32_t>(rd(kList + 4 * i));
+        const std::int32_t c = i < 4 || v.loaded[1] ? static_cast<std::int32_t>(rd(kList + 4 * i)) : -1;
         m.character = c;
         if (c < 0 || c > 15) continue;
         const std::uint32_t rec = 0x3FDCA8 + static_cast<std::uint32_t>(c) * 0x1D8 + 0x1AC;
@@ -1154,8 +1183,8 @@ PartySwitchView party_switch_view() {
         const std::uint32_t t = 0x3FB7B0 + static_cast<std::uint32_t>(c) * 0x48;  // the character's table (max HP/MP; HP/MP outside battle)
         const auto h = [&](std::uint32_t a) { return static_cast<int>(PS2_RAM[a] | PS2_RAM[a + 1] << 8); };
         m.hp_max = h(t + 0x20), m.hp = h(t + 0x22), m.mp_max = h(t + 0x24), m.mp = h(t + 0x26);
-        if (v.battle && units && (i < 3 || v.preloaded)) {  // in battle the unit has the live numbers
-            const std::uint32_t u = units + static_cast<std::uint32_t>(i) * kUnitSize;
+        if (v.battle && units && (i < 3 || v.loaded[i - 3])) {  // in battle the unit has the live numbers
+            const std::uint32_t u = units + (i < 3 ? static_cast<std::uint32_t>(i) : kReserves[i - 3].unit) * kUnitSize;
             m.hp = static_cast<int>(rd(u + 0x1460)), m.mp = static_cast<int>(rd(u + 0x1464));
         }
         m.ko = m.hp <= 0;

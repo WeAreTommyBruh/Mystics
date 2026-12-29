@@ -125,11 +125,11 @@ constexpr Command kPlayerCommands[] = {Command::resume, Command::display_setting
                                        Command::to_title,  // starts the program again: not on a phone (an app is not started that way)
 #endif
                                        Command::quit};
-constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::button_hints, Command::button_icons, Command::menu_size, Command::back};
+constexpr Command kDisplayCommands[] = {Command::resolution, Command::aspect, Command::display_mode, Command::vsync, Command::menu_size, Command::back};
 constexpr Command kGraphicsCommands[] = {Command::renderer, Command::anti_blur, Command::look, Command::fsr,
                                          Command::antialias, Command::smooth_motion, Command::real_time_lighting, Command::ambient_occlusion,
                                          Command::depth_of_field, Command::texture_filter, Command::sharp_2d, Command::hd_textures, Command::back};
-constexpr Command kGameplayCommands[] = {Command::camera_mode, Command::native_loading, Command::random_encounters, Command::always_escape, Command::skip_arts, Command::battle_speed, Command::party_switch,
+constexpr Command kGameplayCommands[] = {Command::native_loading, Command::random_encounters, Command::always_escape, Command::battle_speed, Command::party_switch,
                                          Command::exp_multiplier, Command::party_size, Command::solo_battles, Command::duo_battles, Command::lang_party, Command::rainbow_lang, Command::voices, Command::rename, Command::back};
 constexpr Command kUpdateCommands[] = {Command::update_channel, Command::check_update, Command::open_update_source, Command::back};
 constexpr int kVisibleRows = 11;  // lines of the keys page shown at once; the page scrolls
@@ -811,7 +811,7 @@ constexpr int kSectionUnits = 17, kDividerUnits = 7;  // the space a heading (di
 
 void Menu::draw_player(int window_width, int window_height, const Values &values, Picture &out) {
     const Theme &t = kPlayerTheme;
-    const char *title = "Settings - Dev build";
+    const char *title = "Settings";
     switch (page_) {
     case Page::display: title = "Display settings"; break;
     case Page::graphics: title = "Graphics"; break;

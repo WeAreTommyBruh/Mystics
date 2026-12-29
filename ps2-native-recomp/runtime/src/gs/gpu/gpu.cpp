@@ -5566,6 +5566,18 @@ void attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, const Vertex *c
 
 Mode g_current_mode = Mode::off;
 bool g_leave_out = false;
+// The last frame buffers the display read (DISPFB's and FRAME's FBP count alike). Leaving out covers only what is drawn into them: a
+// picture the game draws elsewhere (a still of the screen for a fade or a menu's background) may be drawn once and used for long.
+static std::uint32_t g_shown_buffers[3] = {~0u, ~0u, ~0u};
+void note_shown_buffer(std::uint32_t fbp) {
+    for (const std::uint32_t known : g_shown_buffers) if (known == fbp) return;
+    g_shown_buffers[2] = g_shown_buffers[1], g_shown_buffers[1] = g_shown_buffers[0], g_shown_buffers[0] = fbp;
+}
+static bool left_out(const State &st) {
+    const std::uint64_t attr = (st.prmodecont & 1u) ? st.prim : st.prmode;
+    const std::uint32_t fbp = static_cast<std::uint32_t>(st.ctx[(attr >> 9) & 1u].frame) & 0x1FFu;
+    return fbp == g_shown_buffers[0] || fbp == g_shown_buffers[1] || fbp == g_shown_buffers[2];
+}
 
 #ifdef _WIN32
 extern "C" unsigned long __stdcall GetModuleFileNameW(void *module, wchar_t *name, unsigned long size);
@@ -6180,7 +6192,7 @@ Place shown(std::uint32_t fbp, float unit_x, float unit_y) {
 
 void draw(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
-    if (g_leave_out) [[unlikely]] return;
+    if (g_leave_out && left_out(st)) [[unlikely]] return;
     std::uint64_t attr = st.prim;
     if (!(st.prmodecont & 1u)) attr = (st.prim & 7u) | (st.prmode & ~7ull);
     const std::uint32_t prim = static_cast<std::uint32_t>(st.prim) & 7u;
@@ -6688,7 +6700,7 @@ void draw(const State &st, const Vertex *v, int count) {
 // per-triangle draw() whenever mipmaps, textures the GS drew itself (with upscaling, filtering or effects), the centred 1:1 copies, fb/z texture
 // overlap, a shared fb/z page, or live/trace modes are active so output is bit-for-bit identical (tests/draw_strip.cpp).
 void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_mask) {
-    if (g_leave_out) [[unlikely]] {
+    if (g_leave_out && left_out(st)) [[unlikely]] {
         if (g_image.active && !g_image.pending.empty()) flush_image();
         return;
     }

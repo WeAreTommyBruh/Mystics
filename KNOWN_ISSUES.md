@@ -59,10 +59,10 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Third person camera (dev build only, GAME_PATCHES.md G14): checked on the field in a hidden Linux window, with F7, L1 + R3, the right
   stick and the mouse. Not checked indoors, while talking, in menus, or in a visible window. Black areas show where a map ends, as the game
   has nothing there.
-- TAA (dev build only, GAME_PATCHES.md W10): the picture gets slightly softer, and it cost about 7 points of graphics card load on
+- TAA (GAME_PATCHES.md W10): the picture gets slightly softer, and it cost about 7 points of graphics card load on
   the RX 5600 XT (72 % to 79 % at 60 fps). It needs the GPU renderer. With Smooth motion it ran without errors at a simulated 120 Hz, but
   those pictures were not looked at. Changing the resolution while it is on was not checked.
-- Native loading (dev build only, GAME_PATCHES.md R1): two runs with the same input are no longer exactly alike, because the game waits for
+- Native loading (GAME_PATCHES.md R1): two runs with the same input are no longer exactly alike, because the game waits for
   this computer's disc. Turn it off for repeatable tests. A slow or sleeping drive, and Japanese voices or mods together with it, were not checked.
 - `ps2padtest` (tests/): 1 of 88 checks fails, "quick menu open: the game gets no button". Not looked into yet.
 - Android (dev build only): tested on one phone (Snapdragon 888), it reaches the intro but is far below 60 fps (about 7 fps in the
@@ -103,7 +103,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   at every picture, and after a few seconds the speed-up fell to 1x on a
   60 Hz screen (measured 2026-12-09: title and menus 60 -> 240 frames a second, the Avalon battle 60 -> about 80, the Hunter's Wood
   field about 135 either way, which is this PC's limit there). R3 is held back from
-  the game in the standalone game (Legaia 2 does not appear to use it).
+  the game in the standalone game (Legaia 2 does not appear to use it). Since 2026-12-29 a graphics chip that falls behind draws only the
+  last two frames before each picture shown (window.cpp Thinner; `PS2_SPEEDUP_THIN=0` turns it off): a Gather Crab battle at 1080p with
+  TAA on the RX 5600 XT went from 51 frames a second at worst (95 typical in an attack) to 173 (185 to 235). Then 30 to 60 pictures a second are shown.
 - Widescreen UI (GAME_PATCHES W4) is a rule about how the game draws 2D, checked on the dialogue, menus, field HUD and save list.
   The battle's command, Arts list and Select Enemy screens were checked headless (2026-11-29); a screen that draws its 2D another way
   could still look off.

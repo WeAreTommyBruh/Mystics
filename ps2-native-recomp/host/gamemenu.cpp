@@ -502,7 +502,7 @@ void Menu::open(Page first) {
     key_note_.clear();
     stack_.assign(1, Place{first, 0, 0});
     refresh();
-    if (first == Page::party)  // the hand on the first member that can go out (the reserve's line only shows who comes in)
+    if (first == Page::party)  // the hand on the first member that can go out (or on the first reserve, where there are two to pick from)
         for (int i = 0; i < static_cast<int>(shown_.size()); ++i)
             if (shown_[static_cast<std::size_t>(i)].kind == Row::action && shown_[static_cast<std::size_t>(i)].enabled) {
                 place().selected = i;

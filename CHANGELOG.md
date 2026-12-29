@@ -3,23 +3,18 @@
 What changed in Mystics, newest first. Downloads and full notes for each release are on the
 [releases page](https://github.com/WeAreTommyBruh/Mystics/releases).
 
-## Unreleased (Devbuild)
-
-In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbuild) for how to get it.
+## v0.2.0 (2026-12-29)
 
 ### New
-- **Third person camera.** An over-the-shoulder view while you walk around. Settings → System → Camera, F7, or L1 + R3. Look with the right
-  stick, the mouse or I J K L. It stops at walls, and battles keep the game's own camera. Off by default.
 - **TAA.** Settings → Graphics → Anti-aliasing now also has TAA, alone or with FXAA and SSAA. It steadies edges and thin lines that
   shimmer. Menus and text stay sharp. Needs a GPU renderer. Off by default.
 - **Native loading.** The game loads at your PC's speed instead of the PS2 disc drive's. Settings → System → Native loading. On by default.
 - **Mods page.** Settings → Mods turns mods on and off and shows what each one changes. Mods can now replace game files, say which other mods
   they need or clash with, and set gameplay options. See the [modding guide](docs/MODDING.md).
 - **Party switching.** Settings → System → Party switching adds a Switch Party button (L2) to the battle menu with TACTICS, BATTLE, RUN and
-  AUTO. Off by default.
+  AUTO. Pick which of your two reserve members comes in, then who goes out. It uses no turn. Off by default.
+- **Party size.** Fight with 3, 2 or 1 member. The others sit out but stay in your party.
 - **Battle Speed.** Battles at 1x, 2x or 3x. Choosing commands stays at 1x.
-- **Skip Arts.** Press L3 (X on the keyboard) once to skip the Art being played or a story scene. Hold it to keep skipping, press again to
-  stop. Off by default.
 - **Update button.** The title screen's update button now uses the game's own letters and Triangle icon.
 
 ### Faster
@@ -34,6 +29,7 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   | Changing area | 86 | 24 |
 
 ### Fixed
+- 4x speed-up falling to 1x and back in busy battles. The graphics card was drawing frames the screen never shows.
 - The settings menu's sounds are now the game's own for moving, choosing and going back. Moving the mouse quickly over the rows no longer
   makes them glitch.
 - Renderer = OpenGL crashed at the start on Linux desktops with Wayland, and used the slower graphics chip on PCs with two.
@@ -46,8 +42,7 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - ps2-native-recomp updated to v0.1.0. Its license changed from MIT to GPL-3.0-or-later.
 
 ### Not tested yet
-- The third person camera indoors, while talking and in menus.
-- These features on Windows and Android.
+- These features on Windows.
 
 ## v0.1.9 (2026-12-16)
 

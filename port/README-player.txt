@@ -47,13 +47,8 @@ Settings (SETTINGS on the title screen, or Settings at the bottom of the game's 
   UI filtering    Soft, Sharp, Sharpest or Bilinear. Bilinear smooths eligible 2D art
                   on the GPU compute renderer. Applies at the next start.
   Volume
-  Camera          Game, or Third person: an over-the-shoulder view on the field. F7, or L1 + R3
-                  on a controller, switches it too. Look with the right stick, the mouse or
-                  I J K L.
   Native loading  On (default): loads at your PC's speed instead of the PS2 disc drive's
   Battle Speed    1x, 2x or 3x. Choosing commands stays at 1x.
-  Skip Arts       On: press L3 (X on the keyboard) to skip an Art or a story scene, hold it
-                  to keep skipping
   Party switching On: a Switch Party button (L2) in battle
   Mods            turn mods in userdata/mods/ on or off, from the next start
 

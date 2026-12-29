@@ -53,8 +53,6 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 
 Open the settings from **SETTINGS** on the title screen, or from **Settings** at the bottom of the game's own CONFIG page. While walking around the field, **F1** (or Select + Start on a controller) opens **Debug & cheats**, which has a Settings row too. Everything is saved between launches. **Esc** closes the game.
 
-*(dev build only)* means the feature is not in a release yet. See [Devbuild](#devbuild) to get it.
-
 ### Gameplay
 
 | Setting | What it does |
@@ -62,34 +60,22 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 | Random encounters | Turn random battles off. Story battles still happen. |
 | Always escape | Running away from a battle always works (when the battle allows it). |
 | EXP multiplier | Earn 0x to 10x the normal battle EXP. |
-| Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. *(dev build only)* |
-| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
+| Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. |
+| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
-| Camera | **Game**, or **Third person**: an over-the-shoulder view on the field (see below). *(dev build only)* |
-| Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. *(dev build only)* |
-| Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. *(dev build only)* |
-| Skip Arts | Press L3 (X on the keyboard) to skip an Art or a story scene. Hold to keep skipping. *(dev build only)* |
-| Party switching | A Switch Party button (L2) in battle. *(dev build only)* |
+| Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. |
+| Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. |
+| Party switching | A Switch Party button (L2) in battle: swap in either reserve member. |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |
-
-#### Third person camera *(dev build only)*
-
-Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The same buttons turn it off again.
-
-- Look around with the right stick, the mouse, or I J K L.
-- The camera moves closer when a wall is behind you.
-- It works while you walk around. Battles keep the game's own camera.
-- You can see black areas where a map ends, because the game never built anything there.
 
 ### Display and graphics
 
 | Setting | What it does |
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
-| Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA *(dev build only)* gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
+| Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
@@ -111,7 +97,7 @@ When a newer version is out, the title screen shows **New update available** and
 keyboard). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
 source and build again with your disc.
 
-The title screen shows the version you are running in its top left corner: the release (for example `v0.1.9`), or `dev` and the
+The title screen shows the version you are running in its top left corner: the release (for example `v0.2.0`), or `dev` and the
 commit for a build between releases.
 
 What changed in each version is in the [changelog](CHANGELOG.md).
@@ -123,10 +109,7 @@ The Devbuild is the newest source, from the `dev-build` branch. It gets new feat
 
 **Only in the Devbuild for now:**
 
-- Third person camera, TAA and Native loading
-- Battle Speed, Skip Arts, Party switching and Party size
-- The Mods page, and mods that replace game files
-- Xbox button icons
+- Third person camera, Skip Arts and Xbox button icons
 - RetroAchievements and the Android version
 
 **To get it:**
@@ -148,20 +131,6 @@ git pull
 looks wrong, turn off the newest settings first, then [report it](https://github.com/WeAreTommyBruh/Mystics/issues) with a screenshot and
 the version from the title screen. More in [known issues](KNOWN_ISSUES.md).
 
-## Achievements (Dev-Build Only)
-
-RetroAchievements works in softcore mode (Linux build; save states, cheats and speed-up stay usable). To sign in, make
-`userdata/retroachievements.ini` with your account:
-
-```
-username = your_name
-password = your_password
-```
-
-After the first sign-in the password is replaced by a sign-in token in that file. Unlocks show as notes over the game. Without
-the file nothing is sent. The game must be started from the ISO file. As on RetroAchievements anywhere, an achievement whose goal a
-loaded save already meets does not unlock until it happens again.
-
 ## Saves
 
 The memory card in slot 1 is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Slot 2 has its own card,
@@ -181,17 +150,6 @@ being written (`Saving to: ...`, then `Saved to: ...`). Layout, checksum and fie
 ```sh
 python3 port/map-textures.py "PCSX2 pack folder" "PCSX2 dumps folder" "native dump/textures_index.tsv" converted-pack
 ```
-
-## Android *(experimental, dev build only)*
-
-There is an early Android version. It reaches the intro on a Snapdragon 888 phone but runs well below 60 fps.
-To build it you need Linux, the Android SDK and NDK, and JDK 17:
-
-```bash
-ANDROID_HOME=~/Android/Sdk JAVA_HOME=/path/to/jdk-17 port/android/build-apk.sh
-```
-
-Install `Mystics-arm64.apk`, open it and tap **Choose disc image** to pick your `.iso`. Like the PC build, don't share the APK.
 
 ## Questions
 

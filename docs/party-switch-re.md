@@ -164,7 +164,8 @@ input be skipped.
   the hang, and compare with an unswitched KO.
 * Battle Speed 3x together with a switch: not run. Scripted/story battles: not run (a script that writes its own list puts -1 in
   the 4th word, so nothing is preloaded and `swap_battle_place` refuses: by design, but untested).
-* Only the first reserve (order byte 3) can be switched in; the second reserve needs a second spare slot, which setup does not have.
+* Only the first reserve (order byte 3) can be switched in; the second reserve needs a second spare slot, which setup does not have
+  (solved in step 6).
 * No Settings row, menu or button yet. `0x10024` must be written by the host (e.g. `gameplay_flags` +0x10) once a setting exists.
 
 ## Step 3 (2026-12-20): the "hang after a boss win", and the open checks
@@ -266,3 +267,20 @@ once from the player's side, and the "Switch next turn" text is gone. The box is
 * PASS. Mystics: unit 13 is loaded (Arrode, model 210); Sharon in place 0 calls Arrode; Kazan switched out of place 2 and into place 0
   calls Deva; Lang's Galea unchanged. With the switch off, main memory at the first party menu is byte-identical to the build before.
 * NOT VERIFIED. L2 on a real controller and a mouse click.
+
+## Step 6 (2026-12-29): the second reserve
+
+There are 20 units: 0 to 3 party, 4 to 9 enemies, 10 to 19 Mystics. Setup fills at most four enemy places (the list at `0x3147C8`), so unit 9
+is free, and it has a stat block (ten blocks). The fifth party place is loaded there: setup's party loop covers five words of the list (the
+host writes the fifth at `0x314818` from the order's fifth byte, -1 when the fourth word is not the order's, as in a script's list), and at
+that one call of the loader `0x125440` the unit number is 9 and the party count stays 4 (toggles at `0x125534`, `0x12553C`, `0x125558`,
+the last two conditional on the count `0x49F084` being 4). The stat block routine `0x290F48` takes units above 3 for enemies; while gp-0xE80
+(the place being loaded) is 4 it looks unit 9 up in the party list (`0x290FC0`, `0x290FD0`). Without that Ayne had level 1 and 1 HP. Ayne has no
+Mystic in `0x26B6C4`. The hidden unit's actor and flags are kept at `0x10030`/`0x10034`. A sixth enemy called in during a battle would take
+unit 9; the switch then refuses that reserve (its actor word is no longer 0).
+
+Unit `+0x12CC` changes during a battle (4 at load, 2 seen after a Mystic): it does not say whether a unit is a party member.
+
+**Results (test fights from the Demiurge Tower save):** Ayne in through the menu with LV 53, HP 2791/3405; an 11-hit chain ending in Full Impact;
+both reserves in at once, battle won, EXP to Ayne; out and back in across two rounds; loaded without trouble against Avalon, Bubba, Stiel, four
+Gather Crabs and four Avalons. NOT VERIFIED: a battle that calls in more enemies, story battles that start with the switch on.
