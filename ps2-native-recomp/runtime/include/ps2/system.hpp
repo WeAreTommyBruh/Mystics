@@ -152,7 +152,8 @@ void write_ee_now(std::uint32_t address, const void *bytes, std::size_t size);
 // as an interrupt handler is: the game's own code does a change for the host (the debug page gives an item with the game's routine).
 void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1 = 0);
 // The same with all eight argument registers (a0-a3, t0-t3): a game routine that takes more than two (Legaia 2's sound effects).
-void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args);
+// `newest_only` drops a call of the same routine still waiting (a menu sound the game had no time for yet).
+void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args, bool newest_only = false);
 // Writes bytes into EE RAM at every vertical blank from now on (a loaded state gets them back at once): text of the host's that a code
 // toggle points the game at, and the toggle's switch.
 void keep_ee(std::uint32_t address, std::vector<std::uint8_t> bytes);
@@ -224,6 +225,9 @@ struct WindowTarget {
 
 // Lets the WebGPU renderer present straight to a window or canvas instead of handing frames back.
 bool attach_window(const WindowTarget &target);
+// The connection to the desktop the window was made on (X11's Display or Wayland's wl_display), told before init_graphics: OpenGL must
+// start on that same one, or it cannot draw to the window.
+void set_window_display(WindowTarget::Kind kind, void *display);
 // the window is going away (Android: the app goes to the background); attach_window again when there is a new one
 void detach_window();
 void resize_window(std::uint32_t width, std::uint32_t height);
@@ -239,6 +243,9 @@ void run_vu_thread();
 double vu_thread_idle_ms();
 std::uint64_t vu1_interpreted_calls();
 void post_present();
+// Skip Arts: the frames from here on are not drawn (true), or are again. The game's code, uploads and state go on as always; only with the
+// drawing thread (start_render_thread).
+void post_leave_out(bool on);
 void post_keep_depth();  // speed-up, a frame not shown: its depth is kept for the depth effects of the next picture shown
 std::uint32_t picture_frame();  // the emulation frame of the picture render_pending is presenting now
 enum class Rendered { idle, presented, busy };

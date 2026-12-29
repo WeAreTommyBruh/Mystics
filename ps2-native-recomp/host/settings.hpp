@@ -81,7 +81,7 @@ struct Settings {
     bool always_escape = false;
     int battle_speed = 1;       // Gameplay > Battle Speed: 1x, 2x or 3x during battles, 1x while the game waits for a command (window.cpp update_skip)
     bool party_switch = false;  // Gameplay > Party switching: a Switch Party button in battle (window.cpp party_button; docs/party-switch-re.md)
-    bool skip_arts = false;     // Gameplay > Skip Arts: hold L3 / Tab in battle and story scenes to fast-forward them (window.cpp skip_scene)
+    bool skip_arts = false;     // Gameplay > Skip Arts: press L3 / X to skip a fighter's turn or a story scene (window.cpp update_skip)
     bool rainbow_lang = false;  // Gameplay > Rainbow Lang (standalone.ini rainbow_palettes, ps2::set_rainbow)
     int exp_multiplier_tenths = 10;  // 0 to 100: each character's EXP from a battle
     int party_size = 3;              // Gameplay > Party size: 1 to 3 members in a battle (ps2::set_party_size, GAME_PATCHES G13)
@@ -90,7 +90,7 @@ struct Settings {
     bool ambient_occlusion = false;    // Graphics > Ambient occlusion (ps2::video_effects bit 0)
     bool depth_of_field = false;       // Graphics > Depth of field (bit 1)
     bool real_time_lighting = false;  // Graphics > Real-time lighting (bit 2)
-    bool taa = false;                  // Graphics > Temporal AA (bit 3, runtime/src/gs/gpu/taa.inc)
+    bool taa = false;                  // Graphics > Anti-aliasing: TAA (bit 3, runtime/src/gs/gpu/taa.inc)
     bool third_person = false;         // Gameplay > Camera: Third person instead of the game's (window.cpp third_person)
     bool native_loading = true;        // Gameplay > Native loading: disc reads at this computer's speed (ps2/disc.hpp)
     bool smooth_motion = false;        // Graphics > Smooth motion: in-between pictures on a 120 Hz+ screen (frame_interp.inc)

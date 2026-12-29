@@ -5565,6 +5565,7 @@ void attrs(std::uint32_t *rec, int n, const Vertex &v, bool fst, const Vertex *c
 }
 
 Mode g_current_mode = Mode::off;
+bool g_leave_out = false;
 
 #ifdef _WIN32
 extern "C" unsigned long __stdcall GetModuleFileNameW(void *module, wchar_t *name, unsigned long size);
@@ -5594,6 +5595,35 @@ static std::string find_dxc() {
 
 static const char *g_dx12_compiler = nullptr;  // "DXC" or "FXC" once Direct3D 12 is open
 
+static SurfaceTarget::Kind g_display_kind = SurfaceTarget::X11;
+static void *g_display = nullptr;
+void set_window_display(SurfaceTarget::Kind kind, void *display) { g_display_kind = kind, g_display = display; }
+
+#if defined(__linux__) && !defined(__ANDROID__)
+// OpenGL cannot be asked for a card: Mesa takes the one the desktop runs on, often the processor's own. With more than one, DRI_PRIME names
+// the card with the most memory of its own (amdgpu tells it; others count as none), unless the player set DRI_PRIME.
+static void choose_gl_card() {
+    if (std::getenv("DRI_PRIME")) return;
+    std::error_code ec;
+    std::string best;
+    unsigned long long most = 0;
+    int cards = 0;
+    for (const auto &entry : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind("card", 0) != 0 || name.find('-') != std::string::npos) continue;  // (card1-DP-1 is a connector)
+        ++cards;
+        unsigned long long bytes = 0;
+        std::ifstream(entry.path() / "device/mem_info_vram_total") >> bytes;
+        const std::string slot = std::filesystem::canonical(entry.path() / "device", ec).filename().string();  // 0000:12:00.0
+        if (bytes > most && slot.size() == 12) most = bytes, best = slot;
+    }
+    if (cards < 2 || best.empty()) return;
+    for (char &c : best)
+        if (c == ':' || c == '.') c = '_';
+    os::set_env("DRI_PRIME", "pci-" + best);
+}
+#endif
+
 // One try at starting a graphics API: an instance, an adapter and a device. On failure everything made is released again and false comes
 // back, so the next API can be tried. A software adapter (Direct3D's WARP) is only taken when software_ok: a real graphics chip on
 // another API is better.
@@ -5612,6 +5642,18 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     } else {
         extras.dx12ShaderCompiler = WGPUDx12Compiler_Fxc;
     }
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (backends == WGPUInstanceBackend_GL) {
+        choose_gl_card();
+        if (g_display && g_display_kind == SurfaceTarget::X11) {
+            extras.displayHandle.type = WGPUNativeDisplayHandleType_Xlib;
+            extras.displayHandle.data.xlib.display = g_display;
+        } else if (g_display && g_display_kind == SurfaceTarget::Wayland) {
+            extras.displayHandle.type = WGPUNativeDisplayHandleType_Wayland;
+            extras.displayHandle.data.wayland.display = g_display;
+        }
+    }
+#endif
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &extras.chain;
     g_instance = wgpuCreateInstance(&id);
@@ -6138,6 +6180,7 @@ Place shown(std::uint32_t fbp, float unit_x, float unit_y) {
 
 void draw(const State &st, const Vertex *v, int count) {
     if (g_image.active && !g_image.pending.empty()) flush_image();
+    if (g_leave_out) [[unlikely]] return;
     std::uint64_t attr = st.prim;
     if (!(st.prmodecont & 1u)) attr = (st.prim & 7u) | (st.prmode & ~7ull);
     const std::uint32_t prim = static_cast<std::uint32_t>(st.prim) & 7u;
@@ -6645,6 +6688,10 @@ void draw(const State &st, const Vertex *v, int count) {
 // per-triangle draw() whenever mipmaps, textures the GS drew itself (with upscaling, filtering or effects), the centred 1:1 copies, fb/z texture
 // overlap, a shared fb/z page, or live/trace modes are active so output is bit-for-bit identical (tests/draw_strip.cpp).
 void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_mask) {
+    if (g_leave_out) [[unlikely]] {
+        if (g_image.active && !g_image.pending.empty()) flush_image();
+        return;
+    }
     if (verts < 3 || !draw_mask) return;
     const auto fallback = [&](int start) {
         for (int i = start; i <= verts - 3; ++i)

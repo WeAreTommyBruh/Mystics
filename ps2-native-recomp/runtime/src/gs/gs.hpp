@@ -162,6 +162,7 @@ bool display(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uin
 // Frame for hosts that draw it themselves, with interlaced fields blended like present(); may lag a frame.
 bool copy_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 bool copy_frame(const DisplayRegs &regs, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
+void set_window_display(int kind, void *display);  // before init (ps2/system.hpp)
 bool attach_window(int kind, void *display, std::uint64_t window, void *surface, const char *selector, std::uint32_t width, std::uint32_t height);
 void detach_window();
 void resize_window(std::uint32_t width, std::uint32_t height);
@@ -171,6 +172,7 @@ void keep_depth();  // a frame the screen does not get (speed-up): its depth is 
 void start_thread();
 void flush_and_wait();
 void post_present();
+void post_leave_out(bool on);  // from here on the shapes are not drawn (Skip Arts: frames nobody sees), or are again
 void post_keep_depth();  // speed-up, a frame not shown: the drawing thread keeps its depth (keep_depth)
 std::uint32_t present_frame();  // the emulation frame the picture that is being presented belongs to (drawing thread)
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms);

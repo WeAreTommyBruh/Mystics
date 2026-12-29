@@ -533,6 +533,17 @@ bool battle_action() {
     return (state == kFieldBattle || state == kFieldBattle + 1) && read32(0x4A3C98) == 0;
 }
 
+int skip_part() {
+    if (!scene_playing()) return 0;
+    const std::uint32_t state = read32(kFieldState);
+    if (state != kFieldBattle && state != kFieldBattle + 1) return 1;
+    // The battle's step: 2 to 9 commands are chosen, 10 and 11 one fighter's turn, 12 it is over (then 10 for the next), 14 won
+    const std::uint32_t step = read32(0x4A4388);
+    if (step == 10 || step == 11) return 2;
+    if (step == 12) return 3;
+    return battle_action() ? 4 + static_cast<int>(step & 0xFFFF) : 0;
+}
+
 bool scene_playing() {
     if (!game_loaded()) return false;
     const std::uint32_t title = read32(kTitleState);

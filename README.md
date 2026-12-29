@@ -68,7 +68,7 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 | Camera | **Game**, or **Third person**: an over-the-shoulder view on the field (see below). *(dev build only)* |
 | Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. *(dev build only)* |
 | Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. *(dev build only)* |
-| Skip Arts | Hold L3 (X on the keyboard) to rush through Arts and story scenes. *(dev build only)* |
+| Skip Arts | Press L3 (X on the keyboard) to skip an Art or a story scene. Hold to keep skipping. *(dev build only)* |
 | Party switching | A Switch Party button (L2) in battle. *(dev build only)* |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
@@ -89,7 +89,7 @@ Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The 
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Temporal AA | Steadier edges and less shimmer while menus and text stay sharp. Slightly softer picture. Needs a GPU renderer. *(dev build only)* |
+| Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA *(dev build only)* gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
@@ -123,7 +123,7 @@ The Devbuild is the newest source, from the `dev-build` branch. It gets new feat
 
 **Only in the Devbuild for now:**
 
-- Third person camera, Temporal AA and Native loading
+- Third person camera, TAA and Native loading
 - Battle Speed, Skip Arts, Party switching and Party size
 - The Mods page, and mods that replace game files
 - Xbox button icons

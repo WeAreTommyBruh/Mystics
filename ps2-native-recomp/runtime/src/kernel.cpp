@@ -1616,8 +1616,9 @@ namespace ps2 {
 void call_ee_later(std::uint32_t address, std::uint32_t gp, std::uint32_t a0, std::uint32_t a1) {
     call_ee_later(address, gp, std::array<std::uint32_t, 8>{a0, a1, 0, 0, 0, 0, 0, 0});
 }
-void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args) {
+void call_ee_later(std::uint32_t address, std::uint32_t gp, const std::array<std::uint32_t, 8> &args, bool newest_only) {
     std::lock_guard<std::mutex> hold(kernel::g_host_calls_lock);
+    if (newest_only) std::erase_if(kernel::g_host_calls, [&](const kernel::HostCall &h) { return h.address == address; });
     kernel::HostCall call{address, gp, {}};
     for (int i = 0; i < 8; ++i) call.args[i] = args[static_cast<std::size_t>(i)];
     kernel::g_host_calls.push_back(call);

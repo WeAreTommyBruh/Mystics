@@ -18,7 +18,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 ## Limitations inherited from PS2-Native-Recomp
 - Since v0.1.0 the framework also has a faster renderer made from PCSX2's (`PS2_GS=pcsx2`). In the Avalon battle at 4x it ran at about 189 to
   208 fps against 148 to 159. Mystics keeps the older one, because the widescreen UI, ambient occlusion, lighting, the title's SETTINGS row,
-  the Switch Party box, Smooth motion and Temporal AA are only in that one.
+  the Switch Party box, Smooth motion and TAA are only in that one.
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
   Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before
   these changes the graphics chip was the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them
@@ -59,7 +59,7 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Third person camera (dev build only, GAME_PATCHES.md G14): checked on the field in a hidden Linux window, with F7, L1 + R3, the right
   stick and the mouse. Not checked indoors, while talking, in menus, or in a visible window. Black areas show where a map ends, as the game
   has nothing there.
-- Temporal AA (dev build only, GAME_PATCHES.md W10): the picture gets slightly softer, and it cost about 7 points of graphics card load on
+- TAA (dev build only, GAME_PATCHES.md W10): the picture gets slightly softer, and it cost about 7 points of graphics card load on
   the RX 5600 XT (72 % to 79 % at 60 fps). It needs the GPU renderer. With Smooth motion it ran without errors at a simulated 120 Hz, but
   those pictures were not looked at. Changing the resolution while it is on was not checked.
 - Native loading (dev build only, GAME_PATCHES.md R1): two runs with the same input are no longer exactly alike, because the game waits for
@@ -70,8 +70,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   the attract demo's programs missing from every build (recorded since 2026-12-12).
 - The Windows build is tested under Wine only (cross-compiled on Linux with `build.sh --windows`), not on a real Windows PC yet.
   Players have run `build-windows.bat` on Windows, but its new tool download (no winget) has not been run there yet.
-- Renderer = OpenGL uses wgpu's GL backend, which takes the system's default GL device: on this PC the Vega iGPU, not the
-  RX 5600 XT that Vulkan picks (DRI_PRIME=1 did not change it). Vulkan is the better choice where both work.
+- Renderer = OpenGL (wgpu's GL backend) always waits for the screen's refresh. It was tested on Linux with AMD cards in a hidden window only,
+  not on Windows. With two graphics chips it takes the AMD card with the most memory; DRI_PRIME set by the player wins. Vulkan is the better
+  choice where both work.
 - Debug and cheats (GAME_PATCHES.md G11) was tested headless only (2026-12-09).
   - A teleport keeps the story's flags, so an area can show people and events of the chapter you are in, and a key event of another
     chapter can be missing or play out of turn. A save made after a teleport keeps that. Save to another slot first.

@@ -652,8 +652,10 @@ void frame(PadSample &pad, unsigned &apply) {
         if (row != after && !g_grace) selected = false;  // the game moved its cursor on its own
         else if (pressed & (kUp | kCircle)) {
             selected = false;
-            if (pressed & kUp) g_kept |= kUp;  // the game's cursor is on the row above already
-            play_menu_sound(2);
+            if (pressed & kUp) {  // the game's cursor is on the row above already
+                g_kept |= kUp;
+                play_menu_sound(0);
+            }
         } else if (pressed & kDown)
             selected = false;  // the game takes it: its cursor goes on to its next row
         else if (pressed & (kCross | kStart))
@@ -663,7 +665,7 @@ void frame(PadSample &pad, unsigned &apply) {
     } else if (up && row == after && (pressed & kDown)) {
         selected = true;
         g_kept |= kDown;
-        play_menu_sound(2);
+        play_menu_sound(0);
     } else if (up && row == after + 1 && (pressed & kUp)) {
         selected = true;  // the game moves its cursor up to the given row (with its own sound), the extra row is shown chosen
         g_grace = 20;
@@ -1293,7 +1295,7 @@ bool play_menu_sound(int effect) {
     if (!sound.on) return false;
     std::array<std::uint32_t, 8> args = sound.args;
     args[static_cast<std::size_t>(sound.effect_arg)] = static_cast<std::uint32_t>(effect);
-    call_ee_later(sound.routine, sound.gp, args);
+    call_ee_later(sound.routine, sound.gp, args, true);
     return true;
 }
 
@@ -2076,6 +2078,7 @@ void read_switches() {
     iop::sio2::read_switches();                                        // PS2_MULTITAP
 }
 void init_graphics() { gs::init(); }
+void set_window_display(WindowTarget::Kind kind, void *display) { gs::set_window_display(static_cast<int>(kind), display); }
 void start_render_thread() { gs::start_thread(); }
 void start_vu_thread() { gs::queue::vu().start(32u << 20); }
 
@@ -2155,6 +2158,7 @@ void run_vu_thread() {
 }
 void post_present() { gs::post_present(); }
 void post_keep_depth() { gs::post_keep_depth(); }
+void post_leave_out(bool on) { gs::post_leave_out(on); }
 std::uint32_t picture_frame() { return gs::present_frame(); }
 
 Rendered render_pending(bool surface, const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> &copy,

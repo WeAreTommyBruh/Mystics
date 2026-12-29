@@ -24,6 +24,8 @@ struct SurfaceTarget {
     std::uint32_t width, height;
 };
 
+void set_window_display(SurfaceTarget::Kind kind, void *display);  // before init: OpenGL starts on the window's own display
+extern bool g_leave_out;  // drawing thread only: shapes are left out, uploads and state are not (gs::post_leave_out)
 extern Mode g_current_mode;  // set by init(); read through mode() on every shape, so it is not a call
 inline Mode mode() { return g_current_mode; }
 bool init(Mode m, std::uint32_t scale = 0);  // scale 0: PS2_SCALE

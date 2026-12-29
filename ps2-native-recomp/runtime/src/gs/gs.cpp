@@ -3476,6 +3476,14 @@ static struct {
     std::uint32_t width = 0, height = 0;
 } g_window;
 
+void set_window_display(int kind, void *display) {
+#ifdef PS2_GPU
+    gpu::set_window_display(static_cast<gpu::SurfaceTarget::Kind>(kind), display);
+#else
+    (void)kind, (void)display;
+#endif
+}
+
 bool attach_window(int kind, void *display, std::uint64_t window, void *surface, const char *selector, std::uint32_t width, std::uint32_t height) {
     g_window = {true, kind, display, window, surface, selector, width, height};
     if (backend_on() && g_backend.load()->set_window(kind, display, window, surface, width, height) && backend()) return true;
@@ -3715,6 +3723,13 @@ void post_keep_depth() {
     queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 1, &regs, sizeof regs);
 }
 
+// In the order of the drawing, as the presents are: a present message with arg1 2 (leave the shapes out) or 3 (draw them again).
+void post_leave_out(bool on) {
+    if (!queue::active()) return;
+    const DisplayRegs regs = display_regs();
+    queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), on ? 2 : 3, &regs, sizeof regs);
+}
+
 static void serve_renderer(bool other);
 
 Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_present, double budget_ms) {
@@ -3772,6 +3787,12 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kPresent: {
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
+            if (h.arg1 >= 2) {  // post_leave_out
+#ifdef PS2_GPU
+                gpu::g_leave_out = h.arg1 == 2;
+#endif
+                break;
+            }
             if (h.arg1 == 1) {  // post_keep_depth
 #ifdef PS2_GPU
                 if (gpu_on()) present(regs, false);

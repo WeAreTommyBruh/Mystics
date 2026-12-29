@@ -134,12 +134,11 @@ Start: `./Legaia2` in the repo root (or `--dev` for the framework's quick menu, 
 | Renderer | Auto / Vulkan / OpenGL / Software (+ Direct3D 12 on Windows) | next start (`PS2_GPU_BACKEND` vulkan/gl/dx12; Software = `PS2_GS=cpu` + SDL renderer) | settings.ini |
 | Filtering | Crisp, Soft, Sharp — the output filter | live | settings.ini |
 | FSR upscaling | On / Off: FSR 1 (EASU + RCAS in blit.wgsl) in place of Filtering | live | settings.ini (`fsr`) |
-| Anti-aliasing | Off / FXAA (the look's smooth edges) / SSAA (raises the internal scale one step, up to 4x) / SSAA + FXAA | live | settings.ini (`filter`, `ssaa`) |
+| Anti-aliasing | Off, or any of FXAA (the look's smooth edges), TAA (GPU renderer only, GAME_PATCHES.md W10) and SSAA (raises the internal scale one step, up to 4x) | live | settings.ini (`filter`, `taa`, `ssaa`) |
 | Text and menus | Soft / Sharp / Sharpest / Bilinear (2D upscale filter; Bilinear needs the GPU renderer) | next start | settings.ini (`text`) |
 | Volume | 0–100 % (master; the SPU2 mixes music and effects together) | live | settings.ini |
 | 3D texture filtering | Game default / Bilinear / Anisotropic 2x, 4x, 8x (GPU renderer) | next start | settings.ini |
 | Smooth motion | Off / On: in-between frames on 120 Hz+ screens (GAME_PATCHES.md W6) | live | settings.ini |
-| Temporal AA | Off (default) / On, GPU renderer only (GAME_PATCHES.md W10) | live | settings.ini (`taa`) |
 | Camera | Game (default) / Third person; F7 or L1 + R3 (GAME_PATCHES.md G14) | live | settings.ini (`camera`) |
 | Native loading | On (default) / Off (GAME_PATCHES.md R1) | live | settings.ini (`native_loading`) |
 | Battle Speed, Skip Arts, Party switching | 1x (default) to 3x; Off (default) / On; Off (default) / On ([party switch notes](docs/party-switch-re.md)) | live (Party switching: next battle) | settings.ini (`battle_speed`, `skip_arts`, `party_switch`) |

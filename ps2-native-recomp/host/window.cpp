@@ -372,7 +372,11 @@ void refresh_title() {
 bool create_renderer() {
     // a standalone game's VSync setting holds for the SDL renderer too (Renderer = Software); the developer's runs keep it off
     const Uint32 vsync = pcsettings::standalone().on && pcsettings::current().vsync ? SDL_RENDERER_PRESENTVSYNC : 0u;
-    g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED | vsync);
+    // OpenGL that could not take the window: a second OpenGL (SDL's) beside it crashed inside Mesa, so the picture goes the plain way
+    std::string api = ps2::os::env("PS2_GPU_BACKEND");
+    for (char &c : api) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if ((api != "gl" && api != "opengl") || ps2::os::env("PS2_SDL_RENDERER") == "1")
+        g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_ACCELERATED | vsync);
     if (!g_renderer) g_renderer = SDL_CreateRenderer(g_window, -1, SDL_RENDERER_SOFTWARE);
     if (!g_renderer) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
@@ -388,6 +392,21 @@ void destroy_metal_view() {
     g_metal_view = nullptr;
 }
 #endif
+
+// The window's connection to the desktop, for the graphics to start on (before ps2::init_graphics)
+void give_display() {
+#ifdef __linux__
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!SDL_GetWindowWMInfo(g_window, &info)) return;
+#if defined(SDL_VIDEO_DRIVER_X11)
+    if (info.subsystem == SDL_SYSWM_X11) ps2::set_window_display(ps2::WindowTarget::X11, info.info.x11.display);
+#endif
+#if defined(SDL_VIDEO_DRIVER_WAYLAND)
+    if (info.subsystem == SDL_SYSWM_WAYLAND) ps2::set_window_display(ps2::WindowTarget::Wayland, info.info.wl.display);
+#endif
+#endif
+}
 
 bool attach_gpu() {
     if (std::getenv("PS2_SDL_RENDERER")) return false;
@@ -1352,12 +1371,13 @@ void note_speedup_gap() {
     g_speedup_gap.store(static_cast<std::uint64_t>(static_cast<double>(SDL_GetPerformanceFrequency()) / hz), std::memory_order_relaxed);
 }
 
-// Skip Arts (Settings > Gameplay): while L3 (the pad's, or the keys keys.ini gives L3: X) is held in a battle or a story scene, the game runs kSkipSpeed times as fast, its
+// Skip Arts (Settings > Gameplay): one press of L3 (the pad's, or the keys keys.ini gives L3: X) skips the turn being played in a battle, or
+// the story scene; held, it goes on with the turns after it, and a second press stops it. Meanwhile the game runs kSkipSpeed times as fast, its
 // sound is dropped and a picture is shown once per screen refresh. The game's own code runs every frame as it always does, so
-// damage, healing, status, turn order, rewards and story flags are exactly those of a normal run, and letting go (or the scene
-// ending) is back to normal speed at once: nothing can be left half-skipped. Off (the default): L3 does nothing more.
+// damage, healing, status, turn order, rewards and story flags are exactly those of a normal run, and the turn or the scene
+// ending is back to normal speed at once: nothing can be left half-skipped. Off (the default): L3 does nothing more.
 constexpr int kSkipSpeed = 16;
-std::atomic<bool> g_skip_held{false}, g_skipping{false};
+std::atomic<bool> g_skipping{false};
 // Battle Speed (Settings > Gameplay): 2 or 3 while a battle plays out, 1 elsewhere and while the game waits for a command or target,
 // so menus and inputs keep their own pace. Like Skip Arts it only runs the game's frames faster.
 std::atomic<int> g_battle_speed{1};
@@ -1589,10 +1609,17 @@ void player_values(quickmenu::Values &v) {
     v.renderer = pcsettings::renderer_label(s.renderer);
     v.look = keymap::look_name(s.look & ~1);  // smooth edges is shown under Anti-aliasing, FSR on its own line
     v.fsr = s.fsr;
-    v.antialias = std::string(s.ssaa ? "SSAA" : "") + (s.ssaa && (g_look & 1) ? " + " : "") + ((g_look & 1) ? "FXAA" : "");
+    v.antialias.clear();
+    const auto add_aa = [&v](bool on, const char *name) {
+        if (on) v.antialias += (v.antialias.empty() ? "" : " + ") + std::string(name);
+    };
+    add_aa(s.ssaa, "SSAA");
+    add_aa(s.taa, "TAA");
+    add_aa(g_look & 1, "FXAA");
     if (v.antialias.empty()) v.antialias = "Off";
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
-    if (s.ssaa && s.fsr) v.antialias += " (SSAA paused by FSR)";
+    if (s.taa && !g_gpu_present) v.antialias += " (TAA: GPU only)";
+    else if (s.ssaa && s.fsr) v.antialias += " (no SSAA: FSR)";
     else if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
     v.random_encounters = !s.no_random_encounters;
@@ -1632,7 +1659,6 @@ void player_values(quickmenu::Values &v) {
     else if (!s.vsync) v.smooth_motion = "On (needs VSync)";
     else if (!interpolation_steps()) v.smooth_motion = "On (needs a 120 Hz screen)";
     else v.smooth_motion = "On (" + std::to_string(static_cast<int>(screen_hz() + 0.5)) + " Hz)";
-    v.taa = !s.taa ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
     v.camera_mode = s.third_person ? "Third person" : "Game";
     v.native_loading = s.native_loading;
     v.ambient_occlusion = !s.ambient_occlusion ? "Off" : g_gpu_present ? "On" : "On (GPU required)";
@@ -1808,10 +1834,15 @@ void player_command(quickmenu::Command c, int step) {
         apply_inner_scale(s);
         break;
     case Command::antialias: {
-        // Off -> FXAA -> SSAA -> SSAA + FXAA: FXAA is the look's smooth edges (bit 0), SSAA raises the inner resolution one step
-        const int at = cycle((g_look & 1) + (s.ssaa ? 2 : 0), 4);
+        // Off, FXAA, TAA, TAA + FXAA, then the same four with SSAA: FXAA is the look's smooth edges (bit 0), TAA the video effect (bit 3,
+        // GPU renderer only, so passed over without one), SSAA raises the inner resolution one step
+        int at = (g_look & 1) + (s.taa ? 2 : 0) + (s.ssaa ? 4 : 0);
+        do at = cycle(at, 8);
+        while ((at & 2) && !g_gpu_present);
         s.look = (s.look & ~1) | (at & 1);
-        s.ssaa = at >= 2;
+        s.taa = (at & 2) != 0;
+        s.ssaa = (at & 4) != 0;
+        apply_interpolation();  // the video effects
         g_look = pcsettings::effective_look(s);
         ps2::set_video_options(static_cast<std::uint32_t>(g_look));
         apply_inner_scale(s);
@@ -1874,10 +1905,6 @@ void player_command(quickmenu::Command c, int step) {
     case Command::hd_textures: s.hd_textures = !s.hd_textures; break;
     case Command::smooth_motion:
         s.smooth_motion = !s.smooth_motion;
-        apply_interpolation();
-        break;
-    case Command::taa:
-        s.taa = !s.taa;
         apply_interpolation();
         break;
     case Command::camera_mode:
@@ -2510,7 +2537,7 @@ void menu_command_now(quickmenu::Command c, int step) {
     if (g_menu.player() && (c == Command::look || c == Command::sharp_2d || c == Command::resolution || c == Command::aspect ||
                             c == Command::display_mode || c == Command::vsync || c == Command::button_hints || c == Command::button_icons || c == Command::volume || c == Command::renderer ||
                             c == Command::menu_size || c == Command::anti_blur || c == Command::antialias || c == Command::fsr ||
-                            c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion || c == Command::taa || c == Command::camera_mode || c == Command::native_loading ||
+                            c == Command::texture_filter || c == Command::hd_textures || c == Command::smooth_motion || c == Command::ambient_occlusion || c == Command::camera_mode || c == Command::native_loading ||
                             c == Command::depth_of_field || c == Command::real_time_lighting || c == Command::random_encounters || c == Command::always_escape || c == Command::skip_arts || c == Command::battle_speed || c == Command::party_switch || c == Command::lang_party || c == Command::rainbow_lang || c == Command::voices ||
                             c == Command::exp_multiplier || c == Command::party_size || c == Command::solo_battles || c == Command::duo_battles)) {
         player_command(c, step);
@@ -2643,7 +2670,7 @@ void menu_command_now(quickmenu::Command c, int step) {
         show_key_card("Keys in the quick menu");
         break;
     case Command::resolution: case Command::aspect: case Command::display_mode: case Command::vsync: case Command::button_hints: case Command::button_icons: case Command::volume:
-    case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field: case Command::taa: case Command::camera_mode: case Command::native_loading:
+    case Command::menu_size: case Command::anti_blur: case Command::antialias: case Command::fsr: case Command::texture_filter: case Command::hd_textures: case Command::smooth_motion: case Command::ambient_occlusion: case Command::depth_of_field: case Command::camera_mode: case Command::native_loading:
     case Command::real_time_lighting:
     case Command::random_encounters: case Command::always_escape: case Command::skip_arts: case Command::battle_speed: case Command::party_switch: case Command::exp_multiplier: case Command::party_size: case Command::solo_battles: case Command::duo_battles: case Command::lang_party: case Command::rainbow_lang: case Command::voices:
         break;  // the settings menu's (player_command)
@@ -2922,8 +2949,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         options("Filtering", Command::look, {"Crisp", "Soft", "Sharp"}, std::clamp(s.look / 2, 0, 2), s.fsr ? "FSR is on: it does the filtering now." : "How the picture is scaled to the screen.", "",
                 !s.fsr);
         toggle("FSR 1", Command::fsr, s.fsr, "AMD FSR 1 upscaling and sharpening.");
-        choice("Anti-aliasing", Command::antialias, v.antialias, "FXAA smooths edges, SSAA draws bigger.");
-        toggle("Temporal AA", Command::taa, s.taa, g_gpu_present ? "Steadier edges, less shimmer (TAA)." : "Needs the GPU renderer.", "", g_gpu_present);
+        choice("Anti-aliasing", Command::antialias, v.antialias, "FXAA smooths, TAA steadies, SSAA draws bigger.");
         choice("Texture filter", Command::texture_filter, v.texture_filter, "Smoother textures far away (GPU).", s.renderer != pcsettings::kRendererSoftware);
         {
             static const char *const kTwoD[4] = {"Soft", "Sharp", "Sharpest", "Bilinear"};
@@ -3003,7 +3029,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         toggle("Random battles", Command::random_encounters, !s.no_random_encounters, "Monsters attack as you walk.");
         toggle("Always escape", Command::always_escape, s.always_escape, "Running away from a battle always works.");
         options("Battle Speed", Command::battle_speed, {"1x", "2x", "3x"}, s.battle_speed - 1, "Faster battles. Commands stay at 1x.");
-        toggle("Skip Arts", Command::skip_arts, s.skip_arts, "Hold L3 (X key) to rush Arts and story scenes.");
+        toggle("Skip Arts", Command::skip_arts, s.skip_arts, "Press L3 (X key) to skip an Art or a story scene.");
         toggle("Party switching", Command::party_switch, s.party_switch, "A Switch Party button in battle (L2). From the next battle.");
         choice("EXP multiplier", Command::exp_multiplier, v.exp_multiplier, "Experience from each battle.");
         options("Party size", Command::party_size, {"3", "2", "1"}, s.party_size >= 3 ? 0 : s.party_size == 2 ? 1 : 2, "How many fight. From the next battle.");
@@ -3188,7 +3214,15 @@ void game_sound(int effect) {
     // A held game (the menu from the field) runs no EE code: queued sounds would all fire at once when the field comes back and
     // jam the game's sound requests (every sound stopped after Settings from the field). Nothing could play them meanwhile anyway.
     if (g_field_hold.load(std::memory_order_acquire) || g_menu_hold.load(std::memory_order_acquire)) return;
-    if (effect >= 0) ps2::play_menu_sound(effect);
+    if (effect < 0) return;
+    // The pointer crosses rows far faster than a cursor moves: one move sound at a time, or they cut each other off
+    static Uint32 last_move = 0;
+    if (effect == 0) {
+        const Uint32 now = SDL_GetTicks();
+        if (last_move && now - last_move < 90) return;
+        last_move = now;
+    }
+    ps2::play_menu_sound(effect);
 }
 
 // the page's settings back to their defaults (Settings' own initial values), used at once and written to settings.ini
@@ -3974,7 +4008,7 @@ struct EventTimer {
     }
 };
 
-// Skip Arts: whether L3 is held now, and the speed it gives (window thread, every pass of poll())
+// Skip Arts: whether L3 was pressed, and the speed it gives (window thread, every pass of poll())
 void update_skip() {
     bool held = false;
     if (pcsettings::player_mode() && pcsettings::current().skip_arts && !any_menu_open() && SDL_GetKeyboardFocus() == g_window) {
@@ -3988,17 +4022,33 @@ void update_skip() {
     }
     static const bool forced = !ps2::os::env("PS2_SKIP_HELD").empty();  // tests: L3 held all the time
     if (forced && pcsettings::current().skip_arts && !any_menu_open()) held = true;
+    static const std::uint64_t press_at = std::strtoull(ps2::os::env("PS2_SKIP_PRESS").c_str(), nullptr, 10);  // tests: L3 pressed once, at this frame
+    static bool press_done = false;
+    if (press_at && !press_done && ps2::frames_run() >= press_at) press_done = held = true;
     static const bool log = !ps2::os::env("PS2_SKIP_LOG").empty();
     // the prompt: once each time a battle or a story scene begins, while the setting is on
     static bool in_scene = false;
     const bool scene = pcsettings::player_mode() && pcsettings::current().skip_arts && cheats::scene_playing();
     if (scene && !in_scene && g_note_text.empty()) {
-        g_note_text = "Hold L3 to skip";
+        g_note_text = "L3: Skip";
         g_save_note = false;
         g_note_until = SDL_GetTicks() + 2500;
     }
     in_scene = scene;
-    const bool skipping = held && scene;
+    // One press skips the part being played (cheats::skip_part: a fighter's turn, a story scene) to its end
+    static bool was_held = false, stopped = false;  // stopped: the press that ended a skip, until L3 is let go
+    static int skipped_part = 0;
+    const int part = scene && !any_menu_open() ? cheats::skip_part() : 0;
+    const bool pressed = held && !was_held;
+    was_held = held;
+    if (pressed) {
+        stopped = skipped_part != 0;
+        skipped_part = stopped ? 0 : part;
+    } else if (!held)
+        stopped = false;
+    if (skipped_part && skipped_part != part) skipped_part = 0;
+    if (held && !stopped && !skipped_part) skipped_part = part;  // still held: on with the next one
+    const bool skipping = skipped_part != 0;
     static const char *forced_battle = std::getenv("PS2_BATTLE_SPEED");  // tests
     const int wanted = forced_battle ? std::clamp(std::atoi(forced_battle), 1, 3) : pcsettings::current().battle_speed;
     const int battle = pcsettings::player_mode() && wanted > 1 && !any_menu_open() && cheats::battle_action() ? wanted : 1;
@@ -4344,6 +4394,19 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
 }
 
 // Emulation thread, once or twice per frame (the same answer for one frame).
+// Skip Arts draws only what it shows (emulation thread, once a frame): drawing every frame at 4x kept a skipped Mystic at 1.5 times the
+// normal speed. Of every kSkipCycle frames the last kSkipDrawn are drawn, so both of the game's picture buffers are whole, and the last
+// one is shown. True when this frame is that one.
+constexpr int kSkipCycle = 16, kSkipDrawn = 4;
+bool g_leaving_out = false;
+bool skip_frame_shown(bool skipping) {
+    static int place = 0;
+    place = skipping ? (place + 1) % kSkipCycle : 0;
+    const bool leave_out = skipping && place < kSkipCycle - kSkipDrawn;
+    if (leave_out != g_leaving_out) ps2::post_leave_out(g_leaving_out = leave_out);
+    return place == kSkipCycle - 1;
+}
+
 bool shown_this_frame() {
     static std::uint64_t asked = ~0ull, next = 0;
     static bool answer = true;
@@ -5171,6 +5234,7 @@ int run_window(const std::function<int()> &emulate) {
     while_window_answers([] { ps2::init_graphics(); });
     ps2::g_options.while_busy = while_window_answers;
 #else
+    give_display();
     ps2::init_graphics();
 #endif
     g_gpu_present = attach_gpu();
@@ -5203,11 +5267,12 @@ int run_window(const std::function<int()> &emulate) {
     }
     ps2::g_options.on_vblank = [] {
         const auto t0 = WaitLog::Clock::now();
-        if (shown_this_frame()) {
+        const bool skipping = g_skipping.load(std::memory_order_relaxed), skip_shown = skip_frame_shown(skipping);
+        if (skipping ? skip_shown : shown_this_frame()) {
             ps2::post_present();
             g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
             note_picture_shown();
-        } else if (g_gpu_present) {
+        } else if (g_gpu_present && !g_leaving_out) {
             ps2::post_keep_depth();  // the depth effects of the next picture shown need this frame's depth
         }
         const auto t1 = WaitLog::Clock::now();

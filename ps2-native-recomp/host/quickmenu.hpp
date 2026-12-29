@@ -30,7 +30,6 @@ enum class Command {
     lang_party, // Lang in the party or in the reserve (the game's ORDER menu moves Lang too, GAME_PATCHES G9)
     smooth_motion,  // in-between pictures on a 120 Hz+ screen (frame_interp.inc)
     ambient_occlusion, depth_of_field, real_time_lighting,  // effects from the game's depth buffer (ps2::video_effects)
-    taa,             // temporal anti-aliasing over the 3D picture (runtime/src/gs/gpu/taa.inc)
     camera_mode,     // the game's own camera, or the third person one (window.cpp third_person)
     native_loading,  // files read at this computer's speed instead of the console's (ps2/disc.hpp)
     voices,     // English or the Japanese disc's voices (host/undub.cpp, GAME_PATCHES G10)
@@ -70,7 +69,7 @@ struct Values {
     std::vector<std::string> names;
     std::string lang_party;  // "In the party", "In the reserve", or empty when the game has no party yet
     std::string smooth_motion;  // "Off", or "On" with the screen's rate or what it needs
-    std::string taa, camera_mode;  // "Off", "On", or what it needs; "Game", "Third person"
+    std::string camera_mode;  // "Game", "Third person"
     bool native_loading = true;
     std::string ambient_occlusion, depth_of_field, real_time_lighting;  // "Off", "On", or "On (GPU required)"
     std::string voices;       // "English" or "Japanese", with a note for the next start or a missing disc
@@ -85,7 +84,7 @@ struct Values {
     std::string debug_note, debug_help, debug_number;
     std::string texture_filter, hd_textures, button_icons;
     std::string update_channel, update_status;
-    std::string resolution, display_mode, controller, antialias;  // antialias: "Off", "FXAA", "SSAA", "SSAA + FXAA"  // renderer: the setting, with a note when it waits for the next start
+    std::string resolution, display_mode, controller, antialias;  // antialias: "Off", or any of "SSAA", "TAA" and "FXAA" with " + " between  // renderer: the setting, with a note when it waits for the next start
     bool fill = false, ultrawide = false, vsync = false, hints = false, anti_blur = false, fsr = false;
     int pad_style = 0;  // the connected pad's button icons: 0 PlayStation, 1 Xbox, 2 Nintendo
     int volume = 10;

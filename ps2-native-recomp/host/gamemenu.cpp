@@ -565,7 +565,7 @@ Request Menu::move(int delta) {
     armed_ = -1;
     fit();
     Request r{Request::redraw};
-    r.sound = 2;
+    r.sound = 0;
     return r;
 }
 
@@ -655,7 +655,10 @@ Request Menu::back() {
     }
     armed_ = -1;
     key_note_.clear();
-    if (stack_.size() <= 1) return {Request::close};
+    if (stack_.size() <= 1) {
+        r.kind = Request::close;
+        return r;
+    }
     stack_.pop_back();
     refresh();
     return r;
@@ -670,7 +673,7 @@ Request Menu::pointer(int x, int y) {
             place().selected = h.row;
             armed_ = -1;
             Request r{Request::redraw};
-            r.sound = 2;
+            r.sound = 0;
             return r;
         }
     return {};

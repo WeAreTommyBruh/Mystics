@@ -203,7 +203,7 @@ Status: TESTED 2026-12-11 on Linux Vulkan at 4x internal resolution (1280x720, S
 
 ## W10. Temporal AA (runtime display option, no change to the game's code)
 
-Settings > Graphics > Temporal AA (settings.ini `taa`, off by default; `runtime/src/gs/gpu/taa.inc`, shaders in `taa_wgsl.hpp`). Each picture's 3D
+Settings > Graphics > Anti-aliasing: TAA (settings.ini `taa`, off by default; `runtime/src/gs/gpu/taa.inc`, shaders in `taa_wgsl.hpp`). Each picture's 3D
 is drawn a different part of a pixel off (8 Halton steps, one offset per display buffer), and the pictures are blended over time.
 
 - The game gives no motion vectors, so motion is measured from the pictures, with Smooth motion's block search (W6) and a finer search after it.

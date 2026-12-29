@@ -59,7 +59,8 @@ struct Request {
     int step = 1;
     Page page = Page::categories;
     int index = 0;
-    // the game's sound for it: 2 the cursor moved, 0 a value changed, 1 decided, 3 not allowed (a greyed-out row); -1 none
+    // the game's sound for it, as its own menus use them: 0 the cursor moved or a value changed, 1 decided, 2 back, 3 not allowed
+    // (a greyed-out row); -1 none
     int sound = -1;
 };
 

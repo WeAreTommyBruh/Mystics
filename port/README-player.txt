@@ -29,7 +29,7 @@ Settings (SETTINGS on the title screen, or Settings at the bottom of the game's 
   VSync           On or Off
   Renderer        Auto, Vulkan, OpenGL or Software (Direct3D 12 too on Windows); used from
                   the next start. Software draws on the CPU at the original resolution
-                  only (no upscaling) and is slower; OpenGL uses the GPU your desktop runs on.
+                  only (no upscaling) and is slower; OpenGL is for PCs without good Vulkan drivers.
                   On Windows, Auto uses Vulkan; Direct3D 12 also needs Microsoft's DXC
                   (dxcompiler.dll and dxil.dll from github.com/microsoft/DirectXShaderCompiler
                   releases, x64) placed beside Legaia2.exe.
@@ -42,18 +42,18 @@ Settings (SETTINGS on the title screen, or Settings at the bottom of the game's 
   FSR upscaling   On: AMD FidelityFX Super Resolution 1 (edge-aware upscaling plus
                   sharpening) in place of Filtering
   Anti-aliasing   Off, FXAA (smooths jagged edges), SSAA (raises the internal render scale by
-                  one step, up to 4x, then scales the image to the window), or SSAA + FXAA
+                  one step, up to 4x, then scales the image to the window), TAA (steadier edges, less
+                  shimmer, needs a GPU renderer), or any of them together
   UI filtering    Soft, Sharp, Sharpest or Bilinear. Bilinear smooths eligible 2D art
                   on the GPU compute renderer. Applies at the next start.
-  Temporal AA     On: steadier edges and less shimmer. Text and menus stay sharp. Needs a
-                  GPU renderer. Off by default.
   Volume
   Camera          Game, or Third person: an over-the-shoulder view on the field. F7, or L1 + R3
                   on a controller, switches it too. Look with the right stick, the mouse or
                   I J K L.
   Native loading  On (default): loads at your PC's speed instead of the PS2 disc drive's
   Battle Speed    1x, 2x or 3x. Choosing commands stays at 1x.
-  Skip Arts       On: hold L3 (X on the keyboard) to rush through Arts and story scenes
+  Skip Arts       On: press L3 (X on the keyboard) to skip an Art or a story scene, hold it
+                  to keep skipping
   Party switching On: a Switch Party button (L2) in battle
   Mods            turn mods in userdata/mods/ on or off, from the next start
 
