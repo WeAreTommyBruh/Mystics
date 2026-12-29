@@ -43,7 +43,7 @@ scripted pad input and a saved frame every N frames; the frames were inspected b
 | 9 | Missing runtime functionality | TODO | none found yet |
 | 10 | Stable exploration and combat | PARTIAL | random battles, the Avalon boss and Debug boss fights won headless and in a window (2026-11-29 to 2026-12-10); no crash or untranslated code found |
 | 11 | Remove PS2-Native-Recomp frontend/menu | DONE | standalone mode: no arguments, disc auto-found, game boots directly; dev menu/keys/title stats only with `--dev`. Run in Linux windows since 2026-12-04 |
-| 12 | Native PC settings | PARTIAL | settings menu (F1 / Select+Start) with Display, Graphics, Gameplay, Debug and Updates pages, persisted in `userdata/settings.ini`; navigation, mouse and live changes tested in a Linux window; Windows untested |
+| 12 | Native PC settings | PARTIAL | settings menu (SETTINGS on the title screen, Settings in the game's CONFIG page, or the Settings row of Debug & cheats, which F1 / Select+Start opens on the field) with Display, Graphics, Gameplay, Debug and Updates pages, persisted in `userdata/settings.ini`; navigation, mouse and live changes tested in a Linux window; Windows untested |
 | 13 | 16:9 + resolution scaling | PARTIAL | Hor+ 16:9, 21:9 and Fill window in field and battle (GAME_PATCHES.md W1, W4, W5); internal scale 1x-4x and Borderless resolution tested in a window (2026-12-10); see KNOWN_ISSUES B1 for 4K |
 | 14 | Full playthrough | TODO | |
 | 15 | Optimisation | PARTIAL | Reused GS drawing setup, specialised the common packed vertex stream, reduced depth-effects work and split dense raster batches on Navi 10; upscaled bilinear triangle strips take a fast path (2026-12-22). |

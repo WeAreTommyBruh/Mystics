@@ -192,7 +192,7 @@ For stats, items and enemies, replace the game files that hold them ([Replace ga
 
 5. Enable the folder, restart, and revisit the same area. Texture mods load independently of the **HD textures** option, which still controls the legacy pack in `userdata/textures/`. Enabled mods are checked before that pack.
 
-An existing PCSX2 pack can be converted with `port/map-textures.py` and the matching original texture dumps. See [HD texture packs](../README.md#hd-texture-packs).
+An existing PCSX2 pack can be converted with `port/map-textures.py` and the matching original texture dumps. See [Mods and HD textures](../README.md#mods-and-hd-textures).
 
 ## Patch game data in RAM
 

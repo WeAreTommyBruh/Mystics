@@ -15,6 +15,7 @@
 #   3. puts the game in this folder: Legaia2 (Legaia2.exe on Windows) next to disc/, ready to start
 # On Windows this runs in Git Bash; build-windows.bat installs what it needs and starts it.
 set -euo pipefail
+trap 'code=$?; [ $code = 0 ] || echo "The build did not finish (exit code $code)." >&2' EXIT
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 R="$ROOT/ps2-native-recomp"
 windows_host=0
@@ -75,14 +76,16 @@ if [ $prepare = 1 ]; then
     exit 0
   fi
   rm -f "$built_marker"
-  if [ $windows_host = 0 ]; then
-    missing=()
-    for tool in clang clang++ gcc g++ cmake ninja python3 curl 7z; do command -v "$tool" > /dev/null 2>&1 || missing+=("$tool"); done
-    if [ ${#missing[@]} -gt 0 ]; then
-      echo "Missing: ${missing[*]} (the build needs them)."
-      echo "Install them as the README says (How to Setup > Linux), then press Set Up again: https://github.com/WeAreTommyBruh/Mystics#linux"
-      exit 1
-    fi
+fi
+if [ $windows_host = 0 ]; then
+  missing=()
+  # any clang++ will do, also a versioned one (clang++-19): env.sh picks it
+  [ -n "$(compgen -c clang++ || true)" ] || missing+=(clang)
+  for tool in git gcc g++ cmake ninja python3 curl 7z; do command -v "$tool" > /dev/null 2>&1 || missing+=("$tool"); done
+  if [ ${#missing[@]} -gt 0 ]; then
+    echo "Missing: ${missing[*]} (the build needs them)."
+    echo "Install them as the README says, then start the build again: https://github.com/WeAreTommyBruh/Mystics#how-to-install"
+    exit 1
   fi
 fi
 
@@ -96,17 +99,21 @@ if [ $windows_host = 0 ]; then
   . "$ROOT/env.sh"
   if [ ! -f "$ROOT/deps/sdl2/lib/cmake/SDL2/SDL2Config.cmake" ]; then
     ver=2.32.10
+    echo "== building SDL2 $ver (first time only, a few minutes; logs in deps/src/)"
     mkdir -p "$ROOT/deps/src"
     ( cd "$ROOT/deps/src"
       [ -f "SDL2-$ver.tar.gz" ] || curl -fsSL -o "SDL2-$ver.tar.gz" "https://github.com/libsdl-org/SDL/releases/download/release-$ver/SDL2-$ver.tar.gz"
       rm -rf "SDL2-$ver" sdl-build && tar xzf "SDL2-$ver.tar.gz"
       CC=gcc CXX=g++ cmake -S "SDL2-$ver" -B sdl-build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_PREFIX="$ROOT/deps/sdl2" -DSDL_STATIC=OFF -DSDL_TEST=OFF > sdl-cfg.log
-      ninja -C sdl-build install > sdl-build.log )
+        -DCMAKE_INSTALL_PREFIX="$ROOT/deps/sdl2" -DSDL_STATIC=OFF -DSDL_TEST=OFF > sdl-cfg.log 2>&1 \
+        || { tail -20 sdl-cfg.log; echo "SDL2 could not be set up (log: deps/src/sdl-cfg.log): are all the README's packages installed?" >&2; exit 1; }
+      ninja -C sdl-build install > sdl-build.log 2>&1 \
+        || { tail -30 sdl-build.log; echo "SDL2 did not build (log: deps/src/sdl-build.log)" >&2; exit 1; } )
   fi
 fi
 
 mkdir -p "$ROOT/analysis"
+echo "== translating and compiling the game from your disc (10 to 30 minutes; log: analysis/port-latest.log)"
 progress 0.05 "Translating and compiling the game from your disc (10 to 30 minutes)"
 # --prepare: the port step's own stage lines become progress lines, so the launcher's bar moves during its 10 to 30 minutes
 # (it sat at 5 % until the end before). Rough shares of the time: compiling and the exploring runs are most of it.
@@ -184,7 +191,10 @@ if [[ "$source_tag" =~ ^v[0-9]+(\.[0-9]+){1,2}$ ]]; then
   printf 'source_tag = %s\n' "$source_tag" >> "$ROOT/standalone.ini"
 fi
 mkdir -p "$ROOT/disc" "$ROOT/LICENSES"
-cp "$R/LICENSE" "$ROOT/LICENSES/ps2-native-recomp-MIT.txt"
+cp "$R/LICENSE" "$ROOT/LICENSES/ps2-native-recomp-GPL-3.0.txt"
+cp "$R/LICENSE-MIT.txt" "$ROOT/LICENSES/ps2-native-recomp-older-parts-MIT.txt"
+cp "$R/NOTICE.txt" "$ROOT/LICENSES/ps2-native-recomp-NOTICE.txt"
+rm -f "$ROOT/LICENSES/ps2-native-recomp-MIT.txt"  # earlier builds' name for the GPL text
 cp "$R/runtime/src/ipu/NOTICE" "$ROOT/LICENSES/mpeg-vlc-tables-NOTICE.txt" 2> /dev/null || true
 cp "$ROOT/deps/src/SDL2-2.32.10/LICENSE.txt" "$ROOT/LICENSES/SDL2-zlib.txt" 2> /dev/null || \
   cp "$R/third_party/sdl2/share/licenses/SDL2/LICENSE.txt" "$ROOT/LICENSES/SDL2-zlib.txt" 2> /dev/null || true
