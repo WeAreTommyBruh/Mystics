@@ -62,14 +62,14 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 | Random encounters | Turn random battles off. Story battles still happen. |
 | Always escape | Running away from a battle always works (when the battle allows it). |
 | EXP multiplier | Earn 0x to 10x the normal battle EXP. |
-| Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. *(dev build only)* |
-| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. *(dev build only)* |
+| Party size | Fight with 3, 2 or 1 member. The others sit out but stay in your party. |
+| Solo battles / Duo battles | Quick on/off rows for Party size 1 and 2. Off goes back to 3. |
 | Lang | Move Lang to the reserve so any three others can fight *(experimental)*. |
 | Camera | **Game**, or **Third person**: an over-the-shoulder view on the field (see below). *(dev build only)* |
-| Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. *(dev build only)* |
-| Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. *(dev build only)* |
+| Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. |
+| Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. |
 | Skip Arts | Press L3 (X on the keyboard) to skip an Art or a story scene. Hold to keep skipping. *(dev build only)* |
-| Party switching | A Switch Party button (L2) in battle: swap in either reserve member. *(dev build only)* |
+| Party switching | A Switch Party button (L2) in battle: swap in either reserve member. |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |
@@ -89,7 +89,7 @@ Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The 
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA *(dev build only)* gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
+| Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |
 | Depth of field | Blurs what is far from the party. |
@@ -111,7 +111,7 @@ When a newer version is out, the title screen shows **New update available** and
 keyboard). It opens the download page in your browser; if no browser opens, the note gives the address. To update, download the new
 source and build again with your disc.
 
-The title screen shows the version you are running in its top left corner: the release (for example `v0.1.9`), or `dev` and the
+The title screen shows the version you are running in its top left corner: the release (for example `v0.2.0`), or `dev` and the
 commit for a build between releases.
 
 What changed in each version is in the [changelog](CHANGELOG.md).
@@ -123,10 +123,7 @@ The Devbuild is the newest source, from the `dev-build` branch. It gets new feat
 
 **Only in the Devbuild for now:**
 
-- Third person camera, TAA and Native loading
-- Battle Speed, Skip Arts, Party switching and Party size
-- The Mods page, and mods that replace game files
-- Xbox button icons
+- Third person camera, Skip Arts and Xbox button icons
 - RetroAchievements and the Android version
 
 **To get it:**
