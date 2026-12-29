@@ -103,7 +103,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   at every picture, and after a few seconds the speed-up fell to 1x on a
   60 Hz screen (measured 2026-12-09: title and menus 60 -> 240 frames a second, the Avalon battle 60 -> about 80, the Hunter's Wood
   field about 135 either way, which is this PC's limit there). R3 is held back from
-  the game in the standalone game (Legaia 2 does not appear to use it).
+  the game in the standalone game (Legaia 2 does not appear to use it). Since 2026-12-29 a graphics chip that falls behind draws only the
+  last two frames before each picture shown (window.cpp Thinner; `PS2_SPEEDUP_THIN=0` turns it off): a Gather Crab battle at 1080p with
+  TAA on the RX 5600 XT went from 51 frames a second at worst (95 typical in an attack) to 173 (185 to 235). Then 30 to 60 pictures a second are shown.
 - Widescreen UI (GAME_PATCHES W4) is a rule about how the game draws 2D, checked on the dialogue, menus, field HUD and save list.
   The battle's command, Arts list and Select Enemy screens were checked headless (2026-11-29); a screen that draws its 2D another way
   could still look off.

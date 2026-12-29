@@ -3787,6 +3787,10 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kPresent: {
             DisplayRegs regs;
             std::memcpy(&regs, payload, sizeof regs);
+#ifdef PS2_GPU
+            for (int i = 0; i < 2; ++i)
+                if ((regs.pmode >> i) & 1u) gpu::note_shown_buffer(static_cast<std::uint32_t>(regs.dispfb[i]) & 0x1FFu);
+#endif
             if (h.arg1 >= 2) {  // post_leave_out
 #ifdef PS2_GPU
                 gpu::g_leave_out = h.arg1 == 2;

@@ -69,7 +69,7 @@ Open the settings from **SETTINGS** on the title screen, or from **Settings** at
 | Native loading | Load at your PC's speed instead of the PS2 disc drive's. On by default. *(dev build only)* |
 | Battle Speed | Battles at 1x, 2x or 3x. Choosing commands stays at 1x. *(dev build only)* |
 | Skip Arts | Press L3 (X on the keyboard) to skip an Art or a story scene. Hold to keep skipping. *(dev build only)* |
-| Party switching | A Switch Party button (L2) in battle. *(dev build only)* |
+| Party switching | A Switch Party button (L2) in battle: swap in either reserve member. *(dev build only)* |
 | Rename characters | Rename any party member at any time (up to 6 letters). |
 | Rainbow Lang | Lang shimmers through the colours of the rainbow. Looks only. |
 | Voices | Japanese voices from your own Japanese disc (SCPS-15020), from the next start. |

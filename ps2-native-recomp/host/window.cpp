@@ -353,6 +353,7 @@ bool g_start_note = false;
 // (g_speedup_gap), so the screen's refresh cannot hold it to 1x. 1: off, kSpeedup: on. A PC that cannot keep 4x runs as fast as it
 // can; showing every g_speedup-th picture instead gave fewer, uneven pictures (27 a second at 4x resolution).
 constexpr int kSpeedup = 4;
+int g_party_in = 0;  // the battle's Switch Party menu: which reserve comes in, 0 the first, 1 the second (window thread)
 std::atomic<int> g_speedup{1};  // a standalone game's first note ("F1: Settings") waits for the window's picture to be ready
 std::atomic<std::uint64_t> g_speedup_gap{0};  // performance counter ticks between shown pictures while the speed-up is on
 bool g_overlay_on = false;  // g_menu_picture is laid over the game's picture (the menu, or the note)
@@ -3083,25 +3084,33 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         break;
     }
     case P::party: {
-        // The battle's Switch Party menu: the three places and the reserve that setup preloaded, with HP, MP and whether KO'd
+        // The battle's Switch Party menu: who comes in (the reserves setup preloaded; with two, Enter picks one) and the three places, with
+        // HP, MP and whether KO'd
         const ps2::PartySwitchView pv = ps2::party_switch_view();
         const auto stats = [](const ps2::PartySwitchView::Member &m) {
             return "HP " + std::to_string(m.hp) + "/" + std::to_string(m.hp_max) + "  MP " + std::to_string(m.mp) + "/" + std::to_string(m.mp_max) + (m.ko ? "  KO" : "");
         };
-        const ps2::PartySwitchView::Member &reserve = pv.members[3];
+        const auto ready = [&](int k) { return pv.loaded[k] && !pv.members[3 + k].ko; };
+        if (!ready(g_party_in) && ready(1 - g_party_in)) g_party_in = 1 - g_party_in;
+        const ps2::PartySwitchView::Member &reserve = pv.members[3 + g_party_in];
         std::string why;
         if (!pv.on) why = "Party switching is off, or on since this battle began.";
         else if (!pv.battle) why = "Only in battle.";
-        else if (!pv.preloaded) why = "No reserve was loaded for this battle.";
+        else if (!pv.loaded[0] && !pv.loaded[1]) why = "No reserve was loaded for this battle.";
         else if (reserve.ko) why = "The reserve is KO'd.";
         heading("Reserve");
-        {
+        const bool choose = ready(0) && ready(1);
+        for (int k = 0; k < 2; ++k) {
+            const ps2::PartySwitchView::Member &m = pv.members[3 + k];
+            if (k == 1 && !pv.loaded[1]) continue;
             Row r;
             r.kind = Row::action;
-            r.label = gamemenu::font_safe(reserve.character >= 0 ? reserve.name : std::string("None"));
-            r.value = reserve.character >= 0 && pv.preloaded ? stats(reserve) : "";
-            r.help = why.empty() ? "Comes in for the member you pick below." : why;
-            r.enabled = false;
+            r.command = k == 0 ? Command::party_in_0 : Command::party_in_1;
+            r.label = gamemenu::font_safe(m.character >= 0 ? m.name : std::string("None"));
+            r.value = m.character >= 0 && pv.loaded[k] ? stats(m) : "";
+            r.note = choose && k == g_party_in ? "comes in" : "";
+            r.help = !why.empty() ? why : m.ko ? "The reserve is KO'd." : k == g_party_in ? "Comes in for the member you pick below." : "Bring in this member instead.";
+            r.enabled = choose;
             rows.push_back(r);
         }
         heading("Switch out");
@@ -3517,9 +3526,15 @@ void game_request(const gamemenu::Request &r) {
             menu_paint();
             return;
         }
+        if (r.command == Command::party_in_0 || r.command == Command::party_in_1) {
+            g_party_in = r.command == Command::party_in_1 ? 1 : 0;
+            g_game_content = true;
+            menu_paint();
+            return;
+        }
         if (r.command == Command::party_swap_0 || r.command == Command::party_swap_1 || r.command == Command::party_swap_2) {
             const int place = r.command == Command::party_swap_0 ? 0 : r.command == Command::party_swap_1 ? 1 : 2;
-            ps2::request_party_switch(place);  // made by the EE thread at the round's party menu (now, or after the action)
+            ps2::request_party_switch(place, g_party_in);  // made by the EE thread at the round's party menu (now, or after the action)
             std::fprintf(stderr, "[party] switch asked for place %d at frame %llu (%s)\n", place, static_cast<unsigned long long>(ps2::frames_run()),
                          ps2::party_switch_view().input ? "at the party menu: now" : "later in the round: waits for the next party menu");
             close_game_menu("Switch Party");
@@ -4072,7 +4087,7 @@ bool load_menu_art(std::string &reason);
 // PS2_PARTY_MENU=frame:place (opens the Switch Party menu at that frame and picks the place's row 90 frames later, as the keys would)
 void update_party_button() {
     const ps2::PartySwitchView pv = ps2::party_switch_view();
-    const bool want = pv.on && pv.input && pv.preloaded && !any_menu_open();
+    const bool want = pv.on && pv.input && (pv.loaded[0] || pv.loaded[1]) && !any_menu_open();
     const std::string text = "L2 SWITCH PARTY";
     static std::string drawn;
     const std::string now = want ? text : "";
@@ -4095,7 +4110,7 @@ void update_party_button() {
             std::fprintf(stderr, "[cheats] PS2_BOSS_FIGHT at frame %llu: %s\n", static_cast<unsigned long long>(ps2::frames_run()), why.empty() ? "started" : why.c_str());
         }
     }
-    static const std::string spec = ps2::os::env("PS2_PARTY_MENU");
+    static const std::string spec = ps2::os::env("PS2_PARTY_MENU");  // frame:place[:reserve 0/1]
     if (!spec.empty()) {
         static const unsigned long long at = std::strtoull(spec.c_str(), nullptr, 10);
         static const int place = spec.find(':') != std::string::npos ? std::atoi(spec.c_str() + spec.find(':') + 1) : 0;
@@ -4105,7 +4120,14 @@ void update_party_button() {
             step = open_game_menu("PS2_PARTY_MENU", gamemenu::Page::party) ? 1 : 0;
         } else if (step == 1 && f >= at + 90 && g_game.is_open()) {
             step = 2;
-            for (int i = 0; i < 4; ++i) {  // to the place's row, as Down would
+            if (const auto second = spec.find(':', spec.find(':') + 1); second != std::string::npos) {  // up to the reserve's row, Enter
+                const quickmenu::Command in = spec[second + 1] == '1' ? quickmenu::Command::party_in_1 : quickmenu::Command::party_in_0;
+                for (int i = 0; i < 8; ++i) {
+                    if (const gamemenu::Row *r = g_game.chosen(); r && r->command == in) { game_request(g_game.confirm()); break; }
+                    game_request(g_game.down());
+                }
+            }
+            for (int i = 0; i < 8; ++i) {  // to the place's row, as Down would
                 const gamemenu::Row *r = g_game.chosen();
                 const quickmenu::Command want_c = place == 0 ? quickmenu::Command::party_swap_0 : place == 1 ? quickmenu::Command::party_swap_1 : quickmenu::Command::party_swap_2;
                 if (r && r->command == want_c) break;
@@ -4399,13 +4421,95 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
 // one is shown. True when this frame is that one.
 constexpr int kSkipCycle = 16, kSkipDrawn = 4;
 bool g_leaving_out = false;
+int g_skip_place = 0;
 bool skip_frame_shown(bool skipping) {
-    static int place = 0;
+    int &place = g_skip_place;
     place = skipping ? (place + 1) % kSkipCycle : 0;
     const bool leave_out = skipping && place < kSkipCycle - kSkipDrawn;
     if (leave_out != g_leaving_out) ps2::post_leave_out(g_leaving_out = leave_out);
     return place == kSkipCycle - 1;
 }
+
+// Speed-up and Battle Speed on a graphics chip that cannot draw every frame that fast: at 4x a battle is 240 pictures a second for a screen
+// that shows 60, and with the chip full the game fell to 1x whenever a scene got heavy (54 to 130 frames a second in an attack at 1080p on
+// an RX 5600 XT). Then only the frames before each picture shown are drawn: of `cycle` frames the last kThinDrawn (both of the game's picture
+// buffers), the last one shown. The game's own code runs every frame. A level that does not make it faster is given back (the processor is
+// the limit); a higher one is tried less and less often for being needed still. The first stays once it was needed: at 4x it shows as many
+// pictures as a 60 Hz screen does. Emulation thread, once a frame.
+constexpr int kThinCycle[] = {1, 4, 6, 8}, kThinDrawn = 2;
+class Thinner {
+public:
+    // whether this frame's picture is shown; `every` answers for a chip that keeps up (shown_this_frame)
+    template <typename Every> bool shown(int speed, const Every &every) {
+        static const bool off = ps2::os::env("PS2_SPEEDUP_THIN") == "0";  // (tests)
+        if (speed <= 1 || !g_gpu_present || off) {
+            if (level_) set_level(0, "normal speed");
+            speed_ = 0;
+        } else {
+            if (speed != speed_) start(speed);
+            measure();
+        }
+        if (!level_) {
+            leave_out(false);
+            if (settle_ > 0) { --settle_; return false; }  // the buffers hold frames that were left out: whole again two frames on
+            return every();
+        }
+        const int cycle = kThinCycle[level_];
+        place_ = (place_ + 1) % cycle;
+        leave_out(place_ == cycle - 1 || place_ < cycle - 1 - kThinDrawn);  // from this frame's end to the next one's
+        return place_ == cycle - 1;
+    }
+
+private:
+    int level_ = 0, speed_ = 0, place_ = 0, settle_ = 0, frames_ = 0, from_level_ = 0;
+    double since_ = 0, good_since_ = 0, hold_ = 3, raise_after_ = 0, lowered_at_ = -100, rate_before_ = 0;
+    bool judging_ = false;
+
+    static double seconds() { return static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency()); }
+    static void leave_out(bool on) {
+        if (on != g_leaving_out) ps2::post_leave_out(g_leaving_out = on);
+    }
+    void start(int speed) {
+        speed_ = speed;
+        since_ = good_since_ = seconds();
+        frames_ = 0, hold_ = 3, raise_after_ = 0, judging_ = false;
+    }
+    void set_level(int level, const char *why) {
+        static const bool log = !ps2::os::env("PS2_SPEED_LOG").empty();
+        if (log) std::fprintf(stderr, "[speed] frame %llu: draws %d of %d frames (%s)\n", static_cast<unsigned long long>(ps2::frames_run()), level ? kThinDrawn : 1, kThinCycle[level], why);
+        if (!level) settle_ = kThinDrawn;
+        level_ = level;
+        place_ = 0;
+        good_since_ = seconds();
+    }
+    void measure() {
+        ++frames_;
+        const double now = seconds(), took = now - since_;
+        if (took < 0.2) return;
+        const double rate = frames_ / took, wanted = (ps2::g_options.pal ? 50.0 : 60.0) * speed_;
+        since_ = now, frames_ = 0;
+        if (took > 1.0) { judging_ = false; good_since_ = now; return; }  // a load or an open menu, not a slow scene
+        if (judging_) {  // the level went up one measure ago
+            judging_ = false;
+            if (rate < rate_before_ * 1.05 && rate < 0.92 * wanted) {
+                set_level(from_level_, "no faster: the processor is the limit");
+                raise_after_ = now + 5;
+                return;
+            }
+        }
+        if (rate < 0.92 * wanted) {
+            good_since_ = now;
+            if (level_ + 1 < static_cast<int>(std::size(kThinCycle)) && now >= raise_after_) {
+                if (now - lowered_at_ < 1.5) hold_ = std::min(hold_ * 2, 24.0);
+                from_level_ = level_, rate_before_ = rate, judging_ = true;
+                set_level(level_ + 1, "behind");
+            }
+        } else if (level_ > 1 && now - good_since_ > hold_) {
+            lowered_at_ = now;
+            set_level(level_ - 1, "keeps up");
+        }
+    }
+};
 
 bool shown_this_frame() {
     static std::uint64_t asked = ~0ull, next = 0;
@@ -5267,8 +5371,10 @@ int run_window(const std::function<int()> &emulate) {
     }
     ps2::g_options.on_vblank = [] {
         const auto t0 = WaitLog::Clock::now();
-        const bool skipping = g_skipping.load(std::memory_order_relaxed), skip_shown = skip_frame_shown(skipping);
-        if (skipping ? skip_shown : shown_this_frame()) {
+        const bool skipping = g_skipping.load(std::memory_order_relaxed);
+        static Thinner thinner;
+        if (!skipping) g_skip_place = 0;
+        if (skipping ? skip_frame_shown(true) : thinner.shown(current_speed(), shown_this_frame)) {
             ps2::post_present();
             g_game_shown_ticks.store(SDL_GetTicks(), std::memory_order_relaxed);
             note_picture_shown();
