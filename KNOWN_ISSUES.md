@@ -18,8 +18,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 ## Limitations inherited from PS2-Native-Recomp
 - Since v0.1.0 the framework also has a faster renderer made from PCSX2's (Renderer = Fast in the settings, or `PS2_GS=pcsx2`; without the
   shaderc library, Debian's `libshaderc1`, it does not start and the usual one draws). In the Avalon battle at 4x it ran at about 189 to 208
-  fps against 148 to 159. Mystics keeps the older one as the usual one, because ambient occlusion, lighting, HD textures, Smooth motion and
-  FSR are only in that one. FXAA and TAA are in both (TAA in the fast one only with Vulkan, not with Windows' Direct3D). The widescreen UI,
+  fps against 148 to 159. Mystics keeps the older one as the usual one, because depth of field, HD textures, Smooth motion and FSR are
+  only in that one. FXAA, TAA, ambient occlusion and lighting are in both (all but FXAA in the fast one only with Vulkan, not with Windows'
+  Direct3D). The widescreen UI,
   the title's SETTINGS row and the Switch Party box are in both (gs.cpp, `feed`).
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
   Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before

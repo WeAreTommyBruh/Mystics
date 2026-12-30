@@ -706,14 +706,14 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 				}
 			}
 
-#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing, at the size of the picture in the window
-			if (ps2_taa::g_on)
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing and the effects from the depth, at the size of the picture in the window
+			if (ps2_taa::watching())
 			{
 				const auto& circuit = PCRTCDisplays.PCRTCDisplays[PCRTCDisplays.PCRTCDisplays[1].enabled ? 1 : 0];
 				const GSVector2i resolution = PCRTCDisplays.GetResolution();
 				const ps2_taa::Picture shown = {static_cast<u32>(circuit.Block()), static_cast<u32>(circuit.FBW * ((circuit.framebufferRect.w + 31) / 32) * 32),
 					GSVector4(circuit.framebufferRect), GSVector4(circuit.displayRect) / GSVector4(GSVector4i(resolution.x, resolution.y, resolution.x, resolution.y)),
-					isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off};
+					isReallyInterlaced() && m_regs->SMODE2.FFMD, isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off};
 				current = ps2_taa::shown(current, shown, src_uv, draw_rect);
 			}
 #endif

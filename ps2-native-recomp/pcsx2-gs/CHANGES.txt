@@ -61,12 +61,13 @@ For the player's anti-blur setting (g_ps2_anti_blur in runtime/src/gs/pcsx2/shim
   pcsx2/GS/Renderers/HW/GSRendererHW.cpp
                                     a full-screen blend with the frame shown before is not drawn
 
-For the anti-aliasing
+For the anti-aliasing and the effects
   pcsx2/GS/Renderers/Common/GSDevice.cpp, GSRenderer.cpp
                                     FXAA of a picture made of half the lines works on those lines, not on the doubled ones
   pcsx2/GS/Renderers/HW/GSRendererHW.cpp, Common/GSRenderer.cpp
                                     TAA (runtime/src/gs/pcsx2/taa.cpp, include/ps2_taa.h; Vulkan only): 3D is drawn a part of a pixel off, the
-                                    places of 2D are kept, and the picture is replaced on its way to the window. Off, nothing changes
+                                    places of 2D are kept, and the picture is replaced on its way to the window. The same for ambient
+                                    occlusion and real-time lighting, which need the depth of each picture. Off, nothing changes
 
 For the player's picture shape (g_ps2_wide_shape in runtime/src/gs/pcsx2/shim.cpp; 16:9, nothing changes)
   pcsx2/GS/Renderers/Common/GSRenderer.cpp

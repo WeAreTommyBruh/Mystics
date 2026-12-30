@@ -628,7 +628,7 @@ void set_widescreen(bool wide)
 	EmuConfig.CurrentAspectRatio = now; // the one the present reads
 }
 
-void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, bool taa)
+void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, std::uint32_t effects)
 {
 	const GSVSyncMode mode = !vsync ? GSVSyncMode::Disabled : fast ? GSVSyncMode::Mailbox : GSVSyncMode::FIFO;
 	if (g_gs_device->GetVSyncMode() != mode)
@@ -636,7 +636,10 @@ void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, bool taa)
 	// both fields in the same place, as the painter shows them (GSState::GIFRegHandlerXYOFFSET leaves the game's own half line out)
 	g_ps2_anti_blur = anti_blur;
 	g_plain.FXAA = EmuConfig.GS.FXAA = GSConfig.FXAA = fxaa;
-	ps2_taa::g_on = taa && ps2_taa::possible();
+	if (!ps2_taa::possible())
+		effects = 0;
+	ps2_taa::g_on = effects & 8;
+	ps2_taa::g_effects = effects & (1 | 4); // (depth of field is not there yet)
 	g_plain.InterlaceMode = EmuConfig.GS.InterlaceMode = GSConfig.InterlaceMode = anti_blur ? GSInterlaceMode::Off : GSInterlaceMode::Automatic;
 }
 
@@ -848,7 +851,7 @@ void close()
 
 void registers(std::uint64_t* ad, std::uint32_t count) { PS2GSStateAccess::registers(*g_gs_renderer, ad, count); }
 
-bool steadies() { return ps2_taa::possible(); }
+bool effects() { return ps2_taa::possible(); }
 
 void read_memory(std::uint8_t* memory) { PS2GSStateAccess::read_memory(*g_gs_renderer, memory); }
 
@@ -857,7 +860,7 @@ void read_memory(std::uint8_t* memory) { PS2GSStateAccess::read_memory(*g_gs_ren
 const Backend& backend()
 {
 	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
-		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close, registers, read_memory, steadies};
+		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close, registers, read_memory, effects};
 	return b;
 }
 

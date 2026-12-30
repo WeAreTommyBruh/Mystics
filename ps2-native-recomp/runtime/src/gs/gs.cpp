@@ -859,11 +859,11 @@ static std::uint32_t g_scale_beyond = 0;  // the resolution asked for when it is
 void offer(const Backend &backend) { g_offered = &backend; }
 const char *offered_backend() { return g_offered ? g_offered->name : nullptr; }
 
-// What the player set for the other renderer, handed on at the vertical blank: VSync (1), its fast kind (2), anti-blur (4), FXAA (8), TAA (16); -1: tell it anew.
+// What the player set for the other renderer, handed on at the vertical blank: VSync (1), its fast kind (2), anti-blur (4), FXAA (8), the effects (16 and up); -1: tell it anew.
 static std::atomic<int> g_backend_vsync{0};
 static int g_backend_player = -1;
-static std::atomic<bool> g_backend_steadies{false};
-bool backend_steadies() { return g_backend_steadies.load(std::memory_order_relaxed); }
+static std::atomic<bool> g_backend_effects{false};
+bool backend_effects() { return g_backend_effects.load(std::memory_order_relaxed); }
 void set_backend_vsync(bool on, bool fast) { g_backend_vsync.store((on ? 1 : 0) | (fast ? 2 : 0), std::memory_order_relaxed); }
 
 static bool backend_stats() {
@@ -975,11 +975,11 @@ static void backend_vsync(const Backend &b, const PrivRegs &r) {
         shown = now;
     }
     b.set_widescreen(g_options.widescreen);
-    if (const int player = g_backend_vsync.load(std::memory_order_relaxed) | (ps2::anti_blur() ? 4 : 0) | ((ps2::video_options() & 1u) ? 8 : 0) | ((ps2::video_effects() & 8u) ? 16 : 0);
+    if (const int player = g_backend_vsync.load(std::memory_order_relaxed) | (ps2::anti_blur() ? 4 : 0) | ((ps2::video_options() & 1u) ? 8 : 0) | static_cast<int>((ps2::video_effects() & 15u) << 4);
         player != g_backend_player) {
         g_backend_player = player;
-        b.set_player(player & 1, player & 2, player & 4, player & 8, player & 16);
-        g_backend_steadies.store(b.steadies(), std::memory_order_relaxed);
+        b.set_player(player & 1, player & 2, player & 4, player & 8, static_cast<std::uint32_t>(player) >> 4);
+        g_backend_effects.store(b.effects(), std::memory_order_relaxed);
     }
     b.vsync(r);
     frame_stats(&b);

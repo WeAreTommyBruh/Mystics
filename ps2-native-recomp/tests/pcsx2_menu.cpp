@@ -1,7 +1,7 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // No game data: our panel (the quick menu, a message) over the picture PCSX2's renderer presents, the live resolution and 16:9
 // (live as in a game). The window is never shown; what is checked is the buffer Windows is handed (present_capture.hpp).
-//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth]
+//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects]
 #include "present_capture.hpp"
 
 #include "gs/backend.hpp"
@@ -40,12 +40,12 @@ struct alignas(16) Quad {
     std::uint64_t d[2];
 };
 
-void sprite(int x0, int y0, int x1, int y1, std::uint32_t colour) {
+void sprite(int x0, int y0, int x1, int y1, std::uint32_t colour, bool depth = false) {
     const auto xyz = [](int x, int y) { return static_cast<std::uint64_t>(x * 16) | static_cast<std::uint64_t>(y * 16) << 16; };
     const std::vector<Quad> p = {{{10 | 1ull << 15 | 1ull << 60, 0xE}},
                                  {{1, 0x1A}},                                  // PRMODECONT
                                  {{10ull << 16, 0x4C}},                        // FRAME_1: at 0, 640 wide
-                                 {{140 | 1ull << 24 | 1ull << 32, 0x4E}},      // ZBUF_1, depth not written
+                                 {{140 | 1ull << 24 | (depth ? 0ull : 1ull << 32), 0x4E}},  // ZBUF_1, depth written (0, as far as can be) or not
                                  {{639ull << 16 | 447ull << 48, 0x40}},        // SCISSOR_1
                                  {{0, 0x18}},                                  // XYOFFSET_1
                                  {{0x30000, 0x47}},                            // TEST_1
@@ -64,14 +64,26 @@ void triangle() {
     gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
 }
 
+// A 3D valley: two walls of one colour, near (z big) at the sides of the picture and far in its middle.
+void valley() {
+    const auto xyz = [](std::uint64_t x, std::uint64_t y, std::uint64_t z) { return x * 16 | y * 16 << 16 | z << 32; };
+    const std::uint64_t colour = 0x80A0A0A0ull | 0x3F000000ull << 32;  // Q = 0.5
+    for (const std::uint64_t side : {0u, 640u}) {
+        const std::vector<Quad> p = {{{9 | 1ull << 15 | 1ull << 60, 0xE}}, {{140 | 1ull << 24, 0x4E}}, {{0x50000, 0x47}}, {{4, 0x00}}, {{colour, 0x01}}, {{0, 0x18}},
+                                     {{xyz(side, 0, 2500000), 0x05}}, {{xyz(320, 0, 2000000), 0x05}}, {{xyz(side, 448, 2500000), 0x05}}, {{xyz(320, 448, 2000000), 0x05}}};
+        gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+    }
+}
+
 capture::Picture g_shown;
 int g_presents = 0;
 bool g_slanted = false;  // "smooth"
+bool g_valley = false;   // "effects"
 
 void draw_game() {
-    if (g_slanted) {
-        sprite(0, 0, 640, 448, 0x80101010);
-        triangle();
+    if (g_slanted || g_valley) {
+        sprite(0, 0, 640, 448, 0x80101010, g_valley);
+        g_valley ? valley() : triangle();
         for (int i = 0; i < 6; ++i) sprite(330 + i * 20, 180 + i * 7, 340 + i * 20, 240 + i * 7, 0x8000C0FF);  // a "text" over it
         return;
     }
@@ -214,10 +226,10 @@ void smooth(const std::string &api, Resize resize) {
         frames(48);
         const capture::Picture taa = g_shown;
         if (api != "vulkan") {
-            check(name + "TAA is not offered here", !gs::backend_steadies());
+            check(name + "TAA is not offered here", !gs::backend_effects());
             same((name + "and changes nothing").c_str(), plain, taa);
         } else {
-            check(name + "TAA is offered", gs::backend_steadies());
+            check(name + "TAA is offered", gs::backend_effects());
             check(name + "TAA makes the side straighter", steps(taa) < steps(plain) * (scale == 1 ? 0.9 : 0.7), num(steps(plain)) + " to " + num(steps(taa)));
             check(name + "TAA leaves the text", text_changed(plain, taa, all) == 0, std::to_string(text_changed(plain, taa, all)) + " of " + std::to_string(all));
             std::size_t most = 0;
@@ -251,6 +263,82 @@ void smooth(const std::string &api, Resize resize) {
     resize(800, 600);
     frames(16);
     set_video_options(0);
+    set_video_effects(0);
+    frames(8);
+    same("the first size and both off again", before, g_shown);
+}
+
+// The mean of the red of a part of the picture, all in hundredths.
+double brightness(const capture::Picture &p, std::uint32_t x0, std::uint32_t x1, std::uint32_t y0 = 60, std::uint32_t y1 = 85) {
+    double sum = 0.0;
+    std::size_t n = 0;
+    for (std::uint32_t y = p.height * y0 / 100; y < p.height * y1 / 100; ++y)
+        for (std::uint32_t x = p.width * x0 / 100; x < p.width * x1 / 100; ++x) sum += p.rgba[y * p.width + x] & 0xFF, ++n;
+    return n ? sum / static_cast<double>(n) : 0.0;
+}
+
+// "effects": ambient occlusion and real-time lighting over the valley with a "text" on it, at 1x and 4x.
+template <typename Resize>
+void effects(const std::string &api, Resize resize) {
+    const auto num = [](double v) { char s[32]; std::snprintf(s, sizeof s, "%.2f", v); return std::string(s); };
+    g_valley = true;
+    set_anti_blur(true);
+    set_video_options(0);
+    for (const std::uint32_t scale : {1u, 4u}) {
+        set_video_scale(scale);
+        set_video_effects(0);
+        frames(8);
+        const std::string name = std::to_string(scale) + "x: ";
+        const capture::Picture plain = g_shown;
+        std::size_t all = 0;
+        text_changed(plain, plain, all);
+        const double wall = brightness(plain, 10, 30);
+        check(name + "the valley and the text are there", std::abs(wall - 0xA0) < 1.0 && all > 500, num(wall) + ", " + std::to_string(all));
+        const auto text = [&](const std::string &what) { check(name + what, text_changed(plain, g_shown, all) == 0, std::to_string(text_changed(plain, g_shown, all)) + " of " + std::to_string(all)); };
+
+        set_video_effects(1);
+        frames(8);
+        if (api != "vulkan") {
+            check(name + "the effects are not offered here", !gs::backend_effects());
+            same(name + "ambient occlusion changes nothing", plain, g_shown);
+            set_video_effects(4);
+            frames(8);
+            same(name + "lighting changes nothing", plain, g_shown);
+        } else {
+            check(name + "the effects are offered", gs::backend_effects());
+            check(name + "ambient occlusion darkens the bottom of the valley", brightness(g_shown, 49, 51) < wall - 5.0, num(brightness(g_shown, 49, 51)));
+            check(name + "and not its walls", std::abs(brightness(g_shown, 10, 30) - wall) < 0.5 && std::abs(brightness(g_shown, 70, 90) - wall) < 0.5, num(brightness(g_shown, 10, 30)) + ", " + num(brightness(g_shown, 70, 90)));
+            text("ambient occlusion leaves the text");
+            set_video_effects(4);
+            frames(8);
+            const double left = brightness(g_shown, 10, 30), right = brightness(g_shown, 70, 90);
+            check(name + "lighting tells the walls apart", left < wall - 1.0 && right > wall + 3.0, num(left) + ", " + num(right));
+            text("lighting leaves the text");
+            const capture::Picture last = g_shown;
+            gs::backend()->present_again();
+            same(name + "the same picture once more", last, g_shown);
+            set_video_effects(1 | 4 | 8);
+            frames(48);
+            check(name + "both with TAA", std::abs(brightness(g_shown, 10, 30) - left) < 1.0 && std::abs(brightness(g_shown, 70, 90) - right) < 1.0 && brightness(g_shown, 49, 51) < wall - 3.0,
+                  num(brightness(g_shown, 10, 30)) + ", " + num(brightness(g_shown, 49, 51)) + ", " + num(brightness(g_shown, 70, 90)));
+            text("both with TAA leave the text");
+            set_video_effects(2);
+            frames(8);
+            same(name + "depth of field is not there and changes nothing", plain, g_shown);
+        }
+        set_video_effects(0);
+        frames(8);
+        same(name + "all off again", plain, g_shown);
+    }
+    // another window size with both on, and back
+    const capture::Picture before = g_shown;
+    set_video_effects(1 | 4);
+    frames(4);
+    resize(1000, 400);
+    frames(8);
+    check("both on: the new window size", g_shown.width == 1000 && g_shown.height == 400 && std::count_if(g_shown.rgba.begin(), g_shown.rgba.end(), [](std::uint32_t c) { return (c & 0xFFFFFF) == 0x00C0FF; }) > 200);
+    resize(800, 600);
+    frames(8);
     set_video_effects(0);
     frames(8);
     same("the first size and both off again", before, g_shown);
@@ -314,6 +402,14 @@ int main(int argc, char **argv) {
         smooth(api, resize);
         gs::close_backend();
         std::printf("%s, smooth: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
+        std::fflush(stdout);
+        std::_Exit(g_failed ? 1 : 0);
+    }
+
+    if (argc > 2 && std::string(argv[2]) == "effects") {
+        effects(api, resize);
+        gs::close_backend();
+        std::printf("%s, effects: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
         std::fflush(stdout);
         std::_Exit(g_failed ? 1 : 0);
     }

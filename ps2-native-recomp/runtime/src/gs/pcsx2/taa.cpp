@@ -6,11 +6,18 @@
 //   again()   the same picture once more
 // The past is dropped as a whole when the size changes, and place by place where the match is poor (a camera cut, a new scene, a thing coming out
 // from behind another), so nothing has to tell it about cuts.
+//
+// Ambient occlusion and real-time lighting (GAME_PATCHES.md W7, W8) are done in the first of those passes, alone or before the blending. They need
+// the depth of the scene in the picture shown. Both frame buffers share one depth buffer, so it is copied before the next picture draws over it.
+// The 2D mostly writes no depth, so the depth does not tell it: a pixel is 2D where a 2D shape was drawn (a bit for each pixel of the GS) and the
+// picture is not what it was before the first of them (a copy): the see-through places of a letter or a pointer are still the scene. Water is
+// found the same way. What was drawn without a depth test, and 2D from before the 3D, is left out as a whole.
 #include "ps2_taa.h"
 
 #include "GS/Renderers/Common/GSDevice.h"
 #include "GS/Renderers/Common/GSVertex.h"
 #ifdef ENABLE_VULKAN
+#include "GS/Renderers/HW/GSTextureCache.h"
 #include "GS/Renderers/Vulkan/GSDeviceVK.h"
 #include "GS/Renderers/Vulkan/VKBuilders.h"
 #include "GS/Renderers/Vulkan/VKShaderCache.h"
@@ -29,6 +36,7 @@
 namespace ps2_taa {
 
 bool g_on = false;
+std::uint32_t g_effects = 0;
 float g_shift_x = 0.0f, g_shift_y = 0.0f;
 
 namespace {
@@ -37,17 +45,34 @@ namespace {
 
 constexpr int kWide = 1024, kHigh = 512; // one bit for each of the GS's pixels: 64 KB, what one vkCmdUpdateBuffer takes
 
+enum Plane
+{
+	flat,  // 2D
+	water,
+	bare,  // nothing for the effects here, whatever the picture has
+	kPlanes
+};
+using Bits = std::uint32_t[kHigh][kWide / 32];
+
 // A frame buffer that was shown: the game draws the next picture into one while the other is on the screen
 struct Buffer
 {
 	std::uint32_t block = ~0u, blocks = 0;
 	float x = 0.0f, y = 0.0f; // the shift of its 3D, window pixels
 	bool begun = false;       // drawn into since it was shown
-	bool any = false;         // a bit is set
-	std::uint32_t flat[kHigh][kWide / 32] = {};
+	bool any[kPlanes] = {};   // a bit is set
+	// for the effects
+	bool scene = false;                       // it has 3D
+	bool depth_new = false, has_depth = false; // the 3D's depth is still to be copied; is in `depth`
+	bool has_before[2] = {};
+	std::uint32_t width = 0, depth_block = ~0u, depth_format = 0;
+	GSTexture* depth = nullptr;               // copies, kept from picture to picture
+	GSTexture* before[2] = {};                // the picture before its first 2D, before its first water
+	Bits bits[kPlanes] = {};
 };
 Buffer g_buffers[2];
 int g_newest = 0;
+Buffer* g_last_drawn = nullptr; // whose 3D the depth buffer holds
 std::uint32_t g_place = 0;
 float g_now_x = 0.0f, g_now_y = 0.0f;   // window pixels
 float g_unit_x = 0.0f, g_unit_y = 0.0f; // the GS's pixels in one of the window's
@@ -68,24 +93,80 @@ Buffer* buffer_of(std::uint32_t block)
 	return nullptr;
 }
 
+// A new picture in it. The bits stay: the game clears the picture with a shape (mark_all), or draws over what is there.
+void begin(Buffer& b)
+{
+	b.begun = true;
+	b.scene = b.depth_new = b.has_depth = b.has_before[0] = b.has_before[1] = false;
+}
+
+void drop_copies(Buffer& b)
+{
+	for (GSTexture** t : {&b.depth, &b.before[0], &b.before[1]})
+	{
+		if (*t && g_gs_device)
+			g_gs_device->Recycle(*t);
+		*t = nullptr;
+	}
+	b.has_depth = b.has_before[0] = b.has_before[1] = false;
+}
+
+void reset(Buffer& b)
+{
+	drop_copies(b);
+	b = {};
+	if (g_last_drawn == &b)
+		g_last_drawn = nullptr;
+}
+
+// what is drawn in the frame or depth buffer at this place, as it is now
+bool copy(GSTexture*& to, std::uint32_t block, std::uint32_t width, bool depth)
+{
+#ifdef ENABLE_VULKAN
+	GSTextureCache::Target* const t = g_texture_cache ? g_texture_cache->GetExactTarget(block, width, depth ? GSTextureCache::DepthStencil : GSTextureCache::RenderTarget, 0) : nullptr;
+	GSTexture* const from = t && t->m_TEX0.TBP0 == block && t->GetScale() == GSConfig.UpscaleMultiplier ? t->GetTexture() : nullptr;
+	if (!from)
+		return false;
+	if (to && (to->GetWidth() != from->GetWidth() || to->GetHeight() != from->GetHeight() || to->GetFormat() != from->GetFormat()))
+	{
+		g_gs_device->Recycle(to);
+		to = nullptr;
+	}
+	if (!to)
+		to = g_gs_device->CreateCompatible(from, false);
+	if (!to)
+		return false;
+	g_gs_device->CopyRect(from, to, GSVector4i(0, 0, from->GetWidth(), from->GetHeight()), 0, 0);
+	return true;
+#else
+	return false;
+#endif
+}
+
+void keep_depth(Buffer& b)
+{
+	b.has_depth = copy(b.depth, b.depth_block, b.width, true);
+	b.depth_new = false;
+}
+
 // the pixels from x0 up to x1 of a row, x1 not included
-void mark_row(Buffer& b, int y, int x0, int x1, bool set)
+void mark_row(Bits& to, int y, int x0, int x1, bool set)
 {
 	for (int x = x0; x < x1;)
 	{
 		const int n = std::min(32 - (x & 31), x1 - x);
 		const std::uint32_t bits = (n == 32 ? ~0u : (1u << n) - 1) << (x & 31);
-		std::uint32_t& word = b.flat[y][x >> 5];
+		std::uint32_t& word = to[y][x >> 5];
 		word = set ? word | bits : word & ~bits;
 		x += n;
 	}
 }
 
-void mark_all(Buffer& b, bool set)
+void mark_all(Buffer& b, Plane plane, bool set)
 {
-	if (set || b.any)
-		std::memset(b.flat, set ? 0xFF : 0, sizeof b.flat);
-	b.any = set;
+	if (set || b.any[plane])
+		std::memset(b.bits[plane], set ? 0xFF : 0, sizeof(Bits));
+	b.any[plane] = set;
 }
 
 struct Point
@@ -93,7 +174,7 @@ struct Point
 	float x, y;
 };
 
-void mark_triangle(Buffer& b, const Point (&v)[3], const Shapes& s, bool set)
+void mark_triangle(Bits& to, const Point (&v)[3], const Shapes& s, bool set)
 {
 	const auto low = [](float a, float c, float d) { return std::min(a, std::min(c, d)); };
 	const auto high = [](float a, float c, float d) { return std::max(a, std::max(c, d)); };
@@ -117,12 +198,13 @@ void mark_triangle(Buffer& b, const Point (&v)[3], const Shapes& s, bool set)
 			right = std::max(right, std::max(xa, xc));
 		}
 		if (left <= right)
-			mark_row(b, y, std::max(s.left, static_cast<int>(std::floor(left))), std::min(s.right, static_cast<int>(std::ceil(right))), set);
+			mark_row(to, y, std::max(s.left, static_cast<int>(std::floor(left))), std::min(s.right, static_cast<int>(std::ceil(right))), set);
 	}
 }
 
-void mark(Buffer& b, const Shapes& s, bool set)
+void mark(Buffer& b, Plane plane, const Shapes& s, bool set)
 {
+	Bits& to = b.bits[plane];
 	const auto point = [&](std::uint32_t i) {
 		const GSVertex& v = s.vertices[s.indices[i]];
 		return Point{static_cast<float>(static_cast<int>(v.XYZ.X) - s.offset_x) / 16.0f, static_cast<float>(static_cast<int>(v.XYZ.Y) - s.offset_y) / 16.0f};
@@ -135,85 +217,127 @@ void mark(Buffer& b, const Shapes& s, bool set)
 			const int x0 = std::max(s.left, static_cast<int>(std::floor(std::min(a.x, c.x)))), x1 = std::min(s.right, static_cast<int>(std::ceil(std::max(a.x, c.x))));
 			const int y0 = std::max(s.top, static_cast<int>(std::floor(std::min(a.y, c.y)))), y1 = std::min(s.bottom, static_cast<int>(std::ceil(std::max(a.y, c.y))));
 			for (int y = y0; y < y1; y++)
-				mark_row(b, y, x0, x1, set);
+				mark_row(to, y, x0, x1, set);
 		}
 	}
 	else
 	{
 		for (std::uint32_t i = 0; i + 2 < s.count; i += 3)
-			mark_triangle(b, {point(i), point(i + 1), point(i + 2)}, s, set);
+			mark_triangle(to, {point(i), point(i + 1), point(i + 2)}, s, set);
 	}
-	b.any |= set;
+	b.any[plane] |= set;
 }
 
 } // namespace
 
-// 3D: triangles with perspective and a real depth test. The 2D stays in place, also where it is drawn as triangles with a depth test but no
-// perspective (Q 1 at every corner: Legaia 2's AP gauges in battle).
+// 3D: triangles with perspective, or at least a depth of their own at each corner (the shadows under Legaia 2's characters are in screen
+// coordinates), and a real depth test. The 2D stays in place, also where it is drawn as triangles with a depth test but no perspective (Q 1 at every
+// corner: the AP gauges in battle).
 void shapes(const Shapes& in)
 {
 	g_shift_x = g_shift_y = 0.0f;
-	if (!g_on || !in.count || !in.writes_colour)
+	if (!watching() || !in.count)
+		return;
+	if (g_effects && g_last_drawn && g_last_drawn->depth_new && g_last_drawn->block != in.block &&
+		((in.writes_depth && in.depth_block == g_last_drawn->depth_block) || in.block == g_last_drawn->depth_block))
+		keep_depth(*g_last_drawn); // the next picture is about to draw over it
+	if (!in.writes_colour)
 		return;
 	Buffer* const b = buffer_of(in.block);
 	if (b && !b->begun)
 	{ // a new picture: the 3D's next place
-		b->begun = true;
+		begin(*b);
 		g_place = g_place % 8 + 1;
-		g_now_x = halton(g_place, 2) - 0.5f;
-		g_now_y = halton(g_place, 3) - 0.5f;
+		g_now_x = g_on ? halton(g_place, 2) - 0.5f : 0.0f;
+		g_now_y = g_on ? halton(g_place, 3) - 0.5f : 0.0f;
 		b->x = b->y = 0.0f;
 	}
-	bool flat = in.screen_coordinates;
-	if (!flat)
+	const auto corner = [&](std::uint32_t i) -> const GSVertex& { return in.vertices[in.indices[i]]; };
+	// (2D has no fog; a glow in the world is added on, tested for depth and placed as 3D is)
+	bool plain = !in.fog && !(in.blended && in.adds && in.depth_test && !in.writes_depth && !in.screen_coordinates);
+	if (plain && !in.screen_coordinates)
 	{
-		flat = true;
-		for (std::uint32_t i = 0; i < in.count && flat; i++)
-			flat = in.vertices[in.indices[i]].RGBAQ.Q == 1.0f;
+		for (std::uint32_t i = 0; i < in.count && plain; i++)
+			plain = corner(i).RGBAQ.Q == 1.0f;
+	}
+	if (in.triangles)
+	{
+		for (std::uint32_t i = 0; i + 2 < in.count && plain; i += 3)
+			plain = corner(i).XYZ.Z == corner(i + 1).XYZ.Z && corner(i).XYZ.Z == corner(i + 2).XYZ.Z;
 	}
 	Shapes s = in;
 	s.left = std::max(s.left, 0);
 	s.top = std::max(s.top, 0);
 	s.right = std::min(s.right, kWide);
 	s.bottom = std::min(s.bottom, kHigh);
-	if (s.triangles && !flat && s.depth_test)
+	if (s.triangles && !plain && s.depth_test)
 	{
+		if (!b)
+			return; // not a picture that is shown: nothing would know of its shift
 		g_shift_x = g_now_x * g_unit_x;
 		g_shift_y = g_now_y * g_unit_y;
-		if (b)
+		b->x = g_now_x;
+		b->y = g_now_y;
+		b->scene = true;
+		if (s.writes_depth)
 		{
-			b->x = g_now_x;
-			b->y = g_now_y;
-			if (b->any && s.writes_depth)
-				mark(*b, s, false); // it lies over 2D drawn before
+			b->width = s.width;
+			b->depth_block = s.depth_block;
+			b->depth_format = s.depth_format;
+			b->depth_new = true;
+			g_last_drawn = b;
+		}
+		if (s.layered && g_effects)
+		{
+			if (!b->has_before[1])
+				b->has_before[1] = copy(b->before[1], s.block, s.width, false);
+			mark(*b, water, s, true);
+		}
+		else if (s.writes_depth)
+		{ // it lies over what was drawn before
+			for (const Plane plane : {flat, water, bare})
+				if (b->any[plane])
+					mark(*b, plane, s, false);
 		}
 		return;
 	}
 	// (a glow in the world, a sprite placed in 3D: neither moved nor noted)
-	if (!b || !(s.sprites || s.triangles) || !(flat || !s.depth_test))
+	if (!b || !(s.sprites || s.triangles) || !(plain || !s.depth_test))
 		return;
+	bool whole = false;
 	if (s.sprites && s.count == 2)
 	{
-		const GSVertex &v0 = s.vertices[s.indices[0]], &v1 = s.vertices[s.indices[1]];
+		const GSVertex &v0 = corner(0), &v1 = corner(1);
 		const float w = std::abs(static_cast<float>(v1.XYZ.X) - static_cast<float>(v0.XYZ.X)) / 16.0f, h = std::abs(static_cast<float>(v1.XYZ.Y) - static_cast<float>(v0.XYZ.Y)) / 16.0f;
-		if (w * 10.0f >= static_cast<float>(in.right - in.left) * 9.0f && h * 10.0f >= static_cast<float>(in.bottom - in.top) * 9.0f)
-		{
-			// over the whole picture: blended it is a fade or the game's own blur, plain colour clears the picture, a texture is a film or a drawing
-			if (!s.blended)
-				mark_all(*b, s.textured);
-			return;
-		}
+		whole = w * 10.0f >= static_cast<float>(in.right - in.left) * 9.0f && h * 10.0f >= static_cast<float>(in.bottom - in.top) * 9.0f;
 	}
-	mark(*b, s, true);
+	if (whole && s.blended)
+		return; // over the whole picture: blended it is a fade or the game's own blur, plain colour clears the picture, a texture is a film or a drawing
+	if (whole)
+	{
+		for (const Plane plane : {flat, water, bare})
+			mark_all(*b, plane, s.textured && plane != water);
+		if (!s.textured)
+			b->scene = false;
+		return;
+	}
+	if (g_effects)
+	{
+		if (plain && b->scene && !b->has_before[0])
+			b->has_before[0] = copy(b->before[0], s.block, s.width, false);
+		if (!plain || !b->has_before[0])
+			mark(*b, bare, s, true);
+	}
+	mark(*b, flat, s, true);
 }
 
 void written(std::uint32_t block)
 {
-	if (!g_on)
+	if (!watching())
 		return;
 	for (Buffer& b : g_buffers)
-		if (b.block != ~0u && block >= b.block && block < b.block + b.blocks)
-			b.begun = true;
+		if (b.block != ~0u && block >= b.block && block < b.block + b.blocks && !b.begun)
+			begin(b);
 }
 
 #ifdef ENABLE_VULKAN
@@ -240,10 +364,23 @@ struct Params
 {
 	std::uint32_t w, h, w1, h1, w2, h2;
 	float have_last;
-	std::uint32_t pad;
+	std::uint32_t options; // kFourReads and the effects
 	float off[2], grain[2];
 	float source[4], native[4];
+	float scale;                 // of the GS's pixels
+	std::uint32_t depth_format;  // its PSM, bit 8: the lines are shown twice
 };
+static_assert(sizeof(Params) <= 128); // what every Vulkan driver has
+
+enum : std::uint32_t
+{
+	kOcclusion = 1,
+	kLighting = 4,
+	kFourReads = 16,   // for the temporal anti-aliasing
+	kBefore2D = 32,    // the copies are there
+	kBeforeWater = 64,
+};
+constexpr std::uint32_t kBindings = 16, kMemories = 9;
 
 struct Memory
 {
@@ -265,7 +402,8 @@ struct Resources
 	int now = 0;
 	bool have_last = false;
 	float last_x = 0.0f, last_y = 0.0f; // the shift of the last picture's 3D
-	std::uint32_t last_block = ~0u;
+	std::uint32_t last_block = ~0u, last_options = 0;
+	bool have_picture = false; // of last_block and last_options, in `result` with the temporal anti-aliasing, else in `picture`
 } g_res;
 
 GSDeviceVK& device() { return *GSDeviceVK::GetInstance(); }
@@ -299,7 +437,7 @@ void release_sized()
 	for (Memory* m : {&r.motion2, &r.motion1, &r.motion, &r.exact})
 		drop(*m);
 	r.w = r.h = 0;
-	r.have_last = false;
+	r.have_last = r.have_picture = false;
 }
 
 bool make_pipelines()
@@ -308,8 +446,8 @@ bool make_pipelines()
 	const VkDevice dev = device().GetDevice();
 	Vulkan::DescriptorSetLayoutBuilder slb;
 	slb.SetPushFlag();
-	for (std::uint32_t i = 0; i < 12; i++)
-		slb.AddBinding(i, i < 2 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
+	for (std::uint32_t i = 0; i < kBindings; i++)
+		slb.AddBinding(i, i < 2 || i >= 3 + kMemories ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : i == 2 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT);
 	r.set = slb.Create(dev);
 	if (r.set != VK_NULL_HANDLE)
 	{
@@ -318,7 +456,7 @@ bool make_pipelines()
 		plb.AddDescriptorSet(r.set);
 		r.layout = plb.Create(dev);
 	}
-	r.made = r.layout != VK_NULL_HANDLE && make(r.flat, sizeof g_buffers[0].flat);
+	r.made = r.layout != VK_NULL_HANDLE && make(r.flat, sizeof g_buffers[0].bits);
 	for (int i = 0; i < kPasses && r.made; i++)
 	{
 		const std::string text = "#version 460 core\n#define PASS_" + std::string(kPassNames[i]) + " 1\n" + kShader;
@@ -336,7 +474,7 @@ bool make_pipelines()
 	if (!r.made)
 	{
 		r.failed = true;
-		std::fprintf(stderr, "[gs] temporal anti-aliasing: its shaders could not be made; it stays off\n");
+		std::fprintf(stderr, "[gs] temporal anti-aliasing and effects: their shaders could not be made; they stay off\n");
 	}
 	return r.made;
 }
@@ -368,12 +506,12 @@ bool fit(std::uint32_t w, std::uint32_t h)
 	{
 		release_sized();
 		r.failed = true;
-		std::fprintf(stderr, "[gs] temporal anti-aliasing: not enough graphics memory; it stays off\n");
+		std::fprintf(stderr, "[gs] temporal anti-aliasing and effects: not enough graphics memory; they stay off\n");
 		return false;
 	}
 	r.w = w;
 	r.h = h;
-	std::fprintf(stderr, "[gs] temporal anti-aliasing at %ux%u\n", w, h);
+	std::fprintf(stderr, "[gs] temporal anti-aliasing and effects at %ux%u\n", w, h);
 	return true;
 }
 
@@ -383,15 +521,17 @@ void wait_for(VkCommandBuffer cmd, VkPipelineStageFlags before, VkAccessFlags wr
 	vkCmdPipelineBarrier(cmd, before, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 
-void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTextureVK* last, GSTextureVK* target, std::uint32_t w, std::uint32_t h)
+// scene: for `take`, the depth, the frame buffer as shown, and as it was before the 2D and before the water
+void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTextureVK* last, GSTextureVK* target, std::uint32_t w, std::uint32_t h, GSTextureVK* const* scene = nullptr)
 {
 	Resources& r = g_res;
 	const int i = r.now;
 	const VkSampler smooth = device().GetLinearSampler();
 	const VkDescriptorImageInfo images[3] = {{smooth, now->GetView(), now->GetVkLayout()}, {smooth, last->GetView(), last->GetVkLayout()}, {VK_NULL_HANDLE, target->GetView(), target->GetVkLayout()}};
-	const Memory* const memory[9] = {&r.flat, &r.luma1[1 - i], &r.luma1[i], &r.luma2[1 - i], &r.luma2[i], &r.motion2, &r.motion1, &r.motion, &r.exact};
-	VkDescriptorBufferInfo buffers[9];
-	VkWriteDescriptorSet writes[12];
+	const Memory* const memory[kMemories] = {&r.flat, &r.luma1[1 - i], &r.luma1[i], &r.luma2[1 - i], &r.luma2[i], &r.motion2, &r.motion1, &r.motion, &r.exact};
+	VkDescriptorBufferInfo buffers[kMemories];
+	VkDescriptorImageInfo scenes[4];
+	VkWriteDescriptorSet writes[kBindings];
 	std::uint32_t count = 0;
 	const auto add = [&](std::uint32_t binding, VkDescriptorType type, const VkDescriptorImageInfo* image, const VkDescriptorBufferInfo* buffer) {
 		writes[count++] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, VK_NULL_HANDLE, binding, 0, 1, type, image, buffer, nullptr};
@@ -400,7 +540,12 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 	add(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[1], nullptr);
 	if (pass == take || pass == resolve)
 		add(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &images[2], nullptr);
-	for (std::uint32_t b = 0; b < 9; b++)
+	for (std::uint32_t k = 0; k < 4 && scene; k++)
+	{
+		scenes[k] = {device().GetPointSampler(), scene[k]->GetView(), scene[k]->GetVkLayout()};
+		add(3 + kMemories + k, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &scenes[k], nullptr);
+	}
+	for (std::uint32_t b = 0; b < kMemories; b++)
 	{
 		buffers[b] = {memory[b]->buffer, 0, VK_WHOLE_SIZE};
 		add(3 + b, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &buffers[b]);
@@ -412,8 +557,8 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 	wait_for(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 }
 
-// PS2_PRESENT_DUMP=<folder> with PS2_PRESENT_DUMP_AT=<first>[:<count>]: these pictures (counted from the start of TAA) as the window gets them,
-// present_<n>.ppm, and before TAA, plain_<n>.ppm
+// PS2_PRESENT_DUMP=<folder> with PS2_PRESENT_DUMP_AT=<first>[:<count>]: these pictures (counted from the first with TAA or an effect) as the window
+// gets them, present_<n>.ppm, and with TAA before it, plain_<n>.ppm
 void dump(GSTexture* texture, const char* name, std::uint32_t n)
 {
 	const int w = texture->GetWidth(), h = texture->GetHeight();
@@ -458,8 +603,9 @@ void dump_wanted()
 	if (n < first || n >= first + count)
 		return;
 	std::fprintf(stderr, "[gs] taa picture %u: its 3D is %.3f, %.3f window pixels off\n", n, static_cast<double>(g_res.last_x), static_cast<double>(g_res.last_y));
-	dump(g_res.result[g_res.now].get(), "present", n);
-	dump(g_res.picture[g_res.now].get(), "plain", n);
+	dump((g_on ? g_res.result : g_res.picture)[g_res.now].get(), "present", n);
+	if (g_on)
+		dump(g_res.picture[g_res.now].get(), "plain", n);
 }
 
 // whole window pixels: half a pixel off would soften the result once more
@@ -478,23 +624,23 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
 	const float w = place.z - place.x, h = place.w - place.y;
-	if (!g_on || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
+	if (!watching() || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
 	{
-		r.have_last = false;
+		r.have_last = r.have_picture = false;
 		g_unit_x = g_unit_y = 0.0f;
 		return picture;
 	}
 	const GSVector4 size = p.from.zwxy() - p.from, part = p.to.zwxy() - p.to; // xy: how large
 	if (!(size.x > 0.0f && size.y > 0.0f && part.x > 0.0f && part.y > 0.0f))
 	{
-		r.have_last = false;
+		r.have_last = r.have_picture = false;
 		return picture;
 	}
 	Buffer* b = buffer_of(p.block);
 	if (!b)
 	{ // a buffer not seen lately takes the place of the one shown longest ago
 		b = &g_buffers[1 - g_newest];
-		*b = {};
+		reset(*b);
 		b->block = p.block;
 		b->begun = true;
 	}
@@ -506,14 +652,46 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	g_unit_x = native[2] / w;
 	g_unit_y = native[3] / h;
 
-	const bool same = r.have_last && !b->begun && !p.fields && r.last_block == p.block;
+	// what the effects need of the scene in this picture
+	std::uint32_t options = g_on ? kFourReads : 0;
+	GSTextureVK* scene[4];
+	std::fill(std::begin(scene), std::end(scene), static_cast<GSTextureVK*>(picture));
+	if (g_effects && b->scene)
+	{
+		if (b->depth_new)
+			keep_depth(*b);
+		GSTextureCache::Target* const t = b->has_depth ? g_texture_cache->GetExactTarget(b->block, b->width, GSTextureCache::RenderTarget, 0) : nullptr;
+		if (t && t->m_TEX0.TBP0 == b->block && t->GetTexture() && t->GetScale() == GSConfig.UpscaleMultiplier)
+		{
+			options |= g_effects;
+			scene[0] = static_cast<GSTextureVK*>(b->depth);
+			scene[1] = static_cast<GSTextureVK*>(t->GetTexture());
+			for (int i = 0; i < 2; i++)
+			{
+				if (!b->has_before[i])
+					continue;
+				options |= i ? kBeforeWater : kBefore2D;
+				scene[2 + i] = static_cast<GSTextureVK*>(b->before[i]);
+			}
+		}
+	}
+	if (!g_on)
+		r.have_last = false;
+	if (!options)
+	{ // no temporal anti-aliasing and no 3D in the picture
+		b->begun = false;
+		r.have_picture = false;
+		return picture;
+	}
+	const bool same = r.have_picture && !b->begun && !p.fields && r.last_block == p.block && r.last_options == options;
 	const GSVector4 source = uv;
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;
 	if (same)
-		return r.result[r.now].get();
+		return (g_on ? r.result : r.picture)[r.now].get();
 	r.now ^= 1;
 	r.last_block = p.block;
+	r.last_options = options;
 	b->begun = false;
 
 	GSDeviceVK& d = device();
@@ -521,27 +699,40 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	const VkCommandBuffer cmd = d.GetCurrentCommandBuffer();
 	GSTextureVK* const from = static_cast<GSTextureVK*>(picture);
 	GSTextureVK *const now = r.picture[r.now].get(), *const last = r.picture[1 - r.now].get(), *const made = r.result[r.now].get(), *const before = r.result[1 - r.now].get();
-	for (GSTextureVK* t : {from, now, last, made, before})
+	for (GSTextureVK* t : {from, now, last, made, before, scene[0], scene[1], scene[2], scene[3]})
 		t->SetUseFenceCounter(d.GetCurrentFenceCounter());
-	from->CommitClear();
-	from->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+	for (GSTextureVK* t : {from, scene[0], scene[1], scene[2], scene[3]})
+	{
+		t->CommitClear();
+		t->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+	}
 	last->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	before->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	now->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
 	made->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
 	const VkMemoryBarrier upload = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, 0, VK_ACCESS_TRANSFER_WRITE_BIT};
 	vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &upload, 0, nullptr, 0, nullptr);
-	vkCmdUpdateBuffer(cmd, r.flat.buffer, 0, sizeof b->flat, b->flat);
+	for (int plane = 0; plane < (options & g_effects ? kPlanes : 1); plane++)
+		vkCmdUpdateBuffer(cmd, r.flat.buffer, sizeof(Bits) * plane, sizeof(Bits), b->bits[plane]);
 	wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
 
 	const auto grain = [](float unit) { return std::clamp(1.0f / std::max(unit * GSConfig.UpscaleMultiplier, 0.01f), 1.0f, 8.0f); };
-	const Params q = {r.w, r.h, r.w1, r.h1, r.w2, r.h2, r.have_last ? 1.0f : 0.0f, 0, {r.last_x - b->x, r.last_y - b->y}, {grain(g_unit_x), grain(g_unit_y)},
-		{source.x, source.y, source.z - source.x, source.w - source.y}, {native[0], native[1], native[2], native[3]}};
+	const Params q = {r.w, r.h, r.w1, r.h1, r.w2, r.h2, r.have_last ? 1.0f : 0.0f, options, {r.last_x - b->x, r.last_y - b->y}, {grain(g_unit_x), grain(g_unit_y)},
+		{source.x, source.y, source.z - source.x, source.w - source.y}, {native[0], native[1], native[2], native[3]},
+		GSConfig.UpscaleMultiplier, b->depth_format | (p.doubled ? 0x100u : 0u)};
 	r.last_x = b->x;
 	r.last_y = b->y;
-	run(cmd, take, q, from, last, now, r.w, r.h);
+	run(cmd, take, q, from, last, now, r.w, r.h, scene);
 	now->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
+	now->SetState(GSTexture::State::Dirty);
+	r.have_picture = true;
+	if (!g_on)
+	{
+		d.InvalidateCachedState();
+		dump_wanted();
+		return now;
+	}
 	run(cmd, reduce1, q, now, last, made, r.w1, r.h1);
 	run(cmd, reduce2, q, now, last, made, r.w2, r.h2);
 	if (r.have_last)
@@ -554,7 +745,6 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	run(cmd, resolve, q, now, before, made, r.w, r.h);
 	made->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	made->SetState(GSTexture::State::Dirty);
-	now->SetState(GSTexture::State::Dirty);
 	d.InvalidateCachedState();
 	r.have_last = true;
 	dump_wanted();
@@ -565,18 +755,18 @@ GSTexture* again(GSTexture* picture, GSVector4& uv, GSVector4& window)
 {
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
-	if (!g_on || !r.have_last || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
+	if (!watching() || !r.have_picture || (g_on && !r.have_last) || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
 		return picture;
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;
-	return r.result[r.now].get();
+	return (g_on ? r.result : r.picture)[r.now].get();
 }
 
 void forget()
 {
 	for (Buffer& b : g_buffers)
-		b = {};
-	g_res.have_last = false;
+		reset(b);
+	g_res.have_last = g_res.have_picture = false;
 }
 
 void close()

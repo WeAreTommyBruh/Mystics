@@ -1620,7 +1620,7 @@ void player_values(quickmenu::Values &v) {
     if (v.antialias.empty()) v.antialias = "Off";
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
     if (s.taa && !g_gpu_present) v.antialias += " (TAA: GPU only)";
-    else if (s.taa && ps2::gs::backend_on() && !ps2::gs::backend_steadies()) v.antialias += " (no TAA here)";  // the Fast renderer with Direct3D
+    else if (s.taa && ps2::gs::backend_on() && !ps2::gs::backend_effects()) v.antialias += " (no TAA here)";  // the Fast renderer with Direct3D
     else if (s.ssaa && s.fsr) v.antialias += " (no SSAA: FSR)";
     else if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
@@ -1842,7 +1842,7 @@ void player_command(quickmenu::Command c, int step) {
         // GPU renderer only, and the Fast one only with Vulkan, so passed over without), SSAA raises the inner resolution one step
         int at = (g_look & 1) + (s.taa ? 2 : 0) + (s.ssaa ? 4 : 0);
         do at = cycle(at, 8);
-        while ((at & 2) && (!g_gpu_present || (ps2::gs::backend_on() && !ps2::gs::backend_steadies())));
+        while ((at & 2) && (!g_gpu_present || (ps2::gs::backend_on() && !ps2::gs::backend_effects())));
         s.look = (s.look & ~1) | (at & 1);
         s.taa = (at & 2) != 0;
         s.ssaa = (at & 4) != 0;
@@ -2961,12 +2961,13 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
                     "How the game's 2D art is enlarged.", g_sharp_next != g_sharp_now ? "(next start)" : "");
         }
         toggle("HD textures", Command::hd_textures, s.hd_textures, "Replacement textures from textures-ai/.", value_and_note(v.hd_textures).second);
-        // the effects are the classic renderer's own; the Fast one draws what the game draws
-        const bool effects = g_gpu_present && !ps2::gs::backend_on();
+        // the Fast renderer has two of the effects, with Vulkan
+        const bool blur = g_gpu_present && !ps2::gs::backend_on();
+        const bool effects = g_gpu_present && (!ps2::gs::backend_on() || ps2::gs::backend_effects());
         const char *const no_effects = ps2::gs::backend_on() ? "Not with the Fast renderer." : "Needs the GPU renderer.";
         heading("Effects (GPU renderer)");
         toggle("Ambient occlusion", Command::ambient_occlusion, s.ambient_occlusion, effects ? "Soft shadows where surfaces meet." : no_effects, "", effects);
-        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, effects ? "Far things slightly blurred." : no_effects, "", effects);
+        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, blur ? "Far things slightly blurred." : no_effects, "", blur);
         toggle("Real-time lighting", Command::real_time_lighting, s.real_time_lighting, effects ? "Light that follows the scene." : no_effects, "", effects);
         ending(true);
         break;

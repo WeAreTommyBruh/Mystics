@@ -89,7 +89,7 @@ Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The 
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Renderer | **Fast** is the quickest: it needs far less of the graphics card, but has none of the effects below (nor FSR and HD textures). FXAA, SSAA and TAA work with it, TAA only with Vulkan (Linux). On Linux it needs the package `libshaderc1`. *(dev build only)* |
+| Renderer | **Fast** is the quickest: it needs far less of the graphics card, but has no depth of field, Smooth motion, FSR and HD textures. TAA, ambient occlusion and real-time lighting work with it only with Vulkan (Linux). On Linux it needs the package `libshaderc1`. *(dev build only)* |
 | Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |

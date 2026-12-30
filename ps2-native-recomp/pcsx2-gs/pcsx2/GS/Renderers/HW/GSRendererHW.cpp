@@ -2800,12 +2800,16 @@ void GSRendererHW::Draw()
 			return;
 	}
 
-	// ps2-native-recomp: the temporal anti-aliasing moves the 3D of each picture by a part of a pixel and keeps where the 2D is
-	if (ps2_taa::g_on)
+	// ps2-native-recomp: the temporal anti-aliasing moves the 3D of each picture by a part of a pixel and keeps where the 2D is; the effects from
+	// the scene's depth keep that depth and the picture as it is before the 2D
+	if (ps2_taa::watching())
 	{
+		const bool no_depth = context->TEST.ATE && context->TEST.ATST == ATST_NEVER && context->TEST.AFAIL != AFAIL_ZB_ONLY;
 		ps2_taa::shapes({vtx_buff.buff, idx_buff.buff, idx_buff.tail, m_vt.m_primclass == GS_SPRITE_CLASS, m_vt.m_primclass == GS_TRIANGLE_CLASS, PRIM->FST != 0,
-			PRIM->ABE != 0, PRIM->TME != 0, context->TEST.ZTE && context->TEST.ZTST >= ZTST_GEQUAL, context->TEST.ZTE && !context->ZBUF.ZMSK, context->FRAME.FBMSK != 0xFFFFFFFFu,
-			context->FRAME.Block(), static_cast<int>(context->XYOFFSET.OFX), static_cast<int>(context->XYOFFSET.OFY), static_cast<int>(context->SCISSOR.SCAX0),
+			PRIM->ABE != 0, PRIM->TME != 0, context->TEST.ZTE && context->TEST.ZTST >= ZTST_GEQUAL, context->TEST.ZTE && !context->ZBUF.ZMSK && !no_depth, context->FRAME.FBMSK != 0xFFFFFFFFu,
+			PRIM->FGE != 0, (context->ALPHA.U32[0] & 0xFF) == 0x48,
+			PRIM->TME && !PRIM->FST && PRIM->ABE && context->TEST.ATE && context->TEST.AFAIL == AFAIL_RGB_ONLY && (context->ALPHA.U32[0] & 0xFF) == 0x44 && !context->CLAMP.WMS && !context->CLAMP.WMT,
+			context->FRAME.Block(), context->FRAME.FBW, context->ZBUF.Block(), context->ZBUF.PSM, static_cast<int>(context->XYOFFSET.OFX), static_cast<int>(context->XYOFFSET.OFY), static_cast<int>(context->SCISSOR.SCAX0),
 			static_cast<int>(context->SCISSOR.SCAY0), static_cast<int>(context->SCISSOR.SCAX1) + 1, static_cast<int>(context->SCISSOR.SCAY1) + 1});
 	}
 #endif

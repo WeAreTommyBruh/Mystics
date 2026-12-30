@@ -1,18 +1,20 @@
 #pragma once
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // The shaders of taa.cpp: the ones of runtime/src/gs/gpu/taa_wgsl.hpp and frame_interp_wgsl.hpp (motion search) in GLSL, all as compute passes.
-// One text; PASS_... picks the pass.
+// One text; PASS_... picks the pass. Ambient occlusion and real-time lighting, in the first pass, are the ones of runtime/src/gs/gpu/blit.wgsl.
 namespace ps2_taa {
 
 constexpr const char* kShader = R"(
 layout(push_constant) uniform P {
 	uint w, h, w1, h1, w2, h2;
 	float have_last;
-	uint pad;
+	uint options;   // taa.cpp: 1 ambient occlusion, 4 real-time lighting, 16 four reads, 32 and 64 the copies before the 2D and the water are there
 	vec2 off;       // the last picture's shift less this one's, window pixels
 	vec2 grain;     // a pixel of the game's picture in window pixels
 	vec4 source;    // the place in the picture before (0 to 1): xy + zw * (place in the window)
 	vec4 native;    // the place in the frame buffer, the same way
+	float scale;    // of the frame buffer
+	uint depth_format; // PSM, 0x100: each line is shown twice
 } p;
 
 layout(set = 0, binding = 0) uniform sampler2D now;
@@ -37,27 +39,131 @@ layout(local_size_x = 8, local_size_y = 8) in;
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 #ifdef PASS_take
-// The picture at the size it has in the window; alpha 0 where the game's 2D (text, menus) lies over it
+layout(set = 0, binding = 12) uniform sampler2D scene_depth;  // the depth of the 3D
+layout(set = 0, binding = 13) uniform sampler2D drawn;        // the frame buffer as it is shown,
+layout(set = 0, binding = 14) uniform sampler2D before_2d;    // before its first 2D
+layout(set = 0, binding = 15) uniform sampler2D before_water; // and before its first water
+
+const uint kPlane = 512u * 32u; // words of one plane of flat_places: 2D, water, left out
+
+bool marked(uint plane, ivec2 q)
+{
+	return q.x >= 0 && q.y >= 0 && q.x < 1024 && q.y < 512 && (flat_places[plane * kPlane + uint(q.y * 32 + (q.x >> 5))] & (1u << uint(q.x & 31))) != 0u;
+}
+
+const float kSky = -64.0; // nothing drawn with depth
+const float kMarked = 0.0; // 2D, water: neither shaded nor asked for its depth
+
+float depth_full()
+{
+	uint f = p.depth_format & 0xFFu;
+	return f == 0x30u ? 4294967295.0 : f == 0x31u ? 16777215.0 : 65535.0;
+}
+
+// log2 of the depth (0 to 1, near is big) at a pixel of the picture, lines shown twice counted twice
+float log_depth(ivec2 at)
+{
+	ivec2 size = textureSize(scene_depth, 0);
+	ivec2 lines = ivec2(1, (p.depth_format & 0x100u) != 0u ? 2 : 1);
+	vec2 low = p.native.xy * p.scale, high = (p.native.xy + p.native.zw) * p.scale;
+	ivec2 t = clamp(ivec2(floor(low)) + at / lines, ivec2(floor(low)), ivec2(ceil(high)) - 1);
+	t = clamp(t, ivec2(0), size - 1);
+	ivec2 q = ivec2(floor((vec2(t) + 0.5) / p.scale));
+	if (marked(2u, q)) return kMarked;
+	if (marked(0u, q) && ((p.options & 32u) == 0u || any(notEqual(texelFetch(drawn, t, 0).rgb, texelFetch(before_2d, t, 0).rgb)))) return kMarked;
+	if (marked(1u, q) && ((p.options & 64u) == 0u || any(notEqual(texelFetch(drawn, t, 0).rgb, texelFetch(before_water, t, 0).rgb)))) return kMarked;
+	float z = texelFetch(scene_depth, t, 0).r * (4294967296.0 / depth_full());
+	return z <= 0.0 ? kSky : min(log2(z), kMarked);
+}
+
+// one step of the stored depth, in log2
+float depth_unit(float d) { return 1.4427 / max(exp2(d) * depth_full(), 1.0); }
+
+bool depth_masked(float d) { return d > -0.02; }
+
+float lighting_slope(float low, float center, float high, float depth_step)
+{
+	float a = low == kSky || depth_masked(low) ? 64.0 : center - low;
+	float b = high == kSky || depth_masked(high) ? 64.0 : high - center;
+	float one_sided = abs(b) < abs(a) ? b : a;
+	float tolerance = max(0.012, 3.0 * depth_step);
+	float agreement = 1.0 - smoothstep(tolerance, 3.0 * tolerance, abs(a - b));
+	float confidence = 1.0 - smoothstep(0.025, 0.06, abs(one_sided)); // steep: a silhouette, not a slope
+	return mix(one_sided, 0.5 * (a + b), agreement) * confidence;
+}
+
+float directional_lighting(vec2 uv, ivec2 at, vec2 size, float center)
+{
+	float aspect = float(p.w) / max(float(p.h), 1.0);
+	int dy = max(1, int(round(size.y / 220.0)));
+	int dx = max(1, int(round(size.x / (220.0 * max(aspect, 1.0)))));
+	float depth_step = depth_unit(center);
+	float sx = lighting_slope(log_depth(at - ivec2(dx, 0)), center, log_depth(at + ivec2(dx, 0)), depth_step);
+	float sy = lighting_slope(log_depth(at + ivec2(0, dy)), center, log_depth(at - ivec2(0, dy)), depth_step);
+	vec2 projection = vec2(aspect, 1.0) * 1.3;
+	vec2 slope = vec2(sx, sy) * 0.693147 / (projection * vec2(float(dx) / size.x, float(dy) / size.y));
+	vec2 ray = (uv - 0.5) * vec2(projection.x, -projection.y);
+	vec3 normal = normalize(vec3(-slope, 1.0 - dot(ray, slope)));
+	vec3 light = normalize(vec3(-0.54, 0.63, 0.55));
+	float stability = 1.0 - smoothstep(0.0008, 0.002, depth_step);
+	float shade = max(dot(normal, light), 0.0) - light.z;
+	return 1.0 + 0.43 * stability * (shade < 0.0 ? 0.5 * shade : shade);
+}
+
+float ambient(ivec2 at, vec2 size, float dc)
+{
+	float unit = max(1.0, size.y / 360.0);
+	float stairs = 2.0 * depth_unit(dc);
+	float noise = fract(52.9829189 * fract(0.06711056 * float(at.x) + 0.00583715 * float(at.y)));
+	float spin = noise * 0.523599;
+	float reach = 0.75 + 0.5 * fract(noise * 7.31);
+	float occlusion = 0.0;
+	for (uint ring = 1u; ring <= 3u; ring++)
+	{
+		float r = unit * float(ring * ring + 1u) * 1.5 * reach;
+		for (uint k = 0u; k < 6u; k++)
+		{
+			float angle = spin + (float(k) + float(ring) * 0.33) * 0.523599;
+			ivec2 o = ivec2(vec2(cos(angle), sin(angle)) * r);
+			float da = log_depth(at + o), db = log_depth(at - o);
+			if (depth_masked(da) || depth_masked(db)) continue;
+			float crease = (da + db) * 0.5 - dc - stairs;
+			float near = max(da, db) - dc;
+			occlusion += smoothstep(0.005, 0.03, crease) * (1.0 - smoothstep(0.02, 0.05, near));
+		}
+	}
+	return 1.0 - 0.55 * clamp(occlusion / 12.0, 0.0, 1.0);
+}
+
+// The picture at the size it has in the window, with the effects; alpha 0 where the game's 2D (text, menus) lies over it
 void main()
 {
 	uvec2 id = gl_GlobalInvocationID.xy;
 	if (id.x >= p.w || id.y >= p.h) return;
 	vec2 at = (vec2(id) + 0.5) / vec2(p.w, p.h);
-	ivec2 q = ivec2(floor(p.native.xy + p.native.zw * at));
-	float scene = 1.0;
-	if (q.x >= 0 && q.y >= 0 && q.x < 1024 && q.y < 512 && (flat_places[q.y * 32 + (q.x >> 5)] & (1u << uint(q.x & 31))) != 0u)
-		scene = 0.0;
+	float scene = marked(0u, ivec2(floor(p.native.xy + p.native.zw * at))) ? 0.0 : 1.0;
 	vec2 uv = p.source.xy + p.source.zw * at;
 	vec2 step = p.source.zw / vec2(p.w, p.h);
 	vec2 texels = step * vec2(textureSize(now, 0));
 	vec3 c;
-	if (scene > 0.5 && max(texels.x, texels.y) > 1.0625) // drawn bigger than the window: the 3D from four places of the pixel, the 2D stays crisp
+	if ((p.options & 16u) != 0u && scene > 0.5 && max(texels.x, texels.y) > 1.0625) // drawn bigger than the window: the 3D from four places of the pixel, the 2D stays crisp
 	{
 		c = textureLod(now, uv + step * vec2(-0.25, -0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, -0.25), 0.0).rgb;
 		c = (c + textureLod(now, uv + step * vec2(-0.25, 0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, 0.25), 0.0).rgb) * 0.25;
 	}
 	else
 		c = textureLod(now, uv, 0.0).rgb;
+	if ((p.options & 5u) != 0u)
+	{
+		vec2 size = p.native.zw * p.scale * vec2(1.0, (p.depth_format & 0x100u) != 0u ? 2.0 : 1.0);
+		ivec2 pixel = ivec2(at * size);
+		float d = log_depth(pixel);
+		if (d != kSky && !depth_masked(d))
+		{
+			if ((p.options & 1u) != 0u) c *= ambient(pixel, size, d);
+			if ((p.options & 4u) != 0u) c *= directional_lighting(at, pixel, size, d);
+		}
+	}
 	imageStore(target, ivec2(id), vec4(c, scene));
 }
 #endif

@@ -1,6 +1,7 @@
 #pragma once
 // Part of ps2-native-recomp, GPL-3.0-or-later.
-// What PCSX2's renderer calls for the temporal anti-aliasing (runtime/src/gs/pcsx2/taa.cpp).
+// What PCSX2's renderer calls for the temporal anti-aliasing and the effects from the depth of the scene, ambient occlusion and real-time lighting
+// (runtime/src/gs/pcsx2/taa.cpp).
 
 #include "GS/GSVector.h"
 
@@ -12,6 +13,8 @@ struct GSVertex;
 namespace ps2_taa {
 
 extern bool g_on;                     // the player's choice (wire.cpp set_player), only where possible() says so
+extern std::uint32_t g_effects;       // the effects, bits as in ps2::video_effects: 1 ambient occlusion, 4 real-time lighting
+inline bool watching() { return g_on || g_effects != 0; }
 extern float g_shift_x, g_shift_y;    // how far the shape being drawn is moved, in the GS's pixels
 
 bool possible();  // the open device can do it (Vulkan)
@@ -24,7 +27,11 @@ struct Shapes
 	const std::uint16_t* indices;
 	std::uint32_t count;
 	bool sprites, triangles, screen_coordinates, blended, textured, depth_test, writes_depth, writes_colour;
+	bool fog;
+	bool adds;     // Cs * As + Cd: a glow
+	bool layered;  // water: repeating see-through layers that leave their depth out where they are not solid (GAME_PATCHES.md W9)
 	std::uint32_t block;  // of the frame buffer
+	std::uint32_t width, depth_block, depth_format;  // the frame buffer's in 64 pixels; the depth buffer (it has the same width) and its PSM
 	int offset_x, offset_y;  // XYOFFSET, 1/16 pixels
 	int left, top, right, bottom;  // the scissor, right and bottom not included
 };
@@ -37,6 +44,7 @@ struct Picture
 {
 	std::uint32_t block, blocks;  // the frame buffer shown
 	GSVector4 from, to;           // its rectangle in the frame buffer, and that rectangle's in the picture (0 to 1)
+	bool doubled;                 // each line is shown twice
 	bool fields;                  // put together of two fields: another picture each time
 };
 GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4& window);
