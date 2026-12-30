@@ -76,6 +76,7 @@ __pycache__/
 /Legaia2
 /Legaia2.exe
 /libSDL2-2.0.so.0
+/libshaderc_shared.so.1
 /SDL2.dll
 /dxcompiler.dll
 /dxil.dll

@@ -56,6 +56,11 @@ For a depth buffer the game reads and sends back unchanged
   pcsx2/GS/Renderers/HW/GSTextureCache.h
                                     one friend declaration (PS2GSStateAccess): finds the depth target to copy it on the card
 
+For the player's anti-blur setting (g_ps2_anti_blur in runtime/src/gs/pcsx2/shim.cpp; off, nothing changes)
+  pcsx2/GS/GSState.cpp, GSState.h   the half line every other field is drawn lower is left out of XYOFFSET in field mode
+  pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+                                    a full-screen blend with the frame shown before is not drawn
+
 Mistakes in the original that only show in a build like ours
   pcsx2/GS/Renderers/DX11/D3D.cpp   includes the Vulkan header only when Vulkan is built
   pcsx2/GS/Renderers/Vulkan/VKSwapChain.cpp

@@ -16,6 +16,10 @@
 
 class GSDumpBase;
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the player's anti-blur setting (runtime/src/gs/pcsx2/shim.cpp)
+extern bool g_ps2_anti_blur;
+#endif
+
 class GSState : public GSAlignedClass<32>
 {
 	friend struct PS2GSStateAccess; // ps2-native-recomp: save states carry a shape or a transfer that is under way

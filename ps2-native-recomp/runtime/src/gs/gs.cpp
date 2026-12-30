@@ -859,6 +859,11 @@ static std::uint32_t g_scale_beyond = 0;  // the resolution asked for when it is
 void offer(const Backend &backend) { g_offered = &backend; }
 const char *offered_backend() { return g_offered ? g_offered->name : nullptr; }
 
+// What the player set for the other renderer, handed on at the vertical blank: VSync (1), its fast kind (2), anti-blur (4); -1: tell it anew.
+static std::atomic<int> g_backend_vsync{0};
+static int g_backend_player = -1;
+void set_backend_vsync(bool on, bool fast) { g_backend_vsync.store((on ? 1 : 0) | (fast ? 2 : 0), std::memory_order_relaxed); }
+
 static bool backend_stats() {
     static const bool on = !os::env("PS2_GS_STATS").empty();
     return on;
@@ -882,7 +887,9 @@ static bool open_offered(std::uint32_t scale) {
     options.widescreen = g_options.widescreen;
     if (const std::string blend = os::env("PS2_GS_BLEND"); !blend.empty()) options.blending = std::clamp(std::atoi(blend.c_str()), 0, 5);
     options.fixes = os::env("PS2_GS_FIXES");
+    options.filter = std::atoi(os::env("PS2_TEXTURE_FILTER").c_str());
     options.stats = backend_stats();
+    g_backend_player = -1;
     const auto start = std::chrono::steady_clock::now();
     if (b->open(options)) {
         g_backend_open = true;
@@ -966,6 +973,10 @@ static void backend_vsync(const Backend &b, const PrivRegs &r) {
         shown = now;
     }
     b.set_widescreen(g_options.widescreen);
+    if (const int player = g_backend_vsync.load(std::memory_order_relaxed) | (ps2::anti_blur() ? 4 : 0); player != g_backend_player) {
+        g_backend_player = player;
+        b.set_player(player & 1, player & 2, player & 4);
+    }
     b.vsync(r);
     frame_stats(&b);
     // the resolution the quick menu asks for: from the next picture on

@@ -431,6 +431,8 @@ bool open(const BackendOptions& options)
 	EmuConfig.GS.AspectRatio = options.widescreen ? AspectRatioType::R16_9 : AspectRatioType::R4_3;
 	EmuConfig.CurrentAspectRatio = EmuConfig.GS.AspectRatio; // the one the present reads
 	EmuConfig.GS.FXAA = false;
+	EmuConfig.GS.MaxAnisotropy = options.filter >= 2 ? static_cast<u8>(std::min(options.filter, 16)) : 0;
+	EmuConfig.GS.TextureFiltering = options.filter == 1 ? BiFiltering::Forced_But_Sprite : BiFiltering::PS2;
 	// the fixes for this game: PCSX2's list (PS2_GS_LIST=0 leaves it out), then what the player sets
 	const char* list = std::getenv("PS2_GS_LIST");
 	g_fixes = {VMManager::GetDiscSerial(), !list || std::strcmp(list, "0") != 0, options.blending, options.fixes};
@@ -589,6 +591,16 @@ void set_widescreen(bool wide)
 		return;
 	g_plain.AspectRatio = EmuConfig.GS.AspectRatio = GSConfig.AspectRatio = now;
 	EmuConfig.CurrentAspectRatio = now; // the one the present reads
+}
+
+void set_player(bool vsync, bool fast, bool anti_blur)
+{
+	const GSVSyncMode mode = !vsync ? GSVSyncMode::Disabled : fast ? GSVSyncMode::Mailbox : GSVSyncMode::FIFO;
+	if (g_gs_device->GetVSyncMode() != mode)
+		GSSetVSyncMode(mode, false);
+	// both fields in the same place, as the painter shows them (GSState::GIFRegHandlerXYOFFSET leaves the game's own half line out)
+	g_ps2_anti_blur = anti_blur;
+	g_plain.InterlaceMode = EmuConfig.GS.InterlaceMode = GSConfig.InterlaceMode = anti_blur ? GSInterlaceMode::Off : GSInterlaceMode::Automatic;
 }
 
 // Reading a small copy of the shown picture waits for all the chip was given before it.
@@ -801,7 +813,7 @@ void close()
 const Backend& backend()
 {
 	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
-		present_again, set_panel, kMaxScale, set_scale, set_widescreen, wait_idle, load, save, load_paths, stats, busy_ms, close};
+		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close};
 	return b;
 }
 

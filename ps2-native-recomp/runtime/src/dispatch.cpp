@@ -260,10 +260,21 @@ void note_program_words() {
     }
 }
 
-void check_program_units() {
-    if (g_index.empty()) return;   // another program runs (set_program_units), or there are no units
+// Looks at the units [begin, end) of g_unit_groups; true when one was switched off or on.
+static bool check_units(std::size_t begin, std::size_t end) {
     std::uint32_t off = 0, on = 0, low = 0xFFFFFFFFu, high = 0;
-    for (const UnitWords &u : g_unit_groups) {
+    // The words lie all over the program and are mostly not in the processor's cache: those of the unit after next are asked for ahead
+    // (each FlushCache looks at every unit; waiting for them one by one was 4 to 5 % of Legaia 2's emulation thread).
+    const auto ahead = [end](std::size_t g) {
+        if (g >= end) return;
+        const UnitWords &u = g_unit_groups[g];
+        for (std::uint32_t k = u.first; (k - u.first) * 2 < u.count; k += kSampleWords)
+            if (const auto *at = fast<std::uint8_t>(g_unit_words[k].first)) __builtin_prefetch(at);
+    };
+    ahead(begin), ahead(begin + 1), ahead(begin + 2);
+    for (std::size_t g = begin; g < end; ++g) {
+        const UnitWords &u = g_unit_groups[g];
+        ahead(g + 3);
         // gone when more than half of its words changed; counted only until that is decided, which for a unit still there is after half of them
         std::uint32_t changed = 0, same = 0;
         for (std::uint32_t k = u.first; same * 2 < u.count && changed * 2 <= u.count; ++k) {
@@ -278,11 +289,33 @@ void check_program_units() {
         low = std::min(low, u.unit->base);
         high = std::max(high, u.unit->base + u.unit->size);
     }
-    if (!off && !on) return;
+    if (!off && !on) return false;
     static int said = 0;
     if (said < 20 && ++said)
         std::fprintf(stderr, "[ee] other code lies over the program's own at 0x%08X..0x%08X: %u of its %zu units switched off, %u on again%s\n", low, high, off, g_unit_groups.size(), on,
                      said == 20 ? " (not said again)" : "");
+    return true;
+}
+
+void check_program_units() {
+    if (g_index.empty()) return;   // another program runs (set_program_units), or there are no units
+    check_units(0, g_unit_groups.size());
+}
+
+// For the game's own FlushCache. A game may call it all the time (Legaia 2: 44 times a frame, which was 4 to 5 % of its emulation thread):
+// the first two calls of a frame look at every unit, each later one at the next sixteenth of them, and at all as soon as one has changed.
+static void check_flushed_units() {
+    if (g_index.empty()) return;
+    static std::uint64_t frame = ~0ull;
+    static std::uint32_t calls = 0;
+    static std::size_t next = 0;
+    if (const std::uint64_t now = frame_count(); now != frame) frame = now, calls = 0;
+    if (++calls <= 2) return check_program_units();
+    const std::size_t count = g_unit_groups.size();
+    if (next >= count) next = 0;
+    const std::size_t end = std::min(count, next + count / 16 + 1);
+    if (check_units(next, end)) check_program_units();
+    next = end;
 }
 
 // The units serve the boot program's code without looking at memory. A program the game starts with LoadExecPS2 or ExecPS2 usually sits
@@ -319,9 +352,10 @@ void register_modules(const ModuleInfo *modules, std::uint32_t count) {
 
 void add_modules(const ModuleInfo *modules, std::uint32_t count) { (void)add_modules_ranked(modules, count, 0); }
 
-void invalidate_window_instances() {
+void invalidate_window_instances(bool flush) {
     g_instances.clear();
-    check_program_units();
+    if (flush) check_flushed_units();
+    else check_program_units();
     ++g_soft_epoch;
 }
 

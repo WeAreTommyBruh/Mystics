@@ -326,7 +326,10 @@ private:
         // Apple Clang 17 at -O1 can split a musttail call out of a live unit into a helper with a different signature.
         // noinline keeps the cold path in the unit, which already has its own source file.
         if (live_window()) head << "#ifdef __APPLE__\n__attribute__((noinline))\n#endif\n";
-        head << "void " << unit_name(u) << "(Cpu &c, std::uint32_t entry, std::uint32_t depth) {\n";
+        // __restrict: the registers are never part of the game's memory, so a store to that memory does not make the compiler read them again.
+        // The asm hands their address out once: a call that is not given c (a hardware register's write may run an interrupt handler on it)
+        // is still taken to change them.
+        head << "void " << unit_name(u) << "(Cpu &__restrict c, std::uint32_t entry, std::uint32_t depth) {\n    asm volatile(\"\" : : \"r\"(&c) : \"memory\");\n";
         if (relocatable_) head << "    [[maybe_unused]] const std::uint32_t B = c.base;\n";
 
         out_.str({});

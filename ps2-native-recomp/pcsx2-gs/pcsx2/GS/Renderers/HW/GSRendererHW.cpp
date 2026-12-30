@@ -2776,6 +2776,20 @@ void GSRendererHW::Draw()
 		return;
 	}
 
+#ifdef PCSX2_GS_LIBRARY
+	// ps2-native-recomp: anti-blur leaves out a game's full-screen blend with the frame shown before, the same shape as frame_blend in
+	// runtime/src/gs/gs.cpp: one sprite over at least 9/10 of the scissor, Cv = (Cs - Cd) * FIX + Cd, textured from another buffer of the
+	// frame's own width and format.
+	if (g_ps2_anti_blur && m_vt.m_primclass == GS_SPRITE_CLASS && idx_buff.tail == 2 && PRIM->TME && PRIM->ABE && (context->ALPHA.U32[0] & 0xFF) == 0x64 &&
+		context->TEX0.TBP0 != context->FRAME.Block() && context->TEX0.TBW == context->FRAME.FBW && context->TEX0.PSM == context->FRAME.PSM && context->FRAME.FBW)
+	{
+		const GSVector4 size = m_vt.m_max.p - m_vt.m_min.p;
+		const float width = static_cast<float>(context->SCISSOR.SCAX1 + 1 - context->SCISSOR.SCAX0), height = static_cast<float>(context->SCISSOR.SCAY1 + 1 - context->SCISSOR.SCAY0);
+		if (size.x * 10.0f >= width * 9.0f && size.y * 10.0f >= height * 9.0f)
+			return;
+	}
+#endif
+
 	// Sometimes everything will get reset and it will draw a single black point in the top left corner,
 	// which can cause invalid targets to be created, so might as well skip it.
 	if (GSVector4i(m_vt.m_min.p.xyxy(m_vt.m_max.p)).eq(GSVector4i::zero()) && m_vt.m_eq.rgba == 0xffff && 

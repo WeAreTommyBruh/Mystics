@@ -1914,7 +1914,11 @@ void GSState::GIFRegHandlerXYOFFSET(const GIFReg* RESTRICT r)
 {
 	GL_REG("XYOFFSET_%d = 0x%x_%x", i, r->U32[1], r->U32[0]);
 
-	const u64 r_masked = r->U64 & XYOFFSET_REG_MASK;
+	u64 r_masked = r->U64 & XYOFFSET_REG_MASK;
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: anti-blur (shim.cpp): the half line every other field is drawn lower is left out
+	if (g_ps2_anti_blur && m_regs->SMODE2.INT && m_regs->SMODE2.FFMD)
+		r_masked &= ~(8ull << 32);
+#endif
 
 	if (i == m_prev_env.PRIM.CTXT)
 	{

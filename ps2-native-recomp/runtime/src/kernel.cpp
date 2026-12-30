@@ -1465,7 +1465,7 @@ void handle_syscall(Cpu &c, std::uint32_t pc) {
     case 0x64: case 0x68:
         // FlushCache(2) invalidates instructions; (3) invalidates both caches.
         // A rewritten window must be matched again before its native code runs.
-        if (arg(c, 0) == 2 || arg(c, 0) == 3) invalidate_window_instances();
+        if (arg(c, 0) == 2 || arg(c, 0) == 3) invalidate_window_instances(true);
         ret(c, 0);
         break;
     // KSeg0 (0x60), EnableCache (0x61), DisableCache (0x62): cache and segment controls. The numbers are those of

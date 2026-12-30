@@ -11,6 +11,10 @@
 #include <chrono>
 #include <ctime>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
+
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/threading.h>
@@ -180,6 +184,24 @@ void Ring::post(Type type, std::uint32_t arg0, std::uint32_t arg1, const void *d
     if (qmax_on()) [[unlikely]] note_size(this == &g_render ? 0 : 1, type, bytes);
 }
 
+#if defined(__SSE2__)
+// Big pieces (textures, mostly) are written past the processor's cache: the ring is far bigger than the cache, so an ordinary copy first
+// reads every line it is about to overwrite from memory. Legaia 2: 1.4 of the 3.3 MB a frame; about 2 to 3 % more frames a second on a
+// Ryzen 5 3400G, in a battle and on the world map. From 1 KiB on the battle lost it again (the other side reads small pieces at once).
+constexpr std::uint32_t kPastCache = 8192;
+__attribute__((noinline)) void copy_past_cache(std::uint8_t *to, const void *from, std::uint32_t bytes) {  // `to` is on 16 bytes
+    const auto *p = static_cast<const std::uint8_t *>(from);
+    std::uint32_t i = 0;
+    for (; i + 64 <= bytes; i += 64) {
+        __builtin_prefetch(p + i + 512);
+        for (std::uint32_t k = 0; k < 64; k += 16)
+            _mm_stream_si128(reinterpret_cast<__m128i *>(to + i + k), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + i + k)));
+    }
+    if (i < bytes) std::memcpy(to + i, p + i, bytes - i);
+    _mm_sfence();   // before the head is published
+}
+#endif
+
 // Writes one message (the header and ring_bytes of data) at the head; ring_bytes is never more than a quarter of the ring (post()).
 // Always inlined: as a call from post() it cost the God of War I ship's vector-unit thread about 1 % (measured).
 __attribute__((always_inline)) inline void Ring::put(const Header &header, const void *data, std::uint32_t ring_bytes) {
@@ -200,6 +222,10 @@ __attribute__((always_inline)) inline void Ring::put(const Header &header, const
     }
     std::uint8_t *at = buffer_.get() + (head & mask_);
     std::memcpy(at, &header, sizeof header);
+#if defined(__SSE2__)
+    if (ring_bytes >= kPastCache && !(reinterpret_cast<std::uintptr_t>(at) & 15u)) copy_past_cache(at + sizeof header, data, ring_bytes);
+    else
+#endif
     if (ring_bytes) std::memcpy(at + sizeof header, data, ring_bytes);
     write_ = head + need;
     if (!holding_ || write_ - published_ >= kBatchBytes) publish();

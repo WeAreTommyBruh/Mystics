@@ -606,10 +606,24 @@ std::size_t run(int unit, const std::uint32_t *words, std::size_t count, std::ui
     const Ctx c{side ? g_vu_side : g_units[unit], vu_thread, unit == 1 && gs::queue::vu_active() && !vu_thread};
     Unit &u = c.u;
     History &h = g_hist[side ? 2 : unit];
+    static const bool traced = std::getenv("PS2_TRACE_VIF1") != nullptr;
     std::size_t pos = 0;
     while (pos < count && !u.stalled) {
         const std::uint32_t cmd = words[pos];
         const std::size_t start = pos + 1;
+        // NOP and STCYCL without the interrupt bit, as execute() runs them: most of a stream's commands (Legaia 2's world map: 10000 of
+        // 16600 a frame), and neither has data.
+        if (!(cmd & 0xFE000000u) && !traced) [[likely]] {
+            h.last[h.head++ & 7u] = {cmd, 0, base + pos};
+            u.code = cmd;
+            if (!vu_thread) ++g_commands[unit][cmd >> 24];
+            if (cmd >> 24) {
+                u.cycle = cmd & 0xFFFFu;
+                if (unit == 1 && u.vu_pending && (u.cycle & 0xFFu) <= write_length(u)) flush_vu(1);
+            }
+            pos = start;
+            continue;
+        }
         const std::uint32_t need = data_words(cmd, u);
         if (start + need > count) {
             decode(unit, cmd);
@@ -719,8 +733,10 @@ void transfer_words(int unit, const std::uint32_t *words, std::uint32_t count) {
         take_ticket(words, count & ~kTicketWords);
         return;
     }
-    if (shadow(unit)) gs::queue::vu().post(gs::queue::kVif1, count, 0, words, count * 4);
     Unit &u = state(unit);
+    // A DMA tag's two words are often two NOPs: when no command waits for data they do nothing, and the vector thread need not hear of them.
+    const bool nothing = count == 2 && !words[0] && !words[1] && u.pending.empty() && !u.stalled;
+    if (shadow(unit) && !nothing) gs::queue::vu().post(gs::queue::kVif1, count, 0, words, count * 4);
     g_hist[hist_index(unit)].received += count;
     if (u.pending.empty() && !u.stalled) {
         const std::size_t pos = run(unit, words, count, g_hist[hist_index(unit)].received - count);

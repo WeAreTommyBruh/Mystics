@@ -1619,10 +1619,12 @@ void player_values(quickmenu::Values &v) {
     add_aa(g_look & 1, "FXAA");
     if (v.antialias.empty()) v.antialias = "Off";
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
+    if (ps2::gs::backend_on()) v.antialias = s.ssaa ? "SSAA" : "Off";  // the Fast renderer has neither FXAA nor TAA
     if (s.taa && !g_gpu_present) v.antialias += " (TAA: GPU only)";
     else if (s.ssaa && s.fsr) v.antialias += " (no SSAA: FSR)";
     else if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
+    else if (s.renderer == pcsettings::kRendererFast && !ps2::gs::backend_on()) v.renderer += " (did not start)";
     v.random_encounters = !s.no_random_encounters;
     v.always_escape = s.always_escape;
     v.skip_arts = s.skip_arts;
@@ -1767,6 +1769,7 @@ void apply_vsync() {
 #ifdef PS2_GPU
     if (g_gpu_present) ps2::gs::gpu::set_vsync(on, fast);
 #endif
+    ps2::gs::set_backend_vsync(on, fast);
     if (g_renderer) SDL_RenderSetVSync(g_renderer, on ? 1 : 0);
     apply_interpolation();
 }
@@ -2947,9 +2950,9 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         break;
     }
     case P::graphics: {
-        options("Filtering", Command::look, {"Crisp", "Soft", "Sharp"}, std::clamp(s.look / 2, 0, 2), s.fsr ? "FSR is on: it does the filtering now." : "How the picture is scaled to the screen.", "",
-                !s.fsr);
-        toggle("FSR 1", Command::fsr, s.fsr, "AMD FSR 1 upscaling and sharpening.");
+        options("Filtering", Command::look, {"Crisp", "Soft", "Sharp"}, std::clamp(s.look / 2, 0, 2), ps2::gs::backend_on() ? "Not with the Fast renderer." : s.fsr ? "FSR is on: it does the filtering now." : "How the picture is scaled to the screen.", "",
+                !s.fsr && !ps2::gs::backend_on());
+        toggle("FSR 1", Command::fsr, s.fsr, ps2::gs::backend_on() ? "Not with the Fast renderer." : "AMD FSR 1 upscaling and sharpening.", "", !ps2::gs::backend_on());
         choice("Anti-aliasing", Command::antialias, v.antialias, "FXAA smooths, TAA steadies, SSAA draws bigger.");
         choice("Texture filter", Command::texture_filter, v.texture_filter, "Smoother textures far away (GPU).", s.renderer != pcsettings::kRendererSoftware);
         {
@@ -2958,18 +2961,21 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
                     "How the game's 2D art is enlarged.", g_sharp_next != g_sharp_now ? "(next start)" : "");
         }
         toggle("HD textures", Command::hd_textures, s.hd_textures, "Replacement textures from textures-ai/.", value_and_note(v.hd_textures).second);
+        // the effects are the classic renderer's own; the Fast one draws what the game draws
+        const bool effects = g_gpu_present && !ps2::gs::backend_on();
+        const char *const no_effects = ps2::gs::backend_on() ? "Not with the Fast renderer." : "Needs the GPU renderer.";
         heading("Effects (GPU renderer)");
-        toggle("Ambient occlusion", Command::ambient_occlusion, s.ambient_occlusion, g_gpu_present ? "Soft shadows where surfaces meet." : "Needs the GPU renderer.", "", g_gpu_present);
-        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, g_gpu_present ? "Far things slightly blurred." : "Needs the GPU renderer.", "", g_gpu_present);
-        toggle("Real-time lighting", Command::real_time_lighting, s.real_time_lighting, g_gpu_present ? "Light that follows the scene." : "Needs the GPU renderer.", "", g_gpu_present);
+        toggle("Ambient occlusion", Command::ambient_occlusion, s.ambient_occlusion, effects ? "Soft shadows where surfaces meet." : no_effects, "", effects);
+        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, effects ? "Far things slightly blurred." : no_effects, "", effects);
+        toggle("Real-time lighting", Command::real_time_lighting, s.real_time_lighting, effects ? "Light that follows the scene." : no_effects, "", effects);
         ending(true);
         break;
     }
     case P::performance: {
-        choice("Renderer", Command::renderer, v.renderer, "How the pictures are drawn. Next start.");
-        const bool smooth_ok = g_gpu_present && s.vsync;
+        choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; no Mystics effects or 16:9 menus." : "How the pictures are drawn. Next start.");
+        const bool smooth_ok = g_gpu_present && s.vsync && !ps2::gs::backend_on();
         toggle("Smooth motion", Command::smooth_motion, s.smooth_motion,
-               !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",
+               ps2::gs::backend_on() ? "Not with the Fast renderer." : !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",
                s.smooth_motion ? value_and_note(v.smooth_motion).second : "", smooth_ok);
         toggle("Anti-blur", Command::anti_blur, s.anti_blur, "Leave out the game's own frame blur.");
         ending(true);
@@ -5328,6 +5334,8 @@ void watchdog() {
 }  // namespace
 #endif
 
+extern "C" int __llvm_profile_write_file() __attribute__((weak));  // there only with -fprofile-generate
+
 int run_window(const std::function<int()> &emulate) {
 #ifdef _WIN32
     // The graphics start compiles the shaders: about 4 s with DXC on the test laptop (7 s without an answer from the window), 37 s with FXC
@@ -5461,5 +5469,6 @@ int run_window(const std::function<int()> &emulate) {
     if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
     restart::relaunch();  // Return to title screen: the program starts again (Linux: in place; Windows: a new process, then this one ends)
+    if (__llvm_profile_write_file) __llvm_profile_write_file();  // a build that collects a profile (scripts/pgo.sh): _Exit skips its own writing
     std::_Exit(result);
 }

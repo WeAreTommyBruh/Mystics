@@ -46,6 +46,7 @@ struct BackendOptions {
     bool widescreen = false;
     int blending = -1;         // PS2_GS_BLEND: how exact blending is, 0 (fast) to 5 (all in the shader); -1: the renderer's default
     std::string fixes;         // PS2_GS_FIXES: "autoFlush=1,halfPixelOffset=5", names and values as in PCSX2's game list, to try them
+    int filter = 0;            // PS2_TEXTURE_FILTER: 0 as the game asks, 1 bilinear, 2 to 16 anisotropic
     bool stats = false;        // measure the graphics chip's time
 };
 
@@ -82,6 +83,7 @@ struct Backend {
     std::uint32_t max_scale;
     std::uint32_t (*set_scale)(std::uint32_t scale);  // the internal resolution, right after a vsync; returns the one it has now
     void (*set_widescreen)(bool wide);  // 16:9 or 4:3 in the window, before a vsync: the quick menu switches it while the game runs
+    void (*set_player)(bool vsync, bool fast, bool anti_blur);  // before a vsync, when one changed: VSync (fast: without waiting for each refresh), anti-blur
     void (*wait_idle)();
     // A state (gs.cpp, render_state, use_backend): registers, the vertices of a shape that is not complete, the 4 MB of local memory.
     void (*load)(const State &state, const std::uint8_t *memory, const Extras &extras);
@@ -93,6 +95,7 @@ struct Backend {
 };
 
 void offer(const Backend &backend);  // host/main.cpp: one is linked into this program; PS2_GS=<its name> takes it
+void set_backend_vsync(bool on, bool fast);  // any thread; from the next vertical blank on
 extern std::atomic<const Backend *> g_backend;  // the one in use, none: null
 inline bool backend_on() { return g_backend.load(std::memory_order_relaxed) != nullptr; }
 

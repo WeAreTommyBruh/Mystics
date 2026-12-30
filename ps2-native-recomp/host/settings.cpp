@@ -1,6 +1,7 @@
 #include "settings.hpp"
 #include "mods.hpp"
 
+#include "../runtime/src/gs/backend.hpp"
 #include "keymap.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/os.hpp"
@@ -262,12 +263,12 @@ const char *display_mode_name(int mode) {
 }
 
 const char *renderer_word(int renderer) {
-    static const char *const kWords[kRendererCount] = {"auto", "vulkan", "opengl", "software", "d3d12"};
+    static const char *const kWords[kRendererCount] = {"auto", "vulkan", "opengl", "software", "d3d12", "fast"};
     return kWords[std::clamp(renderer, 0, kRendererCount - 1)];
 }
 
 const char *renderer_label(int renderer) {
-    static const char *const kLabels[kRendererCount] = {"Auto", "Vulkan", "OpenGL", "Software", "Direct3D 12"};
+    static const char *const kLabels[kRendererCount] = {"Auto", "Vulkan", "OpenGL", "Software", "Direct3D 12", "Fast"};
     return kLabels[std::clamp(renderer, 0, kRendererCount - 1)];
 }
 
@@ -276,6 +277,7 @@ std::vector<int> offered_renderers() {
 #ifdef _WIN32
     offered.insert(offered.begin() + 1, kRendererD3D12);
 #endif
+    if (ps2::gs::offered_backend()) offered.push_back(kRendererFast);
     return offered;
 }
 
@@ -640,6 +642,9 @@ bool prepare(int &argc, char **&argv) {
         case kRendererVulkan: ps2::os::set_env("PS2_GPU_BACKEND", "vulkan"); break;
         case kRendererOpenGL: ps2::os::set_env("PS2_GPU_BACKEND", "gl"); break;
         case kRendererD3D12: ps2::os::set_env("PS2_GPU_BACKEND", "dx12"); break;
+        case kRendererFast:  // not in this program, or it cannot start here (no shaderc library): the classic renderer draws
+            if (const char *name = ps2::gs::offered_backend()) ps2::os::set_env("PS2_GS", name);
+            break;
         case kRendererSoftware:
             ps2::os::set_env("PS2_GS", "cpu");          // the C++ GS, no graphics API (runtime/src/gs/gs.cpp)
             ps2::os::set_env("PS2_SDL_RENDERER", "1");  // the picture through SDL's own renderer

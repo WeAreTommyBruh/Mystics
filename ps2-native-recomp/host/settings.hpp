@@ -35,7 +35,7 @@ enum DisplayMode { kWindowed = 0, kBorderless = 1, kFullscreen = 2, kDisplayMode
 
 // How the pictures are drawn, chosen when the game starts (the menu's choice is used from the next start). Auto lets the runtime pick
 // (Direct3D 12 then Vulkan on Windows, the best API elsewhere); Software draws with the runtime's C++ GS on the CPU, shown through SDL.
-enum Renderer { kRendererAuto = 0, kRendererVulkan, kRendererOpenGL, kRendererSoftware, kRendererD3D12, kRendererCount };
+enum Renderer { kRendererAuto = 0, kRendererVulkan, kRendererOpenGL, kRendererSoftware, kRendererD3D12, kRendererFast, kRendererCount };  // Fast: PCSX2's renderer (ps2::gs::offered_backend)
 
 struct TextureFilter {
     const char *label;

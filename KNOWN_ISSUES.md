@@ -16,7 +16,8 @@ The inherited toolchain (`CC`/`CXX`/`LDFLAGS` from retcomm cmake-clang) points a
 libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
 ## Limitations inherited from PS2-Native-Recomp
-- Since v0.1.0 the framework also has a faster renderer made from PCSX2's (`PS2_GS=pcsx2`). In the Avalon battle at 4x it ran at about 189 to
+- Since v0.1.0 the framework also has a faster renderer made from PCSX2's (Renderer = Fast in the settings, or `PS2_GS=pcsx2`; without the
+  shaderc library, Debian's `libshaderc1`, it does not start and the usual one draws). In the Avalon battle at 4x it ran at about 189 to
   208 fps against 148 to 159. Mystics keeps the older one, because the widescreen UI, ambient occlusion, lighting, the title's SETTINGS row,
   the Switch Party box, Smooth motion and TAA are only in that one.
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).

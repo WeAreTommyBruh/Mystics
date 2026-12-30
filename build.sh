@@ -116,6 +116,24 @@ if [ $windows_host = 0 ]; then
 fi
 
 mkdir -p "$ROOT/analysis"
+# port/legaia2.profdata.xz: which parts of the program run most, counted in real play (port/make-profile.sh). The compiler lays the
+# program out by it, which makes the game's processor side faster. It holds function names and counts, nothing from the disc. Clang 19 or
+# newer reads it; with another compiler, or PS2_TUNED=0, the build is the plain one and only slower. Prints the flags, or nothing.
+tuned_flags() {  # $1 = compiler
+  local packed="$ROOT/port/legaia2.profdata.xz" sum profile
+  [ "${PS2_TUNED:-1}" != 0 ] && [ -f "$packed" ] || return 0
+  case "$ROOT" in *[[:space:]]*) return 0 ;; esac  # the flags are split at spaces
+  sum=$(cksum < "$packed" | cut -d' ' -f1)
+  profile="$ROOT/analysis/legaia2-$sum.profdata"  # another profile has another name, so the build folders see the change
+  if [ ! -s "$profile" ]; then
+    "$(command -v python3 || echo python)" -c 'import lzma, sys; open(sys.argv[2], "wb").write(lzma.open(sys.argv[1]).read())' "$packed" "$profile.tmp" 2> /dev/null \
+      && mv -f "$profile.tmp" "$profile" || { rm -f "$profile.tmp"; return 0; }
+  fi
+  local flags="-fprofile-use=$profile -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+  echo 'int main() { return 0; }' | "$1" $flags -x c++ -c - -o /dev/null > /dev/null 2>&1 && echo "$flags" || true
+}
+tuned=$(tuned_flags "${CXX:-clang++}")
+[ -n "$tuned" ] && echo "== tuned build (port/legaia2.profdata.xz; PS2_TUNED=0 builds without it)" || echo "== plain build (this compiler does not take port/legaia2.profdata.xz)"
 echo "== translating and compiling the game from your disc (10 to 30 minutes; log: analysis/port-latest.log)"
 progress 0.05 "Translating and compiling the game from your disc (10 to 30 minutes)"
 # --prepare: the port step's own stage lines become progress lines, so the launcher's bar moves during its 10 to 30 minutes
@@ -140,7 +158,7 @@ port_progress() {
     esac
   done
 }
-( cd "$R" && PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
+( cd "$R" && CXXFLAGS="${CXXFLAGS:-}${tuned:+ $tuned}" PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
   | port_progress | tee "$ROOT/analysis/port-latest.log"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 

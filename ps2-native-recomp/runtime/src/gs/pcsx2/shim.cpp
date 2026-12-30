@@ -95,6 +95,7 @@ const char* ps2_shaderc_library()
 #endif
 
 static const std::uint8_t* g_registers = nullptr;
+bool g_ps2_anti_blur = false; // wire.cpp set_player
 
 extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers)
 {

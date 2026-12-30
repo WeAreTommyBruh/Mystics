@@ -516,6 +516,13 @@ void run_chain(int ch) {
             c.tadr = ring(c.tadr);
         }
         c.madr = data;
+        // The next tag and the start of its data, asked for while this one's data is handed on: a chain jumps all over the memory, and
+        // waiting for each tag's first line was part of the emulation thread's time.
+        if (!end && !(c.tadr & 0x80000000u) && (c.tadr & 0x7FFF0000u) != 0x11000000u) {
+            const std::uint8_t *next = g_ram + (c.tadr & (kRamSize - 16));
+            __builtin_prefetch(next);
+            __builtin_prefetch(next + 64);
+        }
         if (ch == 2 && g_starts[2] <= 2) std::fprintf(stderr, "[dma] gif tag id %u qwc %u addr 0x%08X data 0x%08X\n", id, qwc, addr_full, data);
         static const bool trace_tags = std::getenv("PS2_TRACE_DMA1") != nullptr;
         if (trace_tags && ch == 1) std::fprintf(stderr, "[dma] ch1 tag at 0x%08X id %u qwc %u irq %d addr 0x%08X next 0x%08X\n", tag_at, id, qwc, irq ? 1 : 0, addr_full, c.tadr);
