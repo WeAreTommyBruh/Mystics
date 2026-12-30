@@ -17,6 +17,7 @@ layout(push_constant) uniform P {
 	vec4 native;    // the place in the frame buffer, the same way
 	float scale;    // of the frame buffer
 	uint depth_format; // PSM, 0x100: each line is shown twice
+	float t;        // of an in-between picture: 0 the last one, 1 this one
 } p;
 
 layout(set = 0, binding = 0) uniform sampler2D now;
@@ -474,6 +475,33 @@ void main()
 			if (k < best.z) best = vec3(d, k);
 		}
 	motion[id.y * p.w1 + id.x] = vec4(best, 0.0);
+}
+#endif
+
+#ifdef PASS_between
+// Smooth motion: the picture at the time t between two shown ones, both moved along the motion between them and blended; where the match is poor or
+// the two disagree, the nearer one as it is (no smear)
+vec4 motion_at(vec2 q)
+{
+	vec2 c = clamp(q, vec2(0.0), vec2(float(p.w1 - 1u), float(p.h1 - 1u)));
+	uvec2 i = uvec2(c);
+	vec2 f = c - floor(c);
+	uvec2 j = min(i + 1u, uvec2(p.w1 - 1u, p.h1 - 1u));
+	return mix(mix(motion[i.y * p.w1 + i.x], motion[i.y * p.w1 + j.x], f.x), mix(motion[j.y * p.w1 + i.x], motion[j.y * p.w1 + j.x], f.x), f.y);
+}
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w || id.y >= p.h) return;
+	vec2 size = vec2(p.w, p.h);
+	vec2 x = vec2(id) + 0.5;
+	vec4 m = motion_at(x / 4.0 - 0.5);
+	vec2 d = m.xy * 4.0; // window pixels
+	vec3 a = textureLod(last, (x + p.t * d) / size, 0.0).rgb;
+	vec3 b = textureLod(now, (x - (1.0 - p.t) * d) / size, 0.0).rgb;
+	vec3 near = p.t >= 0.5 ? textureLod(now, x / size, 0.0).rgb : textureLod(last, x / size, 0.0).rgb;
+	float poor = max(smoothstep(0.035, 0.1, m.z), smoothstep(0.12, 0.35, length(a - b)));
+	imageStore(target, ivec2(id), vec4(mix(mix(a, b, p.t), near, poor), 1.0));
 }
 #endif
 

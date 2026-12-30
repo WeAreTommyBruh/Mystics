@@ -67,7 +67,8 @@ For the anti-aliasing and the effects
   pcsx2/GS/Renderers/HW/GSRendererHW.cpp, Common/GSRenderer.cpp
                                     TAA (runtime/src/gs/pcsx2/taa.cpp, include/ps2_taa.h; Vulkan only): 3D is drawn a part of a pixel off, the
                                     places of 2D are kept, and the picture is replaced on its way to the window. The same for ambient
-                                    occlusion, depth of field and real-time lighting, which need the depth of each picture, and for FSR 1. Off, nothing changes
+                                    occlusion, depth of field and real-time lighting, which need the depth of each picture, and for FSR 1.
+                                    Smooth motion: GSRenderer.cpp presents pictures in between first. Off, nothing changes
 
 For the player's picture shape (g_ps2_wide_shape in runtime/src/gs/pcsx2/shim.cpp; 16:9, nothing changes)
   pcsx2/GS/Renderers/Common/GSRenderer.cpp

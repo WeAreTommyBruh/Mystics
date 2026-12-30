@@ -83,8 +83,9 @@ struct Backend {
     std::uint32_t max_scale;
     std::uint32_t (*set_scale)(std::uint32_t scale);  // the internal resolution, right after a vsync; returns the one it has now
     void (*set_widescreen)(bool wide);  // 16:9 or 4:3 in the window, before a vsync: the quick menu switches it while the game runs
-    // before a vsync, when one changed: VSync (fast: without waiting for each refresh), anti-blur, FXAA, temporal anti-aliasing
-    void (*set_player)(bool vsync, bool fast, bool anti_blur, bool fxaa, bool fsr, std::uint32_t effects);  // effects: ps2::video_effects; what it cannot do is left out
+    // before a vsync, when one changed: VSync (fast: without waiting for each refresh), anti-blur, FXAA, FSR, effects (ps2::video_effects),
+    // between: Smooth motion's in-between pictures per picture, 0 to 3. What it cannot do is left out.
+    void (*set_player)(bool vsync, bool fast, bool anti_blur, bool fxaa, bool fsr, std::uint32_t effects, std::uint32_t between);
     void (*wait_idle)();
     // A state (gs.cpp, render_state, use_backend): registers, the vertices of a shape that is not complete, the 4 MB of local memory.
     void (*load)(const State &state, const std::uint8_t *memory, const Extras &extras);
@@ -97,11 +98,12 @@ struct Backend {
     // They leave the packets of the three paths where they are (gs.cpp, feed). 16-byte aligned.
     void (*registers)(std::uint64_t *ad, std::uint32_t count);
     void (*read_memory)(std::uint8_t *memory);  // the 4 MB as the uploads left them, without what was drawn since
-    bool (*effects)();  // it can do the temporal anti-aliasing, ambient occlusion, depth of field, real-time lighting and FSR 1 (Vulkan only)
+    bool (*effects)();  // it can do the temporal anti-aliasing, ambient occlusion, depth of field, real-time lighting, FSR 1 and Smooth motion (Vulkan only)
 };
 
 void offer(const Backend &backend);  // host/main.cpp: one is linked into this program; PS2_GS=<its name> takes it
 void set_backend_vsync(bool on, bool fast);  // any thread; from the next vertical blank on
+void set_backend_between(std::uint32_t pictures);  // any thread: Smooth motion, so many (0 to 3) shown between two of the game's; only with VSync, which paces them
 extern std::atomic<const Backend *> g_backend;  // the one in use, none: null
 inline bool backend_on() { return g_backend.load(std::memory_order_relaxed) != nullptr; }
 bool backend_effects();  // the one in use can do those; any thread, known from its first picture on

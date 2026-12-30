@@ -1747,6 +1747,9 @@ double screen_hz() {
 }
 
 std::uint32_t interpolation_steps() {
+    // PS2_SMOOTH_STEPS=<1 to 3>: as if the screen were that much faster, to test without one (a real 60 Hz window then slows the game down)
+    static const int forced = [] { const char *n = std::getenv("PS2_SMOOTH_STEPS"); return n ? std::clamp(std::atoi(n), 0, 3) : 0; }();
+    if (forced) return static_cast<std::uint32_t>(forced);
     const double game = ps2::g_options.pal ? 50.0 : 59.94;
     return static_cast<std::uint32_t>(std::clamp(static_cast<int>(screen_hz() / game + 0.1) - 1, 0, 3));
 }
@@ -1757,6 +1760,7 @@ void apply_interpolation() {
 #ifdef PS2_GPU
     const bool on = g_gpu_present && s.smooth_motion && s.vsync && current_speed() <= 1;
     if (g_gpu_present) ps2::gs::gpu::set_interpolation(on ? interpolation_steps() : 0);
+    ps2::gs::set_backend_between(on ? interpolation_steps() : 0);
 #endif
 }
 
@@ -2974,9 +2978,10 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
     }
     case P::performance: {
         choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; fewer Mystics effects." : "How the pictures are drawn. Next start.");
-        const bool smooth_ok = g_gpu_present && s.vsync && !ps2::gs::backend_on();
+        const bool smooth_fast = !ps2::gs::backend_on() || ps2::gs::backend_effects();  // the Fast renderer has it with Vulkan
+        const bool smooth_ok = g_gpu_present && s.vsync && smooth_fast;
         toggle("Smooth motion", Command::smooth_motion, s.smooth_motion,
-               ps2::gs::backend_on() ? "Not with the Fast renderer." : !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",
+               !smooth_fast ? "Not with the Fast renderer." : !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",
                s.smooth_motion ? value_and_note(v.smooth_motion).second : "", smooth_ok);
         toggle("Anti-blur", Command::anti_blur, s.anti_blur, "Leave out the game's own frame blur.");
         ending(true);

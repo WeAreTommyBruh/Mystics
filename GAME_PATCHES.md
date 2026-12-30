@@ -143,6 +143,12 @@ middle frame of three, the made frame scored 24.3 and 25.4 dB where a plain blen
 the field, with little motion, all three scored about the same (37.6 dB). It costs 2.2 ms of GPU time per game frame at 2560x1440 and
 0.3 ms at 640x448. The presenting in a window on a 120 Hz screen has not been seen yet.
 
+Fast renderer (2026-12-30): the same shaders in GLSL (`PASS_between` and the search in `runtime/src/gs/pcsx2/taa_glsl.hpp`), with Vulkan.
+The search runs on the pictures as shown, after TAA and the effects. `GSRenderer.cpp` presents the in-between pictures before the game's
+own. Its pictures were compared with the ones `interp_test` makes of the same two frames: 57 dB in a moving battle (rounding), 48 dB with
+TAA. It cost about 1.3 ms of an RX 5600 XT per game picture at 1691x951. Test: `ps2pcsx2menutest vulkan motion`. `PS2_SMOOTH_STEPS=<1 to
+3>` asks for that many pictures whatever the screen's rate, for tests. Not seen on a 120 Hz screen either.
+
 ## W7. Ambient occlusion and depth of field (runtime display options, no change to the game's code)
 
 Settings > Graphics > Ambient occlusion and Depth of field (settings.ini `ambient_occlusion`, `depth_of_field`; `ps2::set_video_effects`

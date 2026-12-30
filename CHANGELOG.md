@@ -14,9 +14,9 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   stop. Off by default.
 
 - **Fast renderer.** Settings → Graphics → Renderer → Fast (from the next start). It needs far less of the graphics card. FXAA, SSAA, TAA,
-  FSR, ambient occlusion, depth of field, real-time lighting, widescreen menus, the title's SETTINGS row and the Switch Party button work
-  with it. It does not have Smooth motion and HD textures yet. TAA, FSR and the three effects need Vulkan there, so on Windows, where it
-  uses Direct3D 11, only FXAA and SSAA work. On Linux it needs the package `libshaderc1`. Tested on Linux only.
+  FSR, ambient occlusion, depth of field, real-time lighting, Smooth motion, widescreen menus, the title's SETTINGS row and the Switch
+  Party button work with it. It does not have HD textures yet. TAA, FSR, Smooth motion and the three effects need Vulkan there, so on
+  Windows, where it uses Direct3D 11, only FXAA and SSAA work. On Linux it needs the package `libshaderc1`. Tested on Linux only.
 
 ### Faster
 - The game now needs about 11 % less processor time with the usual renderers. The build lays the program out by counts taken from real play

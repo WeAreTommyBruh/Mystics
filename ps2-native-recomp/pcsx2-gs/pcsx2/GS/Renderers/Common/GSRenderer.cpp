@@ -707,7 +707,7 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 			}
 
 #ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing, FSR and the effects from the depth, at the size of the picture in the window
-			if (ps2_taa::watching() || ps2_taa::g_fsr)
+			if (ps2_taa::wanted())
 			{
 				const auto& circuit = PCRTCDisplays.PCRTCDisplays[PCRTCDisplays.PCRTCDisplays[1].enabled ? 1 : 0];
 				const GSVector2i resolution = PCRTCDisplays.GetResolution();
@@ -715,6 +715,21 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 					GSVector4(circuit.framebufferRect), GSVector4(circuit.displayRect) / GSVector4(GSVector4i(resolution.x, resolution.y, resolution.x, resolution.y)),
 					isReallyInterlaced() && m_regs->SMODE2.FFMD, isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off};
 				current = ps2_taa::shown(current, shown, src_uv, draw_rect);
+				// Smooth motion: the pictures in between first; each present waits for the screen
+				for (u32 k = 1; k <= ps2_taa::g_between; k++)
+				{
+					GSTexture* const middle = ps2_taa::between(k);
+					if (!middle)
+						break;
+					if (!BeginPresentFrame(false))
+					{
+						current = ps2_taa::latest();
+						break;
+					}
+					g_gs_device->PresentRect(middle, src_uv, nullptr, draw_rect, s_tv_shader_indices[GSConfig.TVShader], 0.0f,
+						BilnIf(GSConfig.LinearPresent != GSPostBilinearMode::Off));
+					EndPresentFrame();
+				}
 			}
 #endif
 		}

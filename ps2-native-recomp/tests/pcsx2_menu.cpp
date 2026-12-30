@@ -1,7 +1,7 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // No game data: our panel (the quick menu, a message) over the picture PCSX2's renderer presents, the live resolution and 16:9
 // (live as in a game). The window is never shown; what is checked is the buffer Windows is handed (present_capture.hpp).
-//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects|fsr]
+//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects|fsr|motion]
 #include "present_capture.hpp"
 
 #include "gs/backend.hpp"
@@ -83,8 +83,17 @@ capture::Picture g_shown;
 int g_presents = 0;
 bool g_slanted = false;  // "smooth"
 bool g_valley = false;   // "effects"
+bool g_moving = false;   // "motion"
+int g_x = 0;             // where its block is
+std::vector<capture::Picture> g_all;  // every present since it was emptied
 
 void draw_game() {
+    if (g_moving) {
+        sprite(0, 0, 640, 448, 0x80402010);
+        sprite(g_x, 100, g_x + 160, 300, 0x80F0F0F0);
+        sprite(500, 20, 600, 60, 0x8000C0FF);  // a "text" that stands
+        return;
+    }
     if (g_slanted || g_valley) {
         sprite(0, 0, 640, 448, 0x80101010, g_valley);
         g_valley ? valley() : triangle();
@@ -434,6 +443,112 @@ void fsr(const std::string &api, Resize resize) {
     same("bigger than the window: nothing to enlarge", big, g_shown);
 }
 
+// "motion": Smooth motion, one to three pictures in between while a block moves 8 of the GS's pixels a picture, 10 of the window's.
+template <typename Resize>
+void motion(const std::string &api, Resize resize) {
+    g_moving = true;
+    g_x = 60;
+    set_anti_blur(true);
+    set_video_scale(2);
+    frames(8);
+    // the block's left side in the middle row, to a part of a pixel: how far the row is dark up to it
+    const auto side = [](const capture::Picture &p) {
+        double x = 0.0;
+        for (std::uint32_t i = 0; i < p.width; ++i) {
+            const double light = (static_cast<double>(p.rgba[p.height * 45 / 100 * p.width + i] & 0xFF) - 0x10) / (0xF0 - 0x10);
+            if (light > 0.98) break;
+            x += 1.0 - std::clamp(light, 0.0, 1.0);
+        }
+        return x;
+    };
+    const auto step = [&](int by) {  // the next picture; g_all: what was shown for it
+        g_x += by;
+        g_all.clear();
+        frames(1);
+    };
+    const capture::Picture standing = g_shown;
+    step(8);
+    const capture::Picture moved = g_shown;
+    check("without it one present a picture", g_all.size() == 1, std::to_string(g_all.size()));
+    if (api != "vulkan") {
+        gs::set_backend_between(1);
+        frames(2);
+        step(8);
+        check("Smooth motion is not offered here and changes nothing", !gs::backend_effects() && g_all.size() == 1, std::to_string(g_all.size()));
+        return;
+    }
+    for (const std::uint32_t taa : {0u, 8u})
+        for (const std::uint32_t more : {1u, 2u, 3u}) {
+            const std::string name = std::to_string(more) + " in between" + (taa ? ", TAA: " : ": ");
+            set_video_effects(taa);
+            gs::set_backend_between(more);
+            g_x = 60;
+            frames(taa ? 32 : 4);
+            step(0);
+            check(name + "so many presents a picture", g_all.size() == more + 1, std::to_string(g_all.size()));
+            bool same_all = true;
+            for (const capture::Picture &p : g_all) same_all &= p.rgba == g_all.back().rgba;
+            check(name + "a standing picture stands", same_all);
+            if (!taa) check(name + "and is the one without it", changed(standing, g_shown, 2) == 0, std::to_string(changed(standing, g_shown, 2)) + " pixels");  // (one row between two of the game's is rounded the other way)
+            step(8);
+            step(8);
+            const double before = side(standing) + 10.0;
+            bool right = g_all.size() == more + 1, text = right;
+            std::string numbers;
+            for (std::size_t k = 0; k < g_all.size(); ++k) {
+                const double want = before + 10.0 * static_cast<double>(k + 1) / (more + 1), is = side(g_all[k]);
+                right &= std::abs(is - want) < 2.0;  // (what the search tells apart)
+                numbers += std::to_string(is) + " for " + std::to_string(want) + "  ";
+                const capture::Picture &p = g_all[k];
+                for (std::uint32_t y = p.height * 10 / 100; y < p.height * 20 / 100; ++y)
+                    for (std::uint32_t x = p.width * 80 / 100; x < p.width * 90 / 100; ++x) text &= (p.rgba[y * p.width + x] & 0xFFFFFF) == 0x00C0FF;
+            }
+            check(name + "the block is on its way in each", right, numbers);
+            check(name + "what stands beside it is left alone", text);
+            if (!taa) {
+                step(-8);
+                check(name + "the game's own picture comes last, unchanged", changed(moved, g_shown, 2) == 0, std::to_string(changed(moved, g_shown, 2)) + " pixels");
+            }
+        }
+    set_video_effects(0);
+    gs::set_backend_between(1);
+    g_x = 60;
+    frames(4);
+    // our panel lies over every one of them, unmoved
+    const Panel panel = make_panel(120, 80, 5);
+    gs::backend()->overlay(panel.data(), 120, 80, 300, 40);
+    step(8);
+    const std::vector<capture::Picture> with = g_all;
+    gs::backend()->overlay(nullptr, 0, 0, 0, 0);
+    g_x = 60;
+    frames(4);
+    step(8);
+    for (std::size_t k = 0; k < with.size() && k < g_all.size(); ++k) compare("the panel over present " + std::to_string(k + 1), g_all[k], with[k], panel, 120, 80, 300, 40);
+    g_all.clear();
+    gs::backend()->present_again();
+    check("the same picture once more is one present", g_all.size() == 1, std::to_string(g_all.size()));
+    // a cut to something else: no mix of the two
+    const capture::Picture old = g_shown;
+    g_moving = false;
+    step(0);
+    std::size_t mixed = 0;
+    for (std::size_t i = 0; i < old.rgba.size() && !g_all.empty(); ++i) mixed += g_all[0].rgba[i] != old.rgba[i] && g_all[0].rgba[i] != g_shown.rgba[i];
+    check("a cut is not mixed", g_all.size() == 2 && mixed < old.rgba.size() / 50, std::to_string(mixed) + " pixels");
+    g_moving = true;
+    resize(1000, 400);
+    g_x = 60;
+    frames(8);
+    step(8);
+    check("another window size", g_all.size() == 2 && g_shown.width == 1000 && g_shown.height == 400, std::to_string(g_all.size()));
+    resize(800, 600);
+    gs::set_backend_between(0);
+    g_x = 60;
+    frames(8);
+    step(8);
+    check("off again: one present", g_all.size() == 1, std::to_string(g_all.size()));
+    same("and the same picture", moved, g_shown);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     const std::string api = argc > 1 ? argv[1] : "d3d11";
@@ -450,6 +565,7 @@ int main(int argc, char **argv) {
         ++g_presents;
         capture::Picture p;
         g_shown = fetch(p) ? p : capture::Picture{};
+        if (g_all.size() < 8) g_all.push_back(g_shown);
     };
     std::uint32_t w = 640, h = 480;
 #ifdef _WIN32
@@ -508,6 +624,14 @@ int main(int argc, char **argv) {
         effects(api, resize);
         gs::close_backend();
         std::printf("%s, effects: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
+        std::fflush(stdout);
+        std::_Exit(g_failed ? 1 : 0);
+    }
+
+    if (argc > 2 && std::string(argv[2]) == "motion") {
+        motion(api, resize);
+        gs::close_backend();
+        std::printf("%s, motion: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
         std::fflush(stdout);
         std::_Exit(g_failed ? 1 : 0);
     }

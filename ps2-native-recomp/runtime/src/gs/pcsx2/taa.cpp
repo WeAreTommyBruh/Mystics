@@ -4,6 +4,7 @@
 //   shapes()  the 3D of every picture is drawn a part of a window pixel off, each time elsewhere; the places of the 2D are noted
 //   shown()   the picture at the window's size is blended with what was made of the last one, moved along the motion found between the two
 //   again()   the same picture once more
+//   between() Smooth motion (GAME_PATCHES.md W6): a picture between the last two shown, for a screen faster than the game
 // The past is dropped as a whole when the size changes, and place by place where the match is poor (a camera cut, a new scene, a thing coming out
 // from behind another), so nothing has to tell it about cuts.
 //
@@ -43,6 +44,7 @@ namespace ps2_taa {
 bool g_on = false;
 std::uint32_t g_effects = 0;
 bool g_fsr = false;
+std::uint32_t g_between = 0;
 float g_shift_x = 0.0f, g_shift_y = 0.0f;
 
 namespace {
@@ -364,9 +366,10 @@ enum Pass
 	smooth1,
 	refine,
 	resolve,
+	middle,
 	kPasses
 };
-constexpr const char* kPassNames[kPasses] = {"enlarge", "focus", "take", "reduce1", "reduce2", "search2", "refine1", "smooth1", "refine", "resolve"};
+constexpr const char* kPassNames[kPasses] = {"enlarge", "focus", "take", "reduce1", "reduce2", "search2", "refine1", "smooth1", "refine", "resolve", "between"};
 
 struct Params
 {
@@ -377,6 +380,7 @@ struct Params
 	float source[4], native[4];
 	float scale;                 // of the GS's pixels
 	std::uint32_t depth_format;  // its PSM, bit 8: the lines are shown twice
+	float t;                     // of an in-between picture
 };
 static_assert(sizeof(Params) <= 128); // what every Vulkan driver has
 
@@ -390,6 +394,7 @@ enum : std::uint32_t
 	kBeforeWater = 64,
 	kEnlarged = 128,   // by FSR: `take` reads what `enlarge` made
 	kRowsTwice = 256,  // the picture has every row twice
+	kKept = 512,       // for Smooth motion, which needs the picture in a texture of its own
 };
 constexpr std::uint32_t kBindings = 16, kMemories = 9;
 
@@ -415,7 +420,20 @@ struct Resources
 	float last_x = 0.0f, last_y = 0.0f; // the shift of the last picture's 3D
 	std::uint32_t last_block = ~0u, last_options = 0;
 	bool have_picture = false; // of last_block and last_options, in `result` with the temporal anti-aliasing, else in `picture`
+	// Smooth motion: its search is one of its own, on the pictures as they are shown (the anti-aliasing's is on the ones before it); made at its first use
+	Memory shown1[2], shown2[2];
+	std::unique_ptr<GSTextureVK> middle;
+	bool have_shown = false, shown_on = false; // the brightness of the last picture is there; it was one with (without) temporal anti-aliasing
+	enum { nothing, still, moving } motion_state = nothing; // between the last two pictures
+	Params params = {};
 } g_res;
+
+// nothing of the past counts
+void lose()
+{
+	g_res.have_last = g_res.have_picture = g_res.have_shown = false;
+	g_res.motion_state = Resources::nothing;
+}
 
 GSDeviceVK& device() { return *GSDeviceVK::GetInstance(); }
 
@@ -444,12 +462,15 @@ void release_sized()
 		r.result[i].reset();
 		drop(r.luma1[i]);
 		drop(r.luma2[i]);
+		drop(r.shown1[i]);
+		drop(r.shown2[i]);
 	}
 	r.enlarged.reset();
+	r.middle.reset();
 	for (Memory* m : {&r.motion2, &r.motion1, &r.motion, &r.exact})
 		drop(*m);
 	r.w = r.h = 0;
-	r.have_last = r.have_picture = false;
+	lose();
 }
 
 bool make_pipelines()
@@ -527,20 +548,41 @@ bool fit(std::uint32_t w, std::uint32_t h)
 	return true;
 }
 
+bool fit_smooth()
+{
+	Resources& r = g_res;
+	if (r.middle)
+		return true;
+	bool ok = true;
+	for (int i = 0; i < 2 && ok; i++)
+		ok = make(r.shown1[i], VkDeviceSize{r.w1} * r.h1 * 4) && make(r.shown2[i], VkDeviceSize{r.w2} * r.h2 * 4);
+	if (ok)
+		r.middle = GSTextureVK::Create(GSTexture::ShaderWriteTexture, GSTexture::Format::Color, static_cast<int>(r.w), static_cast<int>(r.h), 1);
+	if (r.middle)
+		return true;
+	for (int i = 0; i < 2; i++)
+	{
+		drop(r.shown1[i]);
+		drop(r.shown2[i]);
+	}
+	return false;
+}
+
 void wait_for(VkCommandBuffer cmd, VkPipelineStageFlags before, VkAccessFlags wrote)
 {
 	const VkMemoryBarrier barrier = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, wrote, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT};
 	vkCmdPipelineBarrier(cmd, before, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
 }
 
-// scene: for `take`, the depth, the frame buffer as shown, and as it was before the 2D and before the water
-void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTextureVK* last, GSTextureVK* target, std::uint32_t w, std::uint32_t h, GSTextureVK* const* scene = nullptr)
+// scene: for `take`, the depth, the frame buffer as shown, and as it was before the 2D and before the water; smooth_motion: with its own brightness
+void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTextureVK* last, GSTextureVK* target, std::uint32_t w, std::uint32_t h, GSTextureVK* const* scene = nullptr, bool smooth_motion = false)
 {
 	Resources& r = g_res;
 	const int i = r.now;
 	const VkSampler smooth = device().GetLinearSampler();
 	const VkDescriptorImageInfo images[3] = {{smooth, now->GetView(), now->GetVkLayout()}, {smooth, last->GetView(), last->GetVkLayout()}, {VK_NULL_HANDLE, target->GetView(), target->GetVkLayout()}};
-	const Memory* const memory[kMemories] = {&r.flat, &r.luma1[1 - i], &r.luma1[i], &r.luma2[1 - i], &r.luma2[i], &r.motion2, &r.motion1, &r.motion, &r.exact};
+	const Memory *const one = smooth_motion ? r.shown1 : r.luma1, *const two = smooth_motion ? r.shown2 : r.luma2;
+	const Memory* const memory[kMemories] = {&r.flat, &one[1 - i], &one[i], &two[1 - i], &two[i], &r.motion2, &r.motion1, &r.motion, &r.exact};
 	VkDescriptorBufferInfo buffers[kMemories];
 	VkDescriptorImageInfo scenes[4];
 	VkWriteDescriptorSet writes[kBindings];
@@ -550,7 +592,7 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 	};
 	add(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[0], nullptr);
 	add(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[1], nullptr);
-	if (pass == enlarge || pass == take || pass == resolve)
+	if (pass == enlarge || pass == take || pass == resolve || pass == middle)
 		add(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &images[2], nullptr);
 	for (std::uint32_t k = 0; k < 4 && scene; k++)
 	{
@@ -570,7 +612,7 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 }
 
 // PS2_PRESENT_DUMP=<folder> with PS2_PRESENT_DUMP_AT=<first>[:<count>]: these pictures (counted from the first with TAA, FSR or an effect) as the window
-// gets them, present_<n>.ppm, and with TAA before it, plain_<n>.ppm
+// gets them, present_<n>.ppm, with TAA before it, plain_<n>.ppm, and Smooth motion's k-th one before it, between<k>_<n>.ppm
 void dump(GSTexture* texture, const char* name, std::uint32_t n)
 {
 	const int w = texture->GetWidth(), h = texture->GetHeight();
@@ -603,16 +645,22 @@ void dump(GSTexture* texture, const char* name, std::uint32_t n)
 	g_gs_device->Recycle(plain);
 }
 
-void dump_wanted()
+std::uint32_t g_pictures = 0;
+
+bool dump_this()
 {
 	static const char* const folder = std::getenv("PS2_PRESENT_DUMP");
-	static std::uint32_t n = 0;
-	n++;
 	if (!folder) [[likely]]
-		return;
+		return false;
 	static const std::uint32_t first = [] { const char* at = std::getenv("PS2_PRESENT_DUMP_AT"); return at ? static_cast<std::uint32_t>(std::atoi(at)) : 1u; }();
 	static const std::uint32_t count = [] { const char* at = std::getenv("PS2_PRESENT_DUMP_AT"); at = at ? std::strchr(at, ':') : nullptr; return at ? static_cast<std::uint32_t>(std::atoi(at + 1)) : 1u; }();
-	if (n < first || n >= first + count)
+	return g_pictures >= first && g_pictures < first + count;
+}
+
+void dump_wanted()
+{
+	const std::uint32_t n = ++g_pictures;
+	if (!dump_this()) [[likely]]
 		return;
 	std::fprintf(stderr, "[gs] taa picture %u: its 3D is %.3f, %.3f window pixels off\n", n, static_cast<double>(g_res.last_x), static_cast<double>(g_res.last_y));
 	dump((g_on ? g_res.result : g_res.picture)[g_res.now].get(), "present", n);
@@ -636,16 +684,16 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
 	const float w = place.z - place.x, h = place.w - place.y;
-	if (!(watching() || g_fsr) || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
+	if (!wanted() || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
 	{
-		r.have_last = r.have_picture = false;
+		lose();
 		g_unit_x = g_unit_y = 0.0f;
 		return picture;
 	}
 	const GSVector4 size = p.from.zwxy() - p.from, part = p.to.zwxy() - p.to; // xy: how large
 	if (!(size.x > 0.0f && size.y > 0.0f && part.x > 0.0f && part.y > 0.0f))
 	{
-		r.have_last = r.have_picture = false;
+		lose();
 		return picture;
 	}
 	Buffer* b = buffer_of(p.block);
@@ -698,8 +746,14 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 		if (r.enlarged)
 			options |= kEnlarged | (g_ps2_rows_twice ? kRowsTwice : 0);
 	}
+	const bool smooth_motion = g_between && fit_smooth();
+	if (smooth_motion)
+		options |= kKept;
+	else
+		r.have_shown = false;
+	r.motion_state = Resources::nothing;
 	if (!options)
-	{ // no temporal anti-aliasing, nothing to enlarge and no 3D in the picture
+	{ // no temporal anti-aliasing, nothing to enlarge, no 3D in the picture and no Smooth motion
 		b->begun = false;
 		r.have_picture = false;
 		return picture;
@@ -709,7 +763,11 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;
 	if (same)
+	{
+		if (smooth_motion)
+			r.motion_state = Resources::still;
 		return (g_on ? r.result : r.picture)[r.now].get();
+	}
 	r.now ^= 1;
 	r.last_block = p.block;
 	r.last_options = options;
@@ -740,7 +798,7 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	const auto grain = [](float unit) { return std::clamp(1.0f / std::max(unit * GSConfig.UpscaleMultiplier, 0.01f), 1.0f, 8.0f); };
 	const Params q = {r.w, r.h, r.w1, r.h1, r.w2, r.h2, r.have_last ? 1.0f : 0.0f, options, {r.last_x - b->x, r.last_y - b->y}, {grain(g_unit_x), grain(g_unit_y)},
 		{source.x, source.y, source.z - source.x, source.w - source.y}, {native[0], native[1], native[2], native[3]},
-		GSConfig.UpscaleMultiplier, b->depth_format | (p.doubled ? 0x100u : 0u)};
+		GSConfig.UpscaleMultiplier, b->depth_format | (p.doubled ? 0x100u : 0u), 1.0f};
 	r.last_x = b->x;
 	r.last_y = b->y;
 	GSTextureVK* read = from;
@@ -761,12 +819,29 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
 	now->SetState(GSTexture::State::Dirty);
 	r.have_picture = true;
-	if (!g_on)
-	{
+	// as the last thing: the motion from the last picture shown to this one
+	const auto done = [&](GSTextureVK* picture, GSTextureVK* old) {
+		if (smooth_motion)
+		{
+			run(cmd, reduce1, q, picture, old, picture, r.w1, r.h1, nullptr, true);
+			run(cmd, reduce2, q, picture, old, picture, r.w2, r.h2, nullptr, true);
+			if (r.have_shown && r.shown_on == g_on)
+			{
+				run(cmd, search2, q, picture, old, picture, r.w2, r.h2, nullptr, true);
+				run(cmd, refine1, q, picture, old, picture, r.w1, r.h1, nullptr, true);
+				run(cmd, smooth1, q, picture, old, picture, r.w1, r.h1, nullptr, true);
+				r.motion_state = Resources::moving;
+			}
+			r.params = q;
+			r.have_shown = true;
+			r.shown_on = g_on;
+		}
 		d.InvalidateCachedState();
 		dump_wanted();
-		return now;
-	}
+		return picture;
+	};
+	if (!g_on)
+		return done(now, last);
 	run(cmd, reduce1, q, now, last, made, r.w1, r.h1);
 	run(cmd, reduce2, q, now, last, made, r.w2, r.h2);
 	if (r.have_last)
@@ -778,18 +853,45 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	}
 	run(cmd, resolve, q, now, before, made, r.w, r.h);
 	made->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+	wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
+	made->SetState(GSTexture::State::Dirty);
+	r.have_last = true;
+	return done(made, before);
+}
+
+GSTexture* between(std::uint32_t k)
+{
+	Resources& r = g_res;
+	if (r.motion_state == Resources::nothing || k < 1 || k > g_between)
+		return nullptr;
+	const auto& pictures = g_on ? r.result : r.picture;
+	GSTextureVK *const now = pictures[r.now].get(), *const last = pictures[1 - r.now].get(), *const made = r.middle.get();
+	if (r.motion_state == Resources::still)
+		return now;
+	GSDeviceVK& d = device();
+	d.EndRenderPass();
+	const VkCommandBuffer cmd = d.GetCurrentCommandBuffer();
+	for (GSTextureVK* t : {now, last, made})
+		t->SetUseFenceCounter(d.GetCurrentFenceCounter());
+	made->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
+	Params q = r.params;
+	q.t = static_cast<float>(k) / static_cast<float>(g_between + 1);
+	run(cmd, middle, q, now, last, made, r.w, r.h, nullptr, true);
+	made->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	made->SetState(GSTexture::State::Dirty);
 	d.InvalidateCachedState();
-	r.have_last = true;
-	dump_wanted();
+	if (dump_this()) [[unlikely]]
+		dump(made, ("between" + std::to_string(k)).c_str(), g_pictures);
 	return made;
 }
+
+GSTexture* latest() { return g_res.have_picture ? (g_on ? g_res.result : g_res.picture)[g_res.now].get() : nullptr; }
 
 GSTexture* again(GSTexture* picture, GSVector4& uv, GSVector4& window)
 {
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
-	if (!(watching() || g_fsr) || !r.have_picture || (g_on && !r.have_last) || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
+	if (!wanted() || !r.have_picture || (g_on && !r.have_last) || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
 		return picture;
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;
@@ -800,7 +902,7 @@ void forget()
 {
 	for (Buffer& b : g_buffers)
 		reset(b);
-	g_res.have_last = g_res.have_picture = false;
+	lose();
 }
 
 void close()
@@ -830,6 +932,8 @@ void close()
 bool possible() { return false; }
 GSTexture* shown(GSTexture* picture, const Picture&, GSVector4&, GSVector4&) { return picture; }
 GSTexture* again(GSTexture* picture, GSVector4&, GSVector4&) { return picture; }
+GSTexture* between(std::uint32_t) { return nullptr; }
+GSTexture* latest() { return nullptr; }
 void forget() {}
 void close() {}
 
