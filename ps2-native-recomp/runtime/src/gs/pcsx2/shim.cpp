@@ -97,6 +97,7 @@ const char* ps2_shaderc_library()
 static const std::uint8_t* g_registers = nullptr;
 bool g_ps2_anti_blur = false; // wire.cpp set_player
 float g_ps2_wide_shape = 16.0f / 9.0f; // wire.cpp set_widescreen
+bool g_ps2_rows_twice = false; // GSRenderer.cpp: the picture about to be smoothed (FXAA) is made of half the lines
 
 extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers)
 {

@@ -1,0 +1,388 @@
+#pragma once
+// Part of ps2-native-recomp, GPL-3.0-or-later.
+// The shaders of taa.cpp: the ones of runtime/src/gs/gpu/taa_wgsl.hpp and frame_interp_wgsl.hpp (motion search) in GLSL, all as compute passes.
+// One text; PASS_... picks the pass.
+namespace ps2_taa {
+
+constexpr const char* kShader = R"(
+layout(push_constant) uniform P {
+	uint w, h, w1, h1, w2, h2;
+	float have_last;
+	uint pad;
+	vec2 off;       // the last picture's shift less this one's, window pixels
+	vec2 grain;     // a pixel of the game's picture in window pixels
+	vec4 source;    // the place in the picture before (0 to 1): xy + zw * (place in the window)
+	vec4 native;    // the place in the frame buffer, the same way
+} p;
+
+layout(set = 0, binding = 0) uniform sampler2D now;
+layout(set = 0, binding = 1) uniform sampler2D last;
+#ifdef PASS_resolve
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D target;
+#else
+layout(set = 0, binding = 2, rgba8) uniform writeonly image2D target;
+#endif
+layout(std430, set = 0, binding = 3) readonly buffer B3 { uint flat_places[]; };
+layout(std430, set = 0, binding = 4) buffer B4 { float prev1[]; };
+layout(std430, set = 0, binding = 5) buffer B5 { float cur1[]; };
+layout(std430, set = 0, binding = 6) buffer B6 { float prev2[]; };
+layout(std430, set = 0, binding = 7) buffer B7 { float cur2[]; };
+layout(std430, set = 0, binding = 8) buffer B8 { vec4 motion2[]; };
+layout(std430, set = 0, binding = 9) buffer B9 { vec4 motion1[]; };
+layout(std430, set = 0, binding = 10) buffer B10 { vec4 motion[]; };
+layout(std430, set = 0, binding = 11) buffer B11 { vec4 exact_motion[]; };
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+#ifdef PASS_take
+// The picture at the size it has in the window; alpha 0 where the game's 2D (text, menus) lies over it
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w || id.y >= p.h) return;
+	vec2 at = (vec2(id) + 0.5) / vec2(p.w, p.h);
+	ivec2 q = ivec2(floor(p.native.xy + p.native.zw * at));
+	float scene = 1.0;
+	if (q.x >= 0 && q.y >= 0 && q.x < 1024 && q.y < 512 && (flat_places[q.y * 32 + (q.x >> 5)] & (1u << uint(q.x & 31))) != 0u)
+		scene = 0.0;
+	vec2 uv = p.source.xy + p.source.zw * at;
+	vec2 step = p.source.zw / vec2(p.w, p.h);
+	vec2 texels = step * vec2(textureSize(now, 0));
+	vec3 c;
+	if (scene > 0.5 && max(texels.x, texels.y) > 1.0625) // drawn bigger than the window: the 3D from four places of the pixel, the 2D stays crisp
+	{
+		c = textureLod(now, uv + step * vec2(-0.25, -0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, -0.25), 0.0).rgb;
+		c = (c + textureLod(now, uv + step * vec2(-0.25, 0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, 0.25), 0.0).rgb) * 0.25;
+	}
+	else
+		c = textureLod(now, uv, 0.0).rgb;
+	imageStore(target, ivec2(id), vec4(c, scene));
+}
+#endif
+
+#ifdef PASS_reduce1
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w1 || id.y >= p.h1) return;
+	float s = 0.0;
+	for (uint y = 0u; y < 4u; y++)
+		for (uint x = 0u; x < 4u; x++)
+			s += luma(texelFetch(now, ivec2(min(id * 4u + uvec2(x, y), uvec2(p.w - 1u, p.h - 1u))), 0).rgb);
+	cur1[id.y * p.w1 + id.x] = s / 16.0;
+}
+#endif
+
+#ifdef PASS_reduce2
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w2 || id.y >= p.h2) return;
+	float s = 0.0;
+	for (uint y = 0u; y < 2u; y++)
+		for (uint x = 0u; x < 2u; x++)
+		{
+			uvec2 q = min(id * 2u + uvec2(x, y), uvec2(p.w1 - 1u, p.h1 - 1u));
+			s += cur1[q.y * p.w1 + q.x];
+		}
+	cur2[id.y * p.w2 + id.x] = s / 4.0;
+}
+#endif
+
+#ifdef PASS_search2
+uint at2(ivec2 q)
+{
+	ivec2 c = clamp(q, ivec2(0), ivec2(int(p.w2) - 1, int(p.h2) - 1));
+	return uint(c.y) * p.w2 + uint(c.x);
+}
+// the match of this picture at q with the last one shifted by d (1/8 size, whole places)
+float cost2(ivec2 q, ivec2 d)
+{
+	float s = 0.0;
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++)
+			s += abs(prev2[at2(q + ivec2(x, y) + d)] - cur2[at2(q + ivec2(x, y))]);
+	return s / 9.0;
+}
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w2 || id.y >= p.h2) return;
+	ivec2 q = ivec2(id);
+	vec3 best = vec3(0.0, 0.0, cost2(q, ivec2(0)));
+	for (int y = -6; y <= 6; y++)
+		for (int x = -6; x <= 6; x++)
+		{
+			float c = cost2(q, ivec2(x, y)) + 0.002 * length(vec2(x, y));
+			if (c < best.z) best = vec3(float(x), float(y), c);
+		}
+	motion2[id.y * p.w2 + id.x] = vec4(best, 0.0);
+}
+#endif
+
+#if defined(PASS_refine1) || defined(PASS_smooth1)
+// bilinear, at 1/4 size
+float prev1_at(vec2 q)
+{
+	vec2 c = clamp(q, vec2(0.0), vec2(float(p.w1 - 1u), float(p.h1 - 1u)));
+	uvec2 i = uvec2(c);
+	vec2 f = c - floor(c);
+	uvec2 j = min(i + 1u, uvec2(p.w1 - 1u, p.h1 - 1u));
+	return mix(mix(prev1[i.y * p.w1 + i.x], prev1[i.y * p.w1 + j.x], f.x), mix(prev1[j.y * p.w1 + i.x], prev1[j.y * p.w1 + j.x], f.x), f.y);
+}
+float cur1_at(vec2 q)
+{
+	vec2 c = clamp(q, vec2(0.0), vec2(float(p.w1 - 1u), float(p.h1 - 1u)));
+	uvec2 i = uvec2(c);
+	vec2 f = c - floor(c);
+	uvec2 j = min(i + 1u, uvec2(p.w1 - 1u, p.h1 - 1u));
+	return mix(mix(cur1[i.y * p.w1 + i.x], cur1[i.y * p.w1 + j.x], f.x), mix(cur1[j.y * p.w1 + i.x], cur1[j.y * p.w1 + j.x], f.x), f.y);
+}
+// the symmetric match at 1/4 size: the last picture at q + d/2, this one at q - d/2
+float cost1(vec2 q, vec2 d)
+{
+	float s = 0.0;
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++)
+		{
+			vec2 o = q + vec2(float(x), float(y));
+			s += abs(prev1_at(o + d * 0.5) - cur1_at(o - d * 0.5));
+		}
+	return s / 9.0 + 0.0015 * length(d); // a little in favour of less movement (flat areas match anything)
+}
+#endif
+
+#ifdef PASS_refine1
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w1 || id.y >= p.h1) return;
+	vec2 q = vec2(id);
+	ivec2 cell = ivec2(id / 2u);
+	vec3 best = vec3(0.0, 0.0, cost1(q, vec2(0.0)));
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++)
+		{
+			ivec2 c = clamp(cell + ivec2(x, y), ivec2(0), ivec2(int(p.w2) - 1, int(p.h2) - 1));
+			vec2 d = motion2[uint(c.y) * p.w2 + uint(c.x)].xy * 2.0;
+			float k = cost1(q, d);
+			if (k < best.z) best = vec3(d, k);
+		}
+	for (int n = 0; n < 2; n++)
+	{
+		float s = n == 0 ? 1.0 : 0.5;
+		vec2 centre = best.xy;
+		for (int y = -1; y <= 1; y++)
+			for (int x = -1; x <= 1; x++)
+			{
+				if (x == 0 && y == 0) continue;
+				vec2 d = centre + vec2(float(x), float(y)) * s;
+				float k = cost1(q, d);
+				if (k < best.z) best = vec3(d, k);
+			}
+	}
+	motion1[id.y * p.w1 + id.x] = vec4(best, 0.0);
+}
+#endif
+
+#ifdef PASS_smooth1
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w1 || id.y >= p.h1) return;
+	vec2 q = vec2(id);
+	vec4 own = motion1[id.y * p.w1 + id.x];
+	vec3 best = vec3(own.xy, own.z * 0.97);
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++)
+		{
+			if (x == 0 && y == 0) continue;
+			ivec2 c = clamp(ivec2(id) + ivec2(x, y), ivec2(0), ivec2(int(p.w1) - 1, int(p.h1) - 1));
+			vec2 d = motion1[uint(c.y) * p.w1 + uint(c.x)].xy;
+			float k = cost1(q, d);
+			if (k < best.z) best = vec3(d, k);
+		}
+	motion[id.y * p.w1 + id.x] = vec4(best, 0.0);
+}
+#endif
+
+#ifdef PASS_refine
+// The search's shifts belong to the places half way between the two pictures: from a place of this one, half a shift further on
+vec2 motion_near(vec2 q)
+{
+	uvec2 c = uvec2(clamp(round(q), vec2(0.0), vec2(float(p.w1 - 1u), float(p.h1 - 1u))));
+	return motion[c.y * p.w1 + c.x].xy;
+}
+const float EDGE_STILL = 0.4;
+float patch_now[16];
+// Every second pixel, each other row and column one further: a hard edge would pass between the reads of a straight grid unseen
+vec2 place(uint i) { return vec2(float(i & 3u), float(i >> 2u)) * 2.0 - 3.0 + vec2(float((i >> 2u) & 1u), float(i & 1u)); }
+vec2 centre;
+// how badly the last picture, d pixels away, matches this one over the 8 x 8 pixels around the cell. The two were drawn a part of a pixel off
+// their places on purpose (p.off); d is the movement without it. Each is read half of that away: read between its pixels a picture gets softer, and
+// with only one of them softer hard edges would never match.
+float cost(vec2 d)
+{
+	vec2 size = vec2(p.w, p.h);
+	float s = 0.0;
+	for (uint i = 0u; i < 16u; i++)
+	{
+		vec2 o = place(i);
+		s += abs(luma(textureLod(last, (centre + o + d + p.off * 0.5) / size, 0.0).rgb) - patch_now[i]);
+	}
+	return s / 16.0;
+}
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w1 || id.y >= p.h1) return;
+	centre = vec2(id * 4u) + 2.5;
+	for (uint i = 0u; i < 16u; i++)
+	{
+		patch_now[i] = luma(textureLod(now, (centre + place(i) - p.off * 0.5) / vec2(p.w, p.h), 0.0).rgb);
+	}
+	vec2 q = vec2(id);
+	float still = cost(vec2(0.0));
+	vec3 best = vec3(0.0, 0.0, still);
+	vec2 own = motion_near(q);
+	vec2 tries[6] = vec2[6](own, motion_near(q + own * 0.5), motion_near(q + vec2(2.0, 0.0)), motion_near(q - vec2(2.0, 0.0)),
+		motion_near(q + vec2(0.0, 2.0)), motion_near(q - vec2(0.0, 2.0)));
+	for (int i = 0; i < 6; i++)
+	{
+		vec2 d = tries[i] * 4.0 - p.off;
+		float k = cost(d);
+		if (k < best.z) best = vec3(d, k);
+	}
+	// a hard edge drawn a part of a pixel off has its steps in other places: up to so much of a difference is the edge's own, not a movement
+	float across = 0.0, down = 0.0;
+	for (uint i = 0u; i < 16u; i++)
+	{
+		if ((i & 3u) != 3u) across += abs(patch_now[i + 1u] - patch_now[i]);
+		if (i < 12u) down += abs(patch_now[i + 4u] - patch_now[i]);
+	}
+	float edge = EDGE_STILL * max(across, down) / 24.0; // for one pixel (the reads are two apart, 12 pairs)
+	// what stands still stays exactly still: noise and shimmer must not make it creep
+	if (still > best.z * 1.15 + 0.002 + edge || still > 0.012 + edge)
+	{
+		for (float s = 1.0; s > 0.2; s *= 0.5)
+		{
+			vec2 source = best.xy;
+			for (int y = -1; y <= 1; y++)
+				for (int x = -1; x <= 1; x++)
+				{
+					if (x == 0 && y == 0) continue;
+					vec2 d = source + vec2(float(x), float(y)) * s;
+					float k = cost(d);
+					if (k < best.z) best = vec3(d, k);
+				}
+		}
+	}
+	else
+		best = vec3(0.0, 0.0, still);
+	exact_motion[id.y * p.w1 + id.x] = vec4(best, 0.0);
+}
+#endif
+
+#ifdef PASS_resolve
+// here `last` is what this pass made of the last picture
+// brightness and two colour differences: a range of colours is a tight box in it
+vec3 to_ycocg(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), 0.5 * (c.r - c.b), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 from_ycocg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+
+// Catmull-Rom from five blended reads: a plain blend would soften the history a little more every frame
+vec4 history_at(vec2 pos)
+{
+	vec2 size = vec2(p.w, p.h);
+	vec2 c = floor(pos - 0.5) + 0.5;
+	vec2 f = pos - c;
+	vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	vec2 w3 = f * f * (-0.5 + 0.5 * f);
+	vec2 w12 = w1 + w2;
+	vec2 t0 = (c - 1.0) / size;
+	vec2 t3 = (c + 2.0) / size;
+	vec2 t12 = (c + w2 / w12) / size;
+	float a = w12.x * w0.y;
+	float b = w0.x * w12.y;
+	float m = w12.x * w12.y;
+	float d = w3.x * w12.y;
+	float e = w12.x * w3.y;
+	vec4 s = textureLod(last, vec2(t12.x, t0.y), 0.0) * a;
+	s += textureLod(last, vec2(t0.x, t12.y), 0.0) * b;
+	s += textureLod(last, t12, 0.0) * m;
+	s += textureLod(last, vec2(t3.x, t12.y), 0.0) * d;
+	s += textureLod(last, vec2(t12.x, t3.y), 0.0) * e;
+	return s / (a + b + m + d + e);
+}
+
+vec4 blended(ivec2 q)
+{
+	vec2 at = vec2(q) + 0.5;
+	vec2 size = vec2(p.w, p.h);
+	vec4 c = texelFetch(now, q, 0);
+	if (p.have_last < 0.5 || c.a < 0.5) return c; // no history yet, or 2D: as it is
+
+	// the shift of the neighbouring cell that fits best: a moving thing's edge moves with it, not with the background
+	vec2 cell = at / 4.0 - 0.5;
+	vec4 m = vec4(0.0, 0.0, 1.0e9, 0.0);
+	for (uint i = 0u; i < 4u; i++)
+	{
+		uvec2 k = uvec2(clamp(floor(cell) + vec2(float(i & 1u), float(i >> 1u)), vec2(0.0), vec2(float(p.w1 - 1u), float(p.h1 - 1u))));
+		vec4 e = exact_motion[k.y * p.w1 + k.x];
+		if (e.z < m.z) m = e;
+	}
+	vec2 source = at + m.xy;
+	if (any(lessThan(source, vec2(0.0))) || any(greaterThan(source, size))) return c; // it was outside the picture
+
+	// the colours around this place now: history outside them is of something no longer there
+	vec3 here = to_ycocg(c.rgb);
+	vec3 sum = here, squares = here * here, low = here, high = here;
+	float n = 1.0;
+	vec2 far = max(p.grain, vec2(1.0)); // a pixel of the game's picture, where that is bigger than one of the window
+	for (int y = -1; y <= 1; y++)
+		for (int x = -1; x <= 1; x++)
+		{
+			if (x == 0 && y == 0) continue;
+			vec4 t = texelFetch(now, clamp(q + ivec2(round(vec2(x, y) * far)), ivec2(0), ivec2(int(p.w) - 1, int(p.h) - 1)), 0);
+			if (t.a < 0.5) continue;
+			vec3 k = to_ycocg(t.rgb);
+			sum += k;
+			squares += k * k;
+			low = min(low, k);
+			high = max(high, k);
+			n += 1.0;
+		}
+	vec3 mean = sum / n;
+	vec3 spread = sqrt(max(squares / n - mean * mean, vec3(0.0))) * 1.25;
+	if (m.x == 0.0 && m.y == 0.0) spread = high - low; // standing still: a hard edge needs all of them, or it would flicker with the picture's shifts
+	vec3 box_low = max(low, mean - spread);
+	vec3 box_high = min(high, mean + spread);
+	vec4 h = history_at(source);
+	if (h.a < 0.6) return c; // 2D was here in the last picture
+	vec3 old = to_ycocg(h.rgb);
+	// towards the middle of the colours until it is among them
+	vec3 middle = 0.5 * (box_low + box_high);
+	vec3 reach = 0.5 * (box_high - box_low) + 0.0015;
+	vec3 off = old - middle;
+	float over = max(max(abs(off.x) / reach.x, abs(off.y) / reach.y), abs(off.z) / reach.z);
+	vec3 kept = middle + off / max(over, 1.0);
+
+	// how much of the past stays: most while it fits, less with fast movement (the match is less sure), none after a cut
+	float stay = mix(0.9, 0.78, clamp(length(m.xy) / 24.0, 0.0, 1.0));
+	stay *= 1.0 - 0.5 * smoothstep(1.0, 4.0, over);
+	stay *= 1.0 - smoothstep(0.03, 0.09, m.z);
+	return vec4(clamp(from_ycocg(mix(here, kept, stay)), vec3(0.0), vec3(1.0)), 1.0);
+}
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w || id.y >= p.h) return;
+	imageStore(target, ivec2(id), blended(ivec2(id)));
+}
+#endif
+)";
+
+} // namespace ps2_taa

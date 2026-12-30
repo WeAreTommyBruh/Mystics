@@ -1,7 +1,7 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // No game data: our panel (the quick menu, a message) over the picture PCSX2's renderer presents, the live resolution and 16:9
 // (live as in a game). The window is never shown; what is checked is the buffer Windows is handed (present_capture.hpp).
-//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide]
+//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth]
 #include "present_capture.hpp"
 
 #include "gs/backend.hpp"
@@ -19,6 +19,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -55,10 +56,25 @@ void sprite(int x0, int y0, int x1, int y1, std::uint32_t colour) {
     gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
 }
 
+// A 3D triangle: Q is not 1 and it is tested for depth. Its left side goes from 200, 20 to 80, 430.
+void triangle() {
+    const auto xyz = [](std::uint64_t x, std::uint64_t y) { return x * 16 | y * 16 << 16 | 16ull << 32; };
+    const std::uint64_t colour = 0x80E0E0E0ull | 0x3F000000ull << 32;  // Q = 0.5
+    const std::vector<Quad> p = {{{7 | 1ull << 15 | 1ull << 60, 0xE}}, {{0x50000, 0x47}}, {{3, 0x00}}, {{colour, 0x01}}, {{0, 0x18}}, {{xyz(200, 20), 0x05}}, {{xyz(80, 430), 0x05}}, {{xyz(600, 300), 0x05}}};
+    gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+}
+
 capture::Picture g_shown;
 int g_presents = 0;
+bool g_slanted = false;  // "smooth"
 
 void draw_game() {
+    if (g_slanted) {
+        sprite(0, 0, 640, 448, 0x80101010);
+        triangle();
+        for (int i = 0; i < 6; ++i) sprite(330 + i * 20, 180 + i * 7, 340 + i * 20, 240 + i * 7, 0x8000C0FF);  // a "text" over it
+        return;
+    }
     sprite(0, 0, 640, 448, 0x80402010);
     sprite(100, 100, 300, 300, 0x8000C0FF);
     sprite(320, 50, 620, 400, 0x80F0F0F0);
@@ -130,6 +146,116 @@ void same(const std::string &what, const capture::Picture &a, const capture::Pic
 
 }  // namespace
 
+// How far the triangle's left side (nearly upright) or right side (slanted) is from a straight line, in window pixels: where it is in each row, from the row's brightness.
+double steps(const capture::Picture &p, bool right = false) {
+    std::vector<double> at;
+    const std::uint32_t from = p.width * (right ? 35 : 10) / 100, to = p.width * (right ? 62 : 45) / 100;
+    for (std::uint32_t y = p.height * (right ? 30 : 45) / 100; y < p.height * (right ? 60 : 85) / 100; ++y) {
+        double dark = 0.0;
+        for (std::uint32_t x = from; x < to; ++x) dark += (0xE0 - static_cast<double>(p.rgba[y * p.width + x] & 0xFF)) / (0xE0 - 0x10);
+        at.push_back(dark);
+    }
+    const double n = static_cast<double>(at.size()), middle = (n - 1) / 2;
+    double sum = 0.0, slope = 0.0, squares = 0.0, off = 0.0;
+    for (std::size_t i = 0; i < at.size(); ++i) sum += at[i], slope += at[i] * (static_cast<double>(i) - middle), squares += (static_cast<double>(i) - middle) * (static_cast<double>(i) - middle);
+    slope /= squares;
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const double d = at[i] - sum / n - slope * (static_cast<double>(i) - middle);
+        off += d * d;
+    }
+    return std::sqrt(off / n);
+}
+
+// How many pixels of the "text" (by its own colour) differ.
+std::size_t text_changed(const capture::Picture &a, const capture::Picture &b, std::size_t &all) {
+    std::size_t changed = 0;
+    all = 0;
+    for (std::size_t i = 0; i < a.rgba.size() && i < b.rgba.size(); ++i) {
+        const std::uint32_t c = a.rgba[i] & 0xFFFFFF;
+        if (c != 0x00C0FF) continue;
+        ++all;
+        changed += c != (b.rgba[i] & 0xFFFFFF);
+    }
+    return changed;
+}
+
+// The pixels that differ by more than `limit`, without the picture's last rows (it ends in a black border there).
+std::size_t changed(const capture::Picture &a, const capture::Picture &b, int limit) {
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < a.rgba.size() * 9 / 10 && i < b.rgba.size(); ++i)
+        n += std::abs(static_cast<int>(a.rgba[i] & 0xFF) - static_cast<int>(b.rgba[i] & 0xFF)) > limit;
+    return n;
+}
+
+// "smooth": FXAA and TAA over a standing 3D triangle with a "text" on it, at 1x and 4x.
+template <typename Resize>
+void smooth(const std::string &api, Resize resize) {
+    const auto num = [](double v) { char s[32]; std::snprintf(s, sizeof s, "%.3f", v); return std::string(s); };
+    g_slanted = true;
+    set_anti_blur(true);
+    for (const std::uint32_t scale : {1u, 4u}) {
+        set_video_scale(scale);
+        set_video_options(0);
+        set_video_effects(0);
+        frames(8);
+        const std::string name = std::to_string(scale) + "x: ";
+        const capture::Picture plain = g_shown;
+        std::size_t all = 0;
+        text_changed(plain, plain, all);
+        check(name + "the triangle and the text are there", steps(plain) > 0.0 && all > 500, num(steps(plain)) + ", " + std::to_string(all));
+        set_video_options(1);
+        frames(8);
+        const capture::Picture fxaa = g_shown;
+        const std::size_t smoothed = changed(plain, fxaa, 4);
+        check(name + "FXAA smooths edges and only them", smoothed > 300 && smoothed < plain.rgba.size() / 50, std::to_string(smoothed) + " pixels");
+        check(name + "FXAA makes the slanted side no worse, at 4x straighter", steps(fxaa, true) < steps(plain, true) * (scale == 1 ? 1.05 : 0.95), num(steps(plain, true)) + " to " + num(steps(fxaa, true)));
+        set_video_options(0);
+        set_video_effects(8);
+        frames(48);
+        const capture::Picture taa = g_shown;
+        if (api != "vulkan") {
+            check(name + "TAA is not offered here", !gs::backend_steadies());
+            same((name + "and changes nothing").c_str(), plain, taa);
+        } else {
+            check(name + "TAA is offered", gs::backend_steadies());
+            check(name + "TAA makes the side straighter", steps(taa) < steps(plain) * (scale == 1 ? 0.9 : 0.7), num(steps(plain)) + " to " + num(steps(taa)));
+            check(name + "TAA leaves the text", text_changed(plain, taa, all) == 0, std::to_string(text_changed(plain, taa, all)) + " of " + std::to_string(all));
+            std::size_t most = 0;
+            for (int i = 0; i < 8; ++i) {
+                const capture::Picture last = g_shown;
+                frames(1);
+                most = std::max(most, changed(last, g_shown, 40));
+            }
+            // (about 1500 without the picture before)
+            check(name + "a standing picture stands still with TAA", most < (scale == 1 ? 600u : 100u), std::to_string(most) + " pixels jump");
+            const capture::Picture last = g_shown;
+            gs::backend()->present_again();
+            same((name + "the same picture once more").c_str(), last, g_shown);
+            set_video_options(1);
+            frames(48);
+            check(name + "TAA and FXAA together", steps(g_shown, true) < steps(plain, true) * (scale == 1 ? 1.1 : 0.8), num(steps(plain, true)) + " to " + num(steps(g_shown, true)));
+        }
+        set_video_options(0);
+        set_video_effects(0);
+        frames(8);
+        same((name + "both off again").c_str(), plain, g_shown);
+    }
+    // another window size with both on, and back
+    const capture::Picture before = g_shown;
+    set_video_options(1);
+    set_video_effects(8);
+    frames(8);
+    resize(1000, 400);
+    frames(16);
+    check("both on: the new window size", g_shown.width == 1000 && g_shown.height == 400 && std::count_if(g_shown.rgba.begin(), g_shown.rgba.end(), [](std::uint32_t c) { return (c & 0xFFFFFF) == 0x00C0FF; }) > 200);
+    resize(800, 600);
+    frames(16);
+    set_video_options(0);
+    set_video_effects(0);
+    frames(8);
+    same("the first size and both off again", before, g_shown);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     const std::string api = argc > 1 ? argv[1] : "d3d11";
@@ -183,6 +309,14 @@ int main(int argc, char **argv) {
     const auto at = [](const capture::Picture &p, double x, double y) { return p.rgba[static_cast<std::size_t>(y * p.height) * p.width + static_cast<std::size_t>(x * p.width)] & 0xFFFFFF; };
     check("the window has its size", plain.width == w && plain.height == h);
     check("the game's picture is in it", at(plain, 0.75, 0.5) == 0xF0F0F0 && at(plain, 0.3, 0.45) == 0x00C0FF);
+
+    if (argc > 2 && std::string(argv[2]) == "smooth") {
+        smooth(api, resize);
+        gs::close_backend();
+        std::printf("%s, smooth: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
+        std::fflush(stdout);
+        std::_Exit(g_failed ? 1 : 0);
+    }
 
     if (g_options.widescreen) {  // --widescreen: 800 x 450 in the middle of 800 x 600
         check("16:9 with bars above and below", at(plain, 0.75, 0.1) == 0 && at(plain, 0.75, 0.9) == 0 && at(plain, 0.75, 0.35) == 0xF0F0F0, picture_rows(plain));

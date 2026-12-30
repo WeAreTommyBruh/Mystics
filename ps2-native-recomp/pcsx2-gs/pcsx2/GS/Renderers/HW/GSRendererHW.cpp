@@ -11,6 +11,9 @@
 #include "common/BitUtils.h"
 #include "common/StringUtil.h"
 #include <bit>
+#ifdef PCSX2_GS_LIBRARY
+#include "ps2_taa.h" // ps2-native-recomp
+#endif
 
 using PS_ATST  = GSShader::PS_ATST;
 using PS_AFAIL = GSShader::PS_AFAIL;
@@ -2275,6 +2278,10 @@ void GSRendererHW::InvalidateVideoMem(const GIFRegBITBLTBUF& BITBLTBUF, const GS
 {
 	// printf("HW: [%d] InvalidateVideoMem %d,%d - %d,%d %05x (%d)\n", static_cast<int>(g_perfmon.GetFrame()), r.left, r.top, r.right, r.bottom, static_cast<int>(BITBLTBUF.DBP), static_cast<int>(BITBLTBUF.DPSM));
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing
+	ps2_taa::written(BITBLTBUF.DBP);
+#endif
+
 	// This is gross, but if the EE write loops, we need to split it on the 2048 border.
 	GSVector4i rect = r;
 	bool loop_h = false;
@@ -2348,6 +2355,10 @@ void GSRendererHW::Move()
 
 	if (m_env.TRXDIR.XDIR == 3)
 		return;
+
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing
+	ps2_taa::written(m_env.BITBLTBUF.DBP);
+#endif
 
 	const int sx = m_env.TRXPOS.SSAX;
 	const int sy = m_env.TRXPOS.SSAY;
@@ -2787,6 +2798,15 @@ void GSRendererHW::Draw()
 		const float width = static_cast<float>(context->SCISSOR.SCAX1 + 1 - context->SCISSOR.SCAX0), height = static_cast<float>(context->SCISSOR.SCAY1 + 1 - context->SCISSOR.SCAY0);
 		if (size.x * 10.0f >= width * 9.0f && size.y * 10.0f >= height * 9.0f)
 			return;
+	}
+
+	// ps2-native-recomp: the temporal anti-aliasing moves the 3D of each picture by a part of a pixel and keeps where the 2D is
+	if (ps2_taa::g_on)
+	{
+		ps2_taa::shapes({vtx_buff.buff, idx_buff.buff, idx_buff.tail, m_vt.m_primclass == GS_SPRITE_CLASS, m_vt.m_primclass == GS_TRIANGLE_CLASS, PRIM->FST != 0,
+			PRIM->ABE != 0, PRIM->TME != 0, context->TEST.ZTE && context->TEST.ZTST >= ZTST_GEQUAL, context->TEST.ZTE && !context->ZBUF.ZMSK, context->FRAME.FBMSK != 0xFFFFFFFFu,
+			context->FRAME.Block(), static_cast<int>(context->XYOFFSET.OFX), static_cast<int>(context->XYOFFSET.OFY), static_cast<int>(context->SCISSOR.SCAX0),
+			static_cast<int>(context->SCISSOR.SCAY0), static_cast<int>(context->SCISSOR.SCAX1) + 1, static_cast<int>(context->SCISSOR.SCAY1) + 1});
 	}
 #endif
 
@@ -6225,6 +6245,13 @@ void GSRendererHW::DetermineVSConfig(GSTextureCache::Target* rt, float rtscale, 
 	scale_y = sy;
 	m_conf.cb_vs.vertex_scale = GSVector2(sx, sy);
 	m_conf.cb_vs.vertex_offset = GSVector2(ox * sx + ox2 + 1, oy * sy + oy2 + 1);
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing
+	if (ps2_taa::g_on)
+	{
+		m_conf.cb_vs.vertex_offset.x -= ps2_taa::g_shift_x * 16.0f * sx;
+		m_conf.cb_vs.vertex_offset.y -= ps2_taa::g_shift_y * 16.0f * sy;
+	}
+#endif
 
 	m_conf.vs.iip = !IsFlatShaded();
 }

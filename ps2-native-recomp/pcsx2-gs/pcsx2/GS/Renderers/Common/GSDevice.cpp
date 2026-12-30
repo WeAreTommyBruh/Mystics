@@ -1027,15 +1027,26 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
 	}
 }
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp
+extern bool g_ps2_rows_twice;
+#endif
+
 void GSDevice::FXAA()
 {
-#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the shader is not here (unclear terms), the option does nothing
-	return;
-#endif
 	// Combining FXAA+ShadeBoost can't share the same target.
 	GSTexture*& dTex = (m_current == m_target_tmp) ? m_merge : m_target_tmp;
 	if (ResizeRenderTarget(&dTex, m_current->GetWidth(), m_current->GetHeight(), false, false))
 	{
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: a picture of half the lines has every row twice, and the smoothing looks at neighbours: from the real rows
+		if (GSTexture* const rows = g_ps2_rows_twice ? CreateRenderTarget(m_current->GetWidth(), m_current->GetHeight() / 2, GSTexture::Format::Color, false) : nullptr)
+		{
+			StretchRect(m_current, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), rows, GSVector4(rows->GetRect()), ShaderConvert::COPY, Nearest);
+			DoFXAA(rows, dTex);
+			Recycle(rows);
+			m_current = dTex;
+			return;
+		}
+#endif
 		DoFXAA(m_current, dTex);
 		m_current = dTex;
 	}

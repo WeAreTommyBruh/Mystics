@@ -1619,8 +1619,8 @@ void player_values(quickmenu::Values &v) {
     add_aa(g_look & 1, "FXAA");
     if (v.antialias.empty()) v.antialias = "Off";
     // the inner resolution is already at its most (4x, KNOWN_ISSUES B1) from 1080p up: SSAA adds nothing there, and the menu says so
-    if (ps2::gs::backend_on()) v.antialias = s.ssaa ? "SSAA" : "Off";  // the Fast renderer has neither FXAA nor TAA
     if (s.taa && !g_gpu_present) v.antialias += " (TAA: GPU only)";
+    else if (s.taa && ps2::gs::backend_on() && !ps2::gs::backend_steadies()) v.antialias += " (no TAA here)";  // the Fast renderer with Direct3D
     else if (s.ssaa && s.fsr) v.antialias += " (no SSAA: FSR)";
     else if (s.ssaa && pcsettings::scale_for(s.resolution) >= 4) v.antialias += " (max here)";
     if (s.renderer != s.renderer_now) v.renderer += " (next start)";
@@ -1839,10 +1839,10 @@ void player_command(quickmenu::Command c, int step) {
         break;
     case Command::antialias: {
         // Off, FXAA, TAA, TAA + FXAA, then the same four with SSAA: FXAA is the look's smooth edges (bit 0), TAA the video effect (bit 3,
-        // GPU renderer only, so passed over without one), SSAA raises the inner resolution one step
+        // GPU renderer only, and the Fast one only with Vulkan, so passed over without), SSAA raises the inner resolution one step
         int at = (g_look & 1) + (s.taa ? 2 : 0) + (s.ssaa ? 4 : 0);
         do at = cycle(at, 8);
-        while ((at & 2) && !g_gpu_present);
+        while ((at & 2) && (!g_gpu_present || (ps2::gs::backend_on() && !ps2::gs::backend_steadies())));
         s.look = (s.look & ~1) | (at & 1);
         s.taa = (at & 2) != 0;
         s.ssaa = (at & 4) != 0;
@@ -2972,7 +2972,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         break;
     }
     case P::performance: {
-        choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; no Mystics effects yet." : "How the pictures are drawn. Next start.");
+        choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; fewer Mystics effects." : "How the pictures are drawn. Next start.");
         const bool smooth_ok = g_gpu_present && s.vsync && !ps2::gs::backend_on();
         toggle("Smooth motion", Command::smooth_motion, s.smooth_motion,
                ps2::gs::backend_on() ? "Not with the Fast renderer." : !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",

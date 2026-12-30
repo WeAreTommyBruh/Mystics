@@ -83,7 +83,8 @@ struct Backend {
     std::uint32_t max_scale;
     std::uint32_t (*set_scale)(std::uint32_t scale);  // the internal resolution, right after a vsync; returns the one it has now
     void (*set_widescreen)(bool wide);  // 16:9 or 4:3 in the window, before a vsync: the quick menu switches it while the game runs
-    void (*set_player)(bool vsync, bool fast, bool anti_blur);  // before a vsync, when one changed: VSync (fast: without waiting for each refresh), anti-blur
+    // before a vsync, when one changed: VSync (fast: without waiting for each refresh), anti-blur, FXAA, temporal anti-aliasing
+    void (*set_player)(bool vsync, bool fast, bool anti_blur, bool fxaa, bool taa);
     void (*wait_idle)();
     // A state (gs.cpp, render_state, use_backend): registers, the vertices of a shape that is not complete, the 4 MB of local memory.
     void (*load)(const State &state, const std::uint8_t *memory, const Extras &extras);
@@ -96,12 +97,14 @@ struct Backend {
     // They leave the packets of the three paths where they are (gs.cpp, feed). 16-byte aligned.
     void (*registers)(std::uint64_t *ad, std::uint32_t count);
     void (*read_memory)(std::uint8_t *memory);  // the 4 MB as the uploads left them, without what was drawn since
+    bool (*steadies)();  // it can do the temporal anti-aliasing (Vulkan only)
 };
 
 void offer(const Backend &backend);  // host/main.cpp: one is linked into this program; PS2_GS=<its name> takes it
 void set_backend_vsync(bool on, bool fast);  // any thread; from the next vertical blank on
 extern std::atomic<const Backend *> g_backend;  // the one in use, none: null
 inline bool backend_on() { return g_backend.load(std::memory_order_relaxed) != nullptr; }
+bool backend_steadies();  // the one in use can do the temporal anti-aliasing; any thread, known from its first picture on
 
 // The one in use, opened on first use; the drawing thread only. Null: none, or it could not be opened (then the painter was started).
 extern bool g_backend_open;

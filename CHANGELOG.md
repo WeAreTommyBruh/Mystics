@@ -13,9 +13,10 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - **Skip Arts.** Press L3 (X on the keyboard) once to skip the Art being played or a story scene. Hold it to keep skipping, press again to
   stop. Off by default.
 
-- **Fast renderer.** Settings → Graphics → Renderer → Fast (from the next start). It needs far less of the graphics card. It has none of
-  Mystics' effects yet (ambient occlusion, lighting, TAA, FSR, Smooth motion, HD textures), but widescreen menus, the title's SETTINGS row
-  and the Switch Party button work as usual. On Linux it needs the package `libshaderc1`. Tested on Linux only.
+- **Fast renderer.** Settings → Graphics → Renderer → Fast (from the next start). It needs far less of the graphics card. FXAA, SSAA, TAA,
+  widescreen menus, the title's SETTINGS row and the Switch Party button work with it. It does not have ambient occlusion, lighting, FSR,
+  Smooth motion and HD textures yet. TAA needs Vulkan there, so on Windows, where it uses Direct3D 11, only FXAA and SSAA work. On Linux it
+  needs the package `libshaderc1`. Tested on Linux only.
 
 ### Faster
 - The game now needs about 11 % less processor time with the usual renderers. The build lays the program out by counts taken from real play

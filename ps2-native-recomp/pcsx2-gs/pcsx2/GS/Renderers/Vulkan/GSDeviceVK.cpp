@@ -4476,7 +4476,6 @@ bool GSDeviceVK::CompilePostProcessingPipelines()
 	gpb.SetNoBlendingState();
 	gpb.SetRenderPass(rp, 0);
 
-#ifndef PCSX2_GS_LIBRARY // ps2-native-recomp: no FXAA
 	{
 		const std::optional<std::string> vshader = ReadShaderSource("shaders/vulkan/convert.glsl");
 		if (!vshader)
@@ -4511,7 +4510,6 @@ bool GSDeviceVK::CompilePostProcessingPipelines()
 
 		Vulkan::SetObjectName(m_device, m_fxaa_pipeline, "FXAA pipeline");
 	}
-#endif
 
 	{
 		const std::optional<std::string> shader = ReadShaderSource("shaders/vulkan/shadeboost.glsl");

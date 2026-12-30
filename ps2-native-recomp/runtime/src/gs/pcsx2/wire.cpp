@@ -5,6 +5,7 @@
 #include "gs/pcsx2/game_list.hpp"
 #include "gs/pcsx2/pcsx2_gs.hpp"
 #include "ps2/video.hpp"
+#include "ps2_taa.h"
 
 #include "Config.h"
 #include "GS/GS.h"
@@ -512,6 +513,7 @@ void gif_reset()
 
 void reset(bool power_on)
 {
+	ps2_taa::forget();
 	GSreset(power_on);
 	if (power_on)
 		std::memset(g_gs_renderer->m_mem.m_vm8, 0, GSLocalMemory::m_vmsize);
@@ -626,13 +628,15 @@ void set_widescreen(bool wide)
 	EmuConfig.CurrentAspectRatio = now; // the one the present reads
 }
 
-void set_player(bool vsync, bool fast, bool anti_blur)
+void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, bool taa)
 {
 	const GSVSyncMode mode = !vsync ? GSVSyncMode::Disabled : fast ? GSVSyncMode::Mailbox : GSVSyncMode::FIFO;
 	if (g_gs_device->GetVSyncMode() != mode)
 		GSSetVSyncMode(mode, false);
 	// both fields in the same place, as the painter shows them (GSState::GIFRegHandlerXYOFFSET leaves the game's own half line out)
 	g_ps2_anti_blur = anti_blur;
+	g_plain.FXAA = EmuConfig.GS.FXAA = GSConfig.FXAA = fxaa;
+	ps2_taa::g_on = taa && ps2_taa::possible();
 	g_plain.InterlaceMode = EmuConfig.GS.InterlaceMode = GSConfig.InterlaceMode = anti_blur ? GSInterlaceMode::Off : GSInterlaceMode::Automatic;
 }
 
@@ -774,6 +778,7 @@ void load(const State& state, const std::uint8_t* memory, const Extras& extras)
 		std::fprintf(stderr, "[gs] the renderer did not take the state\n");
 		return;
 	}
+	ps2_taa::forget(); // the picture after this one is of another moment
 	s.prim = x.prim;
 	if (extras.clut)
 		PS2GSStateAccess::clut_in(g_gs_renderer->m_mem.m_clut, s, extras);
@@ -843,6 +848,8 @@ void close()
 
 void registers(std::uint64_t* ad, std::uint32_t count) { PS2GSStateAccess::registers(*g_gs_renderer, ad, count); }
 
+bool steadies() { return ps2_taa::possible(); }
+
 void read_memory(std::uint8_t* memory) { PS2GSStateAccess::read_memory(*g_gs_renderer, memory); }
 
 } // namespace
@@ -850,7 +857,7 @@ void read_memory(std::uint8_t* memory) { PS2GSStateAccess::read_memory(*g_gs_ren
 const Backend& backend()
 {
 	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
-		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close, registers, read_memory};
+		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close, registers, read_memory, steadies};
 	return b;
 }
 

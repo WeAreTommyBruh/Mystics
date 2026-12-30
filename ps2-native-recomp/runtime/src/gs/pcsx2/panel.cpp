@@ -7,6 +7,7 @@
 #include "GS/Renderers/Common/GSDevice.h"
 #include "ImGui/ImGuiManager.h"
 #include "imgui.h"
+#include "ps2_taa.h"
 
 #include <cstring>
 #include <vector>
@@ -65,7 +66,11 @@ void set_panel(const std::uint32_t* rgba, std::uint32_t width, std::uint32_t hei
 using namespace ps2::gs::pcsx2;
 
 // Before the device goes: its textures go with it.
-void ImGuiManager::Shutdown(bool) { drop_texture(); }
+void ImGuiManager::Shutdown(bool)
+{
+	drop_texture();
+	ps2_taa::close();
+}
 
 // In a new device, after the old one was lost while the panel was up.
 bool ImGuiManager::Initialize()

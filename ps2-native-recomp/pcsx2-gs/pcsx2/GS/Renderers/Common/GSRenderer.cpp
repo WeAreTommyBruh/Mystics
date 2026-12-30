@@ -79,6 +79,10 @@ void GSRenderer::UpdateRenderFixes()
 {
 }
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: for GSDevice::FXAA
+extern bool g_ps2_rows_twice;
+#endif
+
 bool GSRenderer::Merge(int field)
 {
 	GSVector2i fs(0, 0);
@@ -248,6 +252,9 @@ bool GSRenderer::Merge(int field)
 	if (GSConfig.ShadeBoost)
 		g_gs_device->ShadeBoost();
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp
+	g_ps2_rows_twice = isReallyInterlaced() && m_regs->SMODE2.FFMD && GSConfig.InterlaceMode == GSInterlaceMode::Off;
+#endif
 	if (GSConfig.FXAA)
 		g_gs_device->FXAA();
 
@@ -290,6 +297,7 @@ float GSRenderer::GetModXYOffset()
 
 #ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: 16:9 is the shape the player chose (shim.cpp): 21:9 or the window's own too
 extern float g_ps2_wide_shape;
+#include "ps2_taa.h"
 #endif
 
 static float GetCurrentAspectRatioFloat(bool is_progressive)
@@ -697,6 +705,18 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 					cas_log_once = true;
 				}
 			}
+
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing, at the size of the picture in the window
+			if (ps2_taa::g_on)
+			{
+				const auto& circuit = PCRTCDisplays.PCRTCDisplays[PCRTCDisplays.PCRTCDisplays[1].enabled ? 1 : 0];
+				const GSVector2i resolution = PCRTCDisplays.GetResolution();
+				const ps2_taa::Picture shown = {static_cast<u32>(circuit.Block()), static_cast<u32>(circuit.FBW * ((circuit.framebufferRect.w + 31) / 32) * 32),
+					GSVector4(circuit.framebufferRect), GSVector4(circuit.displayRect) / GSVector4(GSVector4i(resolution.x, resolution.y, resolution.x, resolution.y)),
+					isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off};
+				current = ps2_taa::shown(current, shown, src_uv, draw_rect);
+			}
+#endif
 		}
 
 		if (BeginPresentFrame(false))
@@ -975,11 +995,14 @@ void GSRenderer::PresentCurrentFrame()
 		if (current)
 		{
 			const GSVector4i src_rect(CalculateDrawSrcRect(current, m_real_size));
-			const GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
-			const GSVector4 draw_rect(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
+			GSVector4 src_uv(GSVector4(src_rect) / GSVector4(current->GetSize()).xyxy());
+			GSVector4 draw_rect(CalculateDrawDstRect(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight(),
 				src_rect, current->GetSize(), s_display_alignment, g_gs_device->UsesLowerLeftOrigin(),
 				GetVideoMode() == GSVideoMode::SDTV_480P));
 			s_last_draw_rect = draw_rect;
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing
+			current = ps2_taa::again(current, src_uv, draw_rect);
+#endif
 
 			const u64 current_time = Common::Timer::GetCurrentValue();
 			const float shader_time = static_cast<float>(Common::Timer::ConvertValueToSeconds(current_time - m_shader_time_start));

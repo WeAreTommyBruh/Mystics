@@ -26,9 +26,9 @@ Left out, with PCSX2_GS_LIBRARY
                                     renderer gives to the processor (SwPrimRender)
   pcsx2/GS/Renderers/SW/GSRendererSW.cpp
                                     only ConvertVertexBuffer is compiled
-  bin/resources/shaders/common/fxaa.fx (taken out), pcsx2/GS/Renderers/Common/GSDevice.cpp, DX12/GSDevice12.cpp, Vulkan/GSDeviceVK.cpp
-                                    no FXAA: the shader is adapted from an NVIDIA sample whose terms are unclear. It is not compiled
-                                    and the option (EmuConfig.GS.FXAA) does nothing
+  bin/resources/shaders/common/fxaa.fx
+                                    the original is taken out: it is adapted from an NVIDIA sample whose terms are unclear. The file here is
+                                    our own (the edge smoothing of runtime/src/gs/gpu/blit.wgsl); import.py deletes it: put it back
   common/HostSys.cpp                no question about the processor's core clusters (no cpuinfo library)
 
 For llvm-mingw (PCSX2 supports only Microsoft's compiler and clang-cl on Windows)
@@ -60,6 +60,13 @@ For the player's anti-blur setting (g_ps2_anti_blur in runtime/src/gs/pcsx2/shim
   pcsx2/GS/GSState.cpp, GSState.h   the half line every other field is drawn lower is left out of XYOFFSET in field mode
   pcsx2/GS/Renderers/HW/GSRendererHW.cpp
                                     a full-screen blend with the frame shown before is not drawn
+
+For the anti-aliasing
+  pcsx2/GS/Renderers/Common/GSDevice.cpp, GSRenderer.cpp
+                                    FXAA of a picture made of half the lines works on those lines, not on the doubled ones
+  pcsx2/GS/Renderers/HW/GSRendererHW.cpp, Common/GSRenderer.cpp
+                                    TAA (runtime/src/gs/pcsx2/taa.cpp, include/ps2_taa.h; Vulkan only): 3D is drawn a part of a pixel off, the
+                                    places of 2D are kept, and the picture is replaced on its way to the window. Off, nothing changes
 
 For the player's picture shape (g_ps2_wide_shape in runtime/src/gs/pcsx2/shim.cpp; 16:9, nothing changes)
   pcsx2/GS/Renderers/Common/GSRenderer.cpp
