@@ -176,13 +176,14 @@ Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8).
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not
 reproduced.
 
-Fast renderer (2026-12-30): ambient occlusion and W8's lighting are there too, with Vulkan; depth of field is not. The same two functions
-in GLSL run in the first pass of `runtime/src/gs/pcsx2/taa.cpp` (`PASS_take` in `taa_glsl.hpp`), at the size of the window. The shared Z
-buffer is copied before the other frame's first shape with depth draws over it, and at the present. There is no mark per pixel: 2D shapes
-set a bit for each GS pixel they cover, and such a pixel is left alone when its colour is not the one of a copy made before the first of
-them. Compared with the painter by dividing pictures with and without each effect: the shading differed by 0.0002 to 0.005 on average
-on the world map, in a snow field and at the Yuno river (W9); in battle (0.016) the see-through command panels are left alone whole, where the painter shades the
-scene behind them. Test: `ps2pcsx2menutest vulkan effects`.
+Fast renderer (2026-12-30): ambient occlusion, depth of field and W8's lighting are there too, with Vulkan. The same functions in GLSL run
+in the first pass of `runtime/src/gs/pcsx2/taa.cpp` (`PASS_take` in `taa_glsl.hpp`), at the size of the window. The shared Z buffer is
+copied before the other frame's first shape with depth draws over it, and at the present. There is no mark per pixel: 2D shapes set a bit
+for each GS pixel they cover, and such a pixel is left alone when its colour is not the one of a copy made before the first of them.
+Compared with the painter by dividing pictures with and without each effect: the shading differed by 0.0002 to 0.005 on average on the
+world map, in a snow field and at the Yuno river (W9); in battle (0.016) the see-through command panels are left alone whole, where the
+painter shades the scene behind them. The distance depth of field looks at is found once for a picture (`PASS_focus`), not by every pixel,
+and what is seen through a command panel is not blurred. Test: `ps2pcsx2menutest vulkan effects`.
 
 ## W8. Real-time lighting (runtime display option, no change to the game's code)
 

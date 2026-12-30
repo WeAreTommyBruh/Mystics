@@ -859,7 +859,7 @@ static std::uint32_t g_scale_beyond = 0;  // the resolution asked for when it is
 void offer(const Backend &backend) { g_offered = &backend; }
 const char *offered_backend() { return g_offered ? g_offered->name : nullptr; }
 
-// What the player set for the other renderer, handed on at the vertical blank: VSync (1), its fast kind (2), anti-blur (4), FXAA (8), the effects (16 and up); -1: tell it anew.
+// What the player set for the other renderer, handed on at the vertical blank: VSync (1), its fast kind (2), anti-blur (4), FXAA (8), the effects (16 to 128), FSR (256); -1: tell it anew.
 static std::atomic<int> g_backend_vsync{0};
 static int g_backend_player = -1;
 static std::atomic<bool> g_backend_effects{false};
@@ -975,10 +975,11 @@ static void backend_vsync(const Backend &b, const PrivRegs &r) {
         shown = now;
     }
     b.set_widescreen(g_options.widescreen);
-    if (const int player = g_backend_vsync.load(std::memory_order_relaxed) | (ps2::anti_blur() ? 4 : 0) | ((ps2::video_options() & 1u) ? 8 : 0) | static_cast<int>((ps2::video_effects() & 15u) << 4);
+    if (const int player = g_backend_vsync.load(std::memory_order_relaxed) | (ps2::anti_blur() ? 4 : 0) | ((ps2::video_options() & 1u) ? 8 : 0) | static_cast<int>((ps2::video_effects() & 15u) << 4) |
+                           ((ps2::video_options() & 6u) == 6u ? 256 : 0);
         player != g_backend_player) {
         g_backend_player = player;
-        b.set_player(player & 1, player & 2, player & 4, player & 8, static_cast<std::uint32_t>(player) >> 4);
+        b.set_player(player & 1, player & 2, player & 4, player & 8, player & 256, static_cast<std::uint32_t>(player) >> 4 & 15u);
         g_backend_effects.store(b.effects(), std::memory_order_relaxed);
     }
     b.vsync(r);

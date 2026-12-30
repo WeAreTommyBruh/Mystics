@@ -706,8 +706,8 @@ void GSRenderer::VSync(u32 field, bool registers_written, bool idle_frame)
 				}
 			}
 
-#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing and the effects from the depth, at the size of the picture in the window
-			if (ps2_taa::watching())
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: temporal anti-aliasing, FSR and the effects from the depth, at the size of the picture in the window
+			if (ps2_taa::watching() || ps2_taa::g_fsr)
 			{
 				const auto& circuit = PCRTCDisplays.PCRTCDisplays[PCRTCDisplays.PCRTCDisplays[1].enabled ? 1 : 0];
 				const GSVector2i resolution = PCRTCDisplays.GetResolution();

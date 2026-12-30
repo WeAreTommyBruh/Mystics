@@ -13,7 +13,8 @@ struct GSVertex;
 namespace ps2_taa {
 
 extern bool g_on;                     // the player's choice (wire.cpp set_player), only where possible() says so
-extern std::uint32_t g_effects;       // the effects, bits as in ps2::video_effects: 1 ambient occlusion, 4 real-time lighting
+extern std::uint32_t g_effects;       // the effects, bits as in ps2::video_effects: 1 ambient occlusion, 2 depth of field, 4 real-time lighting
+extern bool g_fsr;                    // FSR 1, for a picture smaller than its place in the window
 inline bool watching() { return g_on || g_effects != 0; }
 extern float g_shift_x, g_shift_y;    // how far the shape being drawn is moved, in the GS's pixels
 

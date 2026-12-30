@@ -161,6 +161,8 @@ std::string exp_multiplier_text(int tenths);
 // The inner resolution (a whole multiple of the PS2's, 1 to 4: KNOWN_ISSUES B1) for a resolution: the smallest that draws at least 9/10
 // of its lines, counted in the lines the game really draws (render_lines). Legaia 2 draws 224: 480 lines -> 2, 720 -> 3, 1080 and up -> 4.
 int scale_for(int index);
+// whether the renderer of this run has FSR (known once the settings are used at the start)
+bool fsr_possible();
 // the inner resolution the settings ask for: scale_for(resolution), or the most there is with supersampling on
 int inner_scale(const Settings &s);
 // the look the picture is drawn with: FSR (looks 6 and 7) when it is on, else the Filtering look; smooth edges (FXAA) either way

@@ -301,8 +301,17 @@ int scale_for(int index) {
 
 int effective_look(const Settings &s) { return s.fsr ? 6 | (s.look & 1) : s.look; }
 
+bool fsr_possible() {
+#ifdef _WIN32
+    // the Fast renderer has it with Vulkan only, and draws with Direct3D here unless told otherwise
+    return ps2::os::env("PS2_GS") != "pcsx2" || ps2::os::env("PS2_GS_API") == "vulkan";
+#else
+    return true;
+#endif
+}
+
 int inner_scale(const Settings &s) {
-    if (s.fsr) {
+    if (s.fsr && fsr_possible()) {
         const Resolution &r = kResolutions[s.resolution];
         // Leave room for FSR to enlarge the 640-pixel scanout in a 4:3 viewport as well.
         const int width = std::min(r.width, r.height * 4 / 3);
@@ -562,7 +571,6 @@ bool prepare(int &argc, char **&argv) {
     // what the window and the graphics read when they start
     const Settings &s = g_settings;
     ps2::os::set_env("PS2_WINDOW_TITLE", g_standalone.title);
-    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(inner_scale(s)));
     if (ps2::os::env("PS2_SHARP_2D").empty()) ps2::os::set_env("PS2_SHARP_2D", std::to_string(s.sharp_2d));
     if (ps2::os::env("PS2_LOOK").empty()) ps2::os::set_env("PS2_LOOK", keymap::look_word(effective_look(s)));
     if (s.vsync && ps2::os::env("PS2_PRESENT_MODE").empty()) ps2::os::set_env("PS2_PRESENT_MODE", "fifo");
@@ -630,7 +638,7 @@ bool prepare(int &argc, char **&argv) {
         else
             std::fprintf(stderr, "[standalone] HD textures need a pack index at %s\n", ps2::os::utf8(index).c_str());
     }
-    // the renderer, unless the developer's switches already choose one
+    // the renderer, unless the developer's switches already choose one; then the inner resolution, which FSR lowers where the renderer has it
     if (ps2::os::env("PS2_GPU_BACKEND").empty() && ps2::os::env("PS2_GS").empty() && ps2::os::env("PS2_SDL_RENDERER").empty())
         check_renderer_start(user);
     g_settings.renderer_now = s.renderer;
@@ -659,6 +667,7 @@ bool prepare(int &argc, char **&argv) {
             break;
         }
     }
+    if (ps2::os::env("PS2_SCALE").empty()) ps2::os::set_env("PS2_SCALE", std::to_string(inner_scale(s)));
 
     g_args = {argv[0], "--disc", s.disc, "--window", "--game-dir", g_standalone.user_dir, "--quick-dir", g_standalone.user_dir,
               "--memcard", ps2::os::utf8(user / "saves" / ps2::os::path(g_standalone.memcard))};

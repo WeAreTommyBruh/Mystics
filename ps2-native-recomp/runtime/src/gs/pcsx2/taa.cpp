@@ -7,11 +7,14 @@
 // The past is dropped as a whole when the size changes, and place by place where the match is poor (a camera cut, a new scene, a thing coming out
 // from behind another), so nothing has to tell it about cuts.
 //
-// Ambient occlusion and real-time lighting (GAME_PATCHES.md W7, W8) are done in the first of those passes, alone or before the blending. They need
+// Ambient occlusion, depth of field and real-time lighting (GAME_PATCHES.md W7, W8) are done in the first of those passes, alone or before the blending. They need
 // the depth of the scene in the picture shown. Both frame buffers share one depth buffer, so it is copied before the next picture draws over it.
 // The 2D mostly writes no depth, so the depth does not tell it: a pixel is 2D where a 2D shape was drawn (a bit for each pixel of the GS) and the
 // picture is not what it was before the first of them (a copy): the see-through places of a letter or a pointer are still the scene. Water is
 // found the same way. What was drawn without a depth test, and 2D from before the 3D, is left out as a whole.
+//
+// FSR 1 (AMD FidelityFX Super Resolution 1) enlarges a picture that is drawn smaller than the window: `enlarge` is its first pass (EASU), and `take`
+// does the second (RCAS, the sharpening) as it reads the result, before the effects and the blending.
 #include "ps2_taa.h"
 
 #include "GS/Renderers/Common/GSDevice.h"
@@ -33,10 +36,13 @@
 #include <string>
 #include <vector>
 
+extern bool g_ps2_rows_twice; // shim.cpp
+
 namespace ps2_taa {
 
 bool g_on = false;
 std::uint32_t g_effects = 0;
+bool g_fsr = false;
 float g_shift_x = 0.0f, g_shift_y = 0.0f;
 
 namespace {
@@ -348,6 +354,8 @@ namespace {
 
 enum Pass
 {
+	enlarge,
+	focus,
 	take,
 	reduce1,
 	reduce2,
@@ -358,7 +366,7 @@ enum Pass
 	resolve,
 	kPasses
 };
-constexpr const char* kPassNames[kPasses] = {"take", "reduce1", "reduce2", "search2", "refine1", "smooth1", "refine", "resolve"};
+constexpr const char* kPassNames[kPasses] = {"enlarge", "focus", "take", "reduce1", "reduce2", "search2", "refine1", "smooth1", "refine", "resolve"};
 
 struct Params
 {
@@ -375,10 +383,13 @@ static_assert(sizeof(Params) <= 128); // what every Vulkan driver has
 enum : std::uint32_t
 {
 	kOcclusion = 1,
+	kBlur = 2,         // depth of field
 	kLighting = 4,
 	kFourReads = 16,   // for the temporal anti-aliasing
 	kBefore2D = 32,    // the copies are there
 	kBeforeWater = 64,
+	kEnlarged = 128,   // by FSR: `take` reads what `enlarge` made
+	kRowsTwice = 256,  // the picture has every row twice
 };
 constexpr std::uint32_t kBindings = 16, kMemories = 9;
 
@@ -397,7 +408,7 @@ struct Resources
 	Memory flat;
 	// sized to the picture in the window
 	std::uint32_t w = 0, h = 0, w1 = 0, h1 = 0, w2 = 0, h2 = 0;
-	std::unique_ptr<GSTextureVK> picture[2], result[2];
+	std::unique_ptr<GSTextureVK> picture[2], result[2], enlarged; // enlarged: made at its first use
 	Memory luma1[2], luma2[2], motion2, motion1, motion, exact;
 	int now = 0;
 	bool have_last = false;
@@ -434,6 +445,7 @@ void release_sized()
 		drop(r.luma1[i]);
 		drop(r.luma2[i]);
 	}
+	r.enlarged.reset();
 	for (Memory* m : {&r.motion2, &r.motion1, &r.motion, &r.exact})
 		drop(*m);
 	r.w = r.h = 0;
@@ -456,7 +468,7 @@ bool make_pipelines()
 		plb.AddDescriptorSet(r.set);
 		r.layout = plb.Create(dev);
 	}
-	r.made = r.layout != VK_NULL_HANDLE && make(r.flat, sizeof g_buffers[0].bits);
+	r.made = r.layout != VK_NULL_HANDLE && make(r.flat, sizeof g_buffers[0].bits + 16); // and two numbers `focus` finds
 	for (int i = 0; i < kPasses && r.made; i++)
 	{
 		const std::string text = "#version 460 core\n#define PASS_" + std::string(kPassNames[i]) + " 1\n" + kShader;
@@ -538,7 +550,7 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 	};
 	add(0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[0], nullptr);
 	add(1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &images[1], nullptr);
-	if (pass == take || pass == resolve)
+	if (pass == enlarge || pass == take || pass == resolve)
 		add(2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &images[2], nullptr);
 	for (std::uint32_t k = 0; k < 4 && scene; k++)
 	{
@@ -557,7 +569,7 @@ void run(VkCommandBuffer cmd, Pass pass, const Params& p, GSTextureVK* now, GSTe
 	wait_for(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT);
 }
 
-// PS2_PRESENT_DUMP=<folder> with PS2_PRESENT_DUMP_AT=<first>[:<count>]: these pictures (counted from the first with TAA or an effect) as the window
+// PS2_PRESENT_DUMP=<folder> with PS2_PRESENT_DUMP_AT=<first>[:<count>]: these pictures (counted from the first with TAA, FSR or an effect) as the window
 // gets them, present_<n>.ppm, and with TAA before it, plain_<n>.ppm
 void dump(GSTexture* texture, const char* name, std::uint32_t n)
 {
@@ -624,7 +636,7 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
 	const float w = place.z - place.x, h = place.w - place.y;
-	if (!watching() || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
+	if (!(watching() || g_fsr) || !fit(static_cast<std::uint32_t>(std::max(w, 0.0f)), static_cast<std::uint32_t>(std::max(h, 0.0f))))
 	{
 		r.have_last = r.have_picture = false;
 		g_unit_x = g_unit_y = 0.0f;
@@ -677,14 +689,23 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 	}
 	if (!g_on)
 		r.have_last = false;
+	const GSVector4 source = uv;
+	// FSR, as the painter does it: not for a picture that is clearly bigger than its place in the window
+	if (g_fsr && (source.z - source.x) * picture->GetWidth() <= w + std::floor(w / 16.0f) && (source.w - source.y) * picture->GetHeight() <= h + std::floor(h / 16.0f))
+	{
+		if (!r.enlarged)
+			r.enlarged = GSTextureVK::Create(GSTexture::ShaderWriteTexture, GSTexture::Format::Color, static_cast<int>(r.w), static_cast<int>(r.h), 1);
+		if (r.enlarged)
+			options |= kEnlarged | (g_ps2_rows_twice ? kRowsTwice : 0);
+	}
 	if (!options)
-	{ // no temporal anti-aliasing and no 3D in the picture
+	{ // no temporal anti-aliasing, nothing to enlarge and no 3D in the picture
 		b->begun = false;
 		r.have_picture = false;
 		return picture;
 	}
-	const bool same = r.have_picture && !b->begun && !p.fields && r.last_block == p.block && r.last_options == options;
-	const GSVector4 source = uv;
+	// (what is drawn is only followed for the temporal anti-aliasing and the effects)
+	const bool same = watching() && r.have_picture && !b->begun && !p.fields && r.last_block == p.block && r.last_options == options;
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;
 	if (same)
@@ -722,7 +743,20 @@ GSTexture* shown(GSTexture* picture, const Picture& p, GSVector4& uv, GSVector4&
 		GSConfig.UpscaleMultiplier, b->depth_format | (p.doubled ? 0x100u : 0u)};
 	r.last_x = b->x;
 	r.last_y = b->y;
-	run(cmd, take, q, from, last, now, r.w, r.h, scene);
+	GSTextureVK* read = from;
+	if (options & kEnlarged)
+	{
+		read = r.enlarged.get();
+		read->SetUseFenceCounter(d.GetCurrentFenceCounter());
+		read->TransitionToLayout(cmd, GSTextureVK::Layout::ComputeReadWriteImage);
+		run(cmd, enlarge, q, from, last, read, r.w, r.h);
+		read->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
+		wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
+		read->SetState(GSTexture::State::Dirty);
+	}
+	if (options & kBlur)
+		run(cmd, focus, q, read, last, now, 1, 1, scene);
+	run(cmd, take, q, read, last, now, r.w, r.h, scene);
 	now->TransitionToLayout(cmd, GSTextureVK::Layout::ShaderReadOnly);
 	wait_for(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
 	now->SetState(GSTexture::State::Dirty);
@@ -755,7 +789,7 @@ GSTexture* again(GSTexture* picture, GSVector4& uv, GSVector4& window)
 {
 	Resources& r = g_res;
 	const GSVector4 place = whole(window);
-	if (!watching() || !r.have_picture || (g_on && !r.have_last) || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
+	if (!(watching() || g_fsr) || !r.have_picture || (g_on && !r.have_last) || place.z - place.x != static_cast<float>(r.w) || place.w - place.y != static_cast<float>(r.h))
 		return picture;
 	uv = GSVector4(0.0f, 0.0f, 1.0f, 1.0f);
 	window = place;

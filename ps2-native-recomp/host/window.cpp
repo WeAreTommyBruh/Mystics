@@ -2950,9 +2950,10 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         break;
     }
     case P::graphics: {
+        const bool fsr = pcsettings::fsr_possible() && (!ps2::gs::backend_on() || ps2::gs::backend_effects());
         options("Filtering", Command::look, {"Crisp", "Soft", "Sharp"}, std::clamp(s.look / 2, 0, 2), ps2::gs::backend_on() ? "Not with the Fast renderer." : s.fsr ? "FSR is on: it does the filtering now." : "How the picture is scaled to the screen.", "",
                 !s.fsr && !ps2::gs::backend_on());
-        toggle("FSR 1", Command::fsr, s.fsr, ps2::gs::backend_on() ? "Not with the Fast renderer." : "AMD FSR 1 upscaling and sharpening.", "", !ps2::gs::backend_on());
+        toggle("FSR 1", Command::fsr, s.fsr, fsr ? "AMD FSR 1 upscaling and sharpening." : "Not with the Fast renderer.", "", fsr);
         choice("Anti-aliasing", Command::antialias, v.antialias, "FXAA smooths, TAA steadies, SSAA draws bigger.");
         choice("Texture filter", Command::texture_filter, v.texture_filter, "Smoother textures far away (GPU).", s.renderer != pcsettings::kRendererSoftware);
         {
@@ -2961,13 +2962,12 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
                     "How the game's 2D art is enlarged.", g_sharp_next != g_sharp_now ? "(next start)" : "");
         }
         toggle("HD textures", Command::hd_textures, s.hd_textures, "Replacement textures from textures-ai/.", value_and_note(v.hd_textures).second);
-        // the Fast renderer has two of the effects, with Vulkan
-        const bool blur = g_gpu_present && !ps2::gs::backend_on();
+        // the Fast renderer has the effects with Vulkan
         const bool effects = g_gpu_present && (!ps2::gs::backend_on() || ps2::gs::backend_effects());
         const char *const no_effects = ps2::gs::backend_on() ? "Not with the Fast renderer." : "Needs the GPU renderer.";
         heading("Effects (GPU renderer)");
         toggle("Ambient occlusion", Command::ambient_occlusion, s.ambient_occlusion, effects ? "Soft shadows where surfaces meet." : no_effects, "", effects);
-        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, blur ? "Far things slightly blurred." : no_effects, "", blur);
+        toggle("Depth of field", Command::depth_of_field, s.depth_of_field, effects ? "Far things slightly blurred." : no_effects, "", effects);
         toggle("Real-time lighting", Command::real_time_lighting, s.real_time_lighting, effects ? "Light that follows the scene." : no_effects, "", effects);
         ending(true);
         break;

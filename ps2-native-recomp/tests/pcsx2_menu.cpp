@@ -1,7 +1,7 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // No game data: our panel (the quick menu, a message) over the picture PCSX2's renderer presents, the live resolution and 16:9
 // (live as in a game). The window is never shown; what is checked is the buffer Windows is handed (present_capture.hpp).
-//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects]
+//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects|fsr]
 #include "present_capture.hpp"
 
 #include "gs/backend.hpp"
@@ -64,14 +64,18 @@ void triangle() {
     gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
 }
 
-// A 3D valley: two walls of one colour, near (z big) at the sides of the picture and far in its middle.
+// A 3D valley: two walls of one colour, near (z big) at the sides of the picture and far in its middle; or in stripes from side to side.
+bool g_stripes = false;
 void valley() {
     const auto xyz = [](std::uint64_t x, std::uint64_t y, std::uint64_t z) { return x * 16 | y * 16 << 16 | z << 32; };
-    const std::uint64_t colour = 0x80A0A0A0ull | 0x3F000000ull << 32;  // Q = 0.5
-    for (const std::uint64_t side : {0u, 640u}) {
-        const std::vector<Quad> p = {{{9 | 1ull << 15 | 1ull << 60, 0xE}}, {{140 | 1ull << 24, 0x4E}}, {{0x50000, 0x47}}, {{4, 0x00}}, {{colour, 0x01}}, {{0, 0x18}},
-                                     {{xyz(side, 0, 2500000), 0x05}}, {{xyz(320, 0, 2000000), 0x05}}, {{xyz(side, 448, 2500000), 0x05}}, {{xyz(320, 448, 2000000), 0x05}}};
-        gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+    const std::uint64_t high = g_stripes ? 28 : 448;
+    for (std::uint64_t y = 0; y < 448; y += high) {
+        const std::uint64_t colour = (y / high % 2 ? 0x80404040ull : 0x80A0A0A0ull) | 0x3F000000ull << 32;  // Q = 0.5
+        for (const std::uint64_t side : {0u, 640u}) {
+            const std::vector<Quad> p = {{{9 | 1ull << 15 | 1ull << 60, 0xE}}, {{140 | 1ull << 24, 0x4E}}, {{0x50000, 0x47}}, {{4, 0x00}}, {{colour, 0x01}}, {{0, 0x18}},
+                                         {{xyz(side, y, 2500000), 0x05}}, {{xyz(320, y, 2000000), 0x05}}, {{xyz(side, y + high, 2500000), 0x05}}, {{xyz(320, y + high, 2000000), 0x05}}};
+            gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+        }
     }
 }
 
@@ -277,7 +281,16 @@ double brightness(const capture::Picture &p, std::uint32_t x0, std::uint32_t x1,
     return n ? sum / static_cast<double>(n) : 0.0;
 }
 
-// "effects": ambient occlusion and real-time lighting over the valley with a "text" on it, at 1x and 4x.
+// The hardest step from a row to the next in some columns (in hundredths): the edges of the stripes, less where they are blurred.
+int hardest(const capture::Picture &p, std::uint32_t x0, std::uint32_t x1) {
+    int most = 0;
+    for (std::uint32_t y = p.height / 10; y < p.height * 9 / 10; ++y)
+        for (std::uint32_t x = p.width * x0 / 100; x < p.width * x1 / 100; ++x)
+            most = std::max(most, std::abs(static_cast<int>(p.rgba[y * p.width + x] & 0xFF) - static_cast<int>(p.rgba[(y + 1) * p.width + x] & 0xFF)));
+    return most;
+}
+
+// "effects": ambient occlusion, depth of field and real-time lighting over the valley with a "text" on it, at 1x and 4x.
 template <typename Resize>
 void effects(const std::string &api, Resize resize) {
     const auto num = [](double v) { char s[32]; std::snprintf(s, sizeof s, "%.2f", v); return std::string(s); };
@@ -322,9 +335,23 @@ void effects(const std::string &api, Resize resize) {
             check(name + "both with TAA", std::abs(brightness(g_shown, 10, 30) - left) < 1.0 && std::abs(brightness(g_shown, 70, 90) - right) < 1.0 && brightness(g_shown, 49, 51) < wall - 3.0,
                   num(brightness(g_shown, 10, 30)) + ", " + num(brightness(g_shown, 49, 51)) + ", " + num(brightness(g_shown, 70, 90)));
             text("both with TAA leave the text");
-            set_video_effects(2);
+            // depth of field: the camera looks at the middle, where the valley is far; its near sides are blurred
+            g_stripes = true;
+            set_video_effects(0);
             frames(8);
-            same(name + "depth of field is not there and changes nothing", plain, g_shown);
+            const capture::Picture stripes = g_shown;
+            const auto numbers = [&] { return "sides " + std::to_string(hardest(stripes, 2, 12)) + " to " + std::to_string(hardest(g_shown, 2, 12)) + ", middle " + std::to_string(hardest(stripes, 49, 51)) + " to " + std::to_string(hardest(g_shown, 49, 51)); };
+            for (const std::uint32_t with : {0u, 6u}) {  // and with FSR
+                const std::string what = with ? "depth of field with FSR: " : "depth of field: ";
+                set_video_options(with);
+                set_video_effects(2);
+                frames(8);
+                check(name + what + "the near sides are blurred", hardest(g_shown, 2, 12) * 2 < hardest(stripes, 2, 12) && hardest(g_shown, 88, 98) * 2 < hardest(stripes, 88, 98), numbers());
+                check(name + what + "the middle stays sharp", hardest(g_shown, 49, 51) >= hardest(stripes, 49, 51), numbers());
+                if (!with) text("depth of field leaves the text");
+            }
+            set_video_options(0);
+            g_stripes = false;
         }
         set_video_effects(0);
         frames(8);
@@ -342,6 +369,69 @@ void effects(const std::string &api, Resize resize) {
     set_video_effects(0);
     frames(8);
     same("the first size and both off again", before, g_shown);
+}
+
+// "fsr": the slanted triangle and its "text" at 1x, enlarged to the window; at 4x, bigger than the window, FSR has nothing to do.
+template <typename Resize>
+void fsr(const std::string &api, Resize resize) {
+    const auto num = [](double v) { char s[32]; std::snprintf(s, sizeof s, "%.3f", v); return std::string(s); };
+    const auto of = [](const capture::Picture &p, std::uint32_t colour) { return std::count_if(p.rgba.begin(), p.rgba.end(), [colour](std::uint32_t c) { return (c & 0xFFFFFF) == colour; }); };
+    g_slanted = true;
+    set_anti_blur(true);
+    set_video_scale(1);
+    set_video_options(0);
+    set_video_effects(0);
+    frames(8);
+    const capture::Picture plain = g_shown;
+    set_video_options(6);
+    frames(8);
+    const capture::Picture enlarged = g_shown;
+    if (api != "vulkan") {
+        check("FSR is not offered here", !gs::backend_effects());
+        same("and changes nothing", plain, enlarged);
+        return;
+    }
+    check("FSR is offered", gs::backend_effects());
+    check("FSR makes the side straighter", steps(enlarged) < steps(plain) * 0.9, num(steps(plain)) + " to " + num(steps(enlarged)));
+    check("the inside of the text keeps its colour", of(enlarged, 0x00C0FF) > of(plain, 0x00C0FF) * 9 / 10, std::to_string(of(plain, 0x00C0FF)) + " to " + std::to_string(of(enlarged, 0x00C0FF)));
+    check("so do the triangle and the ground", of(enlarged, 0xE0E0E0) > of(plain, 0xE0E0E0) * 9 / 10 && of(enlarged, 0x101010) > of(plain, 0x101010) * 9 / 10,
+          std::to_string(of(enlarged, 0xE0E0E0)) + ", " + std::to_string(of(enlarged, 0x101010)));
+    // the sharpening goes past an edge's two colours by a little, as FSR's does, and must not reach black or white
+    std::uint32_t low = 255, high = 0;
+    for (std::size_t i = 0; i < enlarged.rgba.size() * 9 / 10; ++i) low = std::min(low, enlarged.rgba[i] >> 8 & 0xFF), high = std::max(high, enlarged.rgba[i] >> 8 & 0xFF);
+    check("no colour far outside the picture's", low >= 1 && high <= 0xF8, std::to_string(low) + " to " + std::to_string(high));
+    frames(1);
+    same("a standing picture stands still", enlarged, g_shown);
+    gs::backend()->present_again();
+    same("the same picture once more", enlarged, g_shown);
+    set_video_options(1);
+    frames(8);
+    const capture::Picture fxaa = g_shown;
+    set_video_options(7);
+    frames(8);
+    check("FSR makes FXAA's side straighter too", steps(g_shown) < steps(fxaa) * 0.9 && steps(g_shown, true) < steps(fxaa, true) * 0.9, num(steps(fxaa)) + " to " + num(steps(g_shown)));
+    set_video_options(6);
+    set_video_effects(8);
+    frames(48);
+    check("FSR and TAA together", steps(g_shown) < steps(plain) * 0.9 && of(g_shown, 0x00C0FF) > of(plain, 0x00C0FF) * 9 / 10, num(steps(g_shown)) + ", " + std::to_string(of(g_shown, 0x00C0FF)));
+    set_video_effects(0);
+    set_anti_blur(false);
+    frames(8);
+    check("with the game's own frame blur", of(g_shown, 0x00C0FF) > of(plain, 0x00C0FF) * 8 / 10, std::to_string(of(g_shown, 0x00C0FF)));
+    set_anti_blur(true);
+    resize(1000, 700);
+    frames(8);
+    check("another window size", g_shown.width == 1000 && g_shown.height == 700 && of(g_shown, 0x00C0FF) > of(plain, 0x00C0FF));
+    resize(800, 600);
+    set_video_options(0);
+    frames(8);
+    same("off again", plain, g_shown);
+    set_video_scale(4);
+    frames(8);
+    const capture::Picture big = g_shown;
+    set_video_options(6);
+    frames(8);
+    same("bigger than the window: nothing to enlarge", big, g_shown);
 }
 
 int main(int argc, char **argv) {
@@ -402,6 +492,14 @@ int main(int argc, char **argv) {
         smooth(api, resize);
         gs::close_backend();
         std::printf("%s, smooth: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
+        std::fflush(stdout);
+        std::_Exit(g_failed ? 1 : 0);
+    }
+
+    if (argc > 2 && std::string(argv[2]) == "fsr") {
+        fsr(api, resize);
+        gs::close_backend();
+        std::printf("%s, fsr: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
         std::fflush(stdout);
         std::_Exit(g_failed ? 1 : 0);
     }

@@ -628,7 +628,7 @@ void set_widescreen(bool wide)
 	EmuConfig.CurrentAspectRatio = now; // the one the present reads
 }
 
-void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, std::uint32_t effects)
+void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, bool fsr, std::uint32_t effects)
 {
 	const GSVSyncMode mode = !vsync ? GSVSyncMode::Disabled : fast ? GSVSyncMode::Mailbox : GSVSyncMode::FIFO;
 	if (g_gs_device->GetVSyncMode() != mode)
@@ -638,8 +638,9 @@ void set_player(bool vsync, bool fast, bool anti_blur, bool fxaa, std::uint32_t 
 	g_plain.FXAA = EmuConfig.GS.FXAA = GSConfig.FXAA = fxaa;
 	if (!ps2_taa::possible())
 		effects = 0;
+	ps2_taa::g_fsr = fsr && ps2_taa::possible();
 	ps2_taa::g_on = effects & 8;
-	ps2_taa::g_effects = effects & (1 | 4); // (depth of field is not there yet)
+	ps2_taa::g_effects = effects & (1 | 2 | 4);
 	g_plain.InterlaceMode = EmuConfig.GS.InterlaceMode = GSConfig.InterlaceMode = anti_blur ? GSInterlaceMode::Off : GSInterlaceMode::Automatic;
 }
 

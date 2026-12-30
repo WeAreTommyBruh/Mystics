@@ -1,14 +1,16 @@
 #pragma once
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // The shaders of taa.cpp: the ones of runtime/src/gs/gpu/taa_wgsl.hpp and frame_interp_wgsl.hpp (motion search) in GLSL, all as compute passes.
-// One text; PASS_... picks the pass. Ambient occlusion and real-time lighting, in the first pass, are the ones of runtime/src/gs/gpu/blit.wgsl.
+// One text; PASS_... picks the pass. Ambient occlusion, depth of field and real-time lighting, in `take`, are the ones of runtime/src/gs/gpu/blit.wgsl, and so is
+// FSR 1, but in its two passes: AMD's published algorithm (ffx_fsr1.h, MIT licence) written again.
 namespace ps2_taa {
 
 constexpr const char* kShader = R"(
 layout(push_constant) uniform P {
 	uint w, h, w1, h1, w2, h2;
 	float have_last;
-	uint options;   // taa.cpp: 1 ambient occlusion, 4 real-time lighting, 16 four reads, 32 and 64 the copies before the 2D and the water are there
+	uint options;   // taa.cpp: 1 ambient occlusion, 2 depth of field, 4 real-time lighting, 16 four reads, 32 and 64 the copies before the 2D and the water are there,
+	                // 128 `now` is enlarged by FSR, 256 the picture has every row twice
 	vec2 off;       // the last picture's shift less this one's, window pixels
 	vec2 grain;     // a pixel of the game's picture in window pixels
 	vec4 source;    // the place in the picture before (0 to 1): xy + zw * (place in the window)
@@ -24,7 +26,11 @@ layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D target;
 #else
 layout(set = 0, binding = 2, rgba8) uniform writeonly image2D target;
 #endif
+#ifdef PASS_focus
+layout(std430, set = 0, binding = 3) buffer B3 { uint flat_places[]; };
+#else
 layout(std430, set = 0, binding = 3) readonly buffer B3 { uint flat_places[]; };
+#endif
 layout(std430, set = 0, binding = 4) buffer B4 { float prev1[]; };
 layout(std430, set = 0, binding = 5) buffer B5 { float cur1[]; };
 layout(std430, set = 0, binding = 6) buffer B6 { float prev2[]; };
@@ -38,13 +44,94 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
-#ifdef PASS_take
+#ifdef PASS_enlarge
+// EASU: 12 reads with a lobe that is stretched along the edge found from the brightness around the place, kept within the four nearest
+// so that it does not ring. A picture with every row twice is read by its real rows.
+vec3 texel(ivec2 q)
+{
+	int rows = (p.options & 256u) != 0u ? 2 : 1;
+	vec2 size = vec2(textureSize(now, 0)) / vec2(1.0, float(rows));
+	ivec2 low = ivec2(floor(p.source.xy * size + 0.01)), high = ivec2(ceil((p.source.xy + p.source.zw) * size - 0.01)) - 1;
+	q = clamp(q, low, high);
+	return texelFetch(now, ivec2(q.x, q.y * rows), 0).rgb;
+}
+
+float fsr_luma(vec3 c) { return c.b * 0.5 + (c.r * 0.5 + c.g); }
+
+void easu_set(inout vec2 dir, inout float len, float w, float la, float lb, float lc, float ld, float le)
+{
+	float lx = max(abs(ld - lc), abs(lc - lb)), ly = max(abs(le - lc), abs(lc - la));
+	vec2 d = vec2(ld - lb, le - la);
+	lx = lx == 0.0 ? 0.0 : clamp(abs(d.x) / lx, 0.0, 1.0);
+	ly = ly == 0.0 ? 0.0 : clamp(abs(d.y) / ly, 0.0, 1.0);
+	dir += d * w;
+	len += (lx * lx + ly * ly) * w;
+}
+
+void easu_tap(inout vec4 acc, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c)
+{
+	vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x) * len2;
+	float d2 = min(dot(v, v), clp);
+	float wb = 0.4 * d2 - 1.0, wa = lob * d2 - 1.0;
+	float w = (1.5625 * wb * wb - 0.5625) * (wa * wa);
+	acc += vec4(c * w, w);
+}
+
+void main()
+{
+	uvec2 id = gl_GlobalInvocationID.xy;
+	if (id.x >= p.w || id.y >= p.h) return;
+	vec2 at = (vec2(id) + 0.5) / vec2(p.w, p.h);
+	vec2 size = vec2(textureSize(now, 0)) / vec2(1.0, (p.options & 256u) != 0u ? 2.0 : 1.0);
+	vec2 pos = (p.source.xy + p.source.zw * at) * size - 0.5;
+	vec2 fp = floor(pos);
+	vec2 pp = pos - fp;
+	ivec2 q = ivec2(fp);
+	vec3 b = texel(q + ivec2(0, -1)), c = texel(q + ivec2(1, -1));
+	vec3 e = texel(q + ivec2(-1, 0)), f = texel(q), g = texel(q + ivec2(1, 0)), h = texel(q + ivec2(2, 0));
+	vec3 i = texel(q + ivec2(-1, 1)), j = texel(q + ivec2(0, 1)), k = texel(q + ivec2(1, 1)), l = texel(q + ivec2(2, 1));
+	vec3 n = texel(q + ivec2(0, 2)), o = texel(q + ivec2(1, 2));
+	float bl = fsr_luma(b), cl = fsr_luma(c), el = fsr_luma(e), fl = fsr_luma(f), gl = fsr_luma(g), hl = fsr_luma(h);
+	float il = fsr_luma(i), jl = fsr_luma(j), kl = fsr_luma(k), ll = fsr_luma(l), nl = fsr_luma(n), ol = fsr_luma(o);
+	vec2 dir = vec2(0.0);
+	float len = 0.0;
+	easu_set(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bl, el, fl, gl, jl);
+	easu_set(dir, len, pp.x * (1.0 - pp.y), cl, fl, gl, hl, kl);
+	easu_set(dir, len, (1.0 - pp.x) * pp.y, fl, il, jl, kl, nl);
+	easu_set(dir, len, pp.x * pp.y, gl, jl, kl, ll, ol);
+	float dir_r = dot(dir, dir);
+	dir = dir_r < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(dir_r);
+	len *= 0.5;
+	len *= len;
+	float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+	vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+	float lob = 0.5 + ((1.0 / 4.0 - 0.04) - 0.5) * len;
+	float clp = 1.0 / lob;
+	vec4 acc = vec4(0.0);
+	easu_tap(acc, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, b);
+	easu_tap(acc, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, c);
+	easu_tap(acc, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, i);
+	easu_tap(acc, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, j);
+	easu_tap(acc, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, f);
+	easu_tap(acc, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, e);
+	easu_tap(acc, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, k);
+	easu_tap(acc, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, l);
+	easu_tap(acc, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, h);
+	easu_tap(acc, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, g);
+	easu_tap(acc, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, o);
+	easu_tap(acc, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, n);
+	vec3 lo = min(min(f, g), min(j, k)), hi = max(max(f, g), max(j, k));
+	imageStore(target, ivec2(id), vec4(min(hi, max(lo, acc.rgb / max(acc.a, 1e-6))), 1.0));
+}
+#endif
+
+#if defined(PASS_take) || defined(PASS_focus)
 layout(set = 0, binding = 12) uniform sampler2D scene_depth;  // the depth of the 3D
 layout(set = 0, binding = 13) uniform sampler2D drawn;        // the frame buffer as it is shown,
 layout(set = 0, binding = 14) uniform sampler2D before_2d;    // before its first 2D
 layout(set = 0, binding = 15) uniform sampler2D before_water; // and before its first water
 
-const uint kPlane = 512u * 32u; // words of one plane of flat_places: 2D, water, left out
+const uint kPlane = 512u * 32u; // words of one plane of flat_places: 2D, water, left out; after them what PASS_focus found
 
 bool marked(uint plane, ivec2 q)
 {
@@ -80,6 +167,27 @@ float log_depth(ivec2 at)
 float depth_unit(float d) { return 1.4427 / max(exp2(d) * depth_full(), 1.0); }
 
 bool depth_masked(float d) { return d > -0.02; }
+
+// the picture's size in its own pixels
+vec2 picture_size() { return p.native.zw * p.scale * vec2(1.0, (p.depth_format & 0x100u) != 0u ? 2.0 : 1.0); }
+
+#endif
+
+#ifdef PASS_take
+// RCAS: FSR's sharpening, at its usual strength (0.2 stops), less where a colour would reach black or white
+vec3 sharpened(ivec2 q)
+{
+	ivec2 most = ivec2(int(p.w) - 1, int(p.h) - 1);
+	vec3 e = texelFetch(now, q, 0).rgb;
+	vec3 b = texelFetch(now, clamp(q - ivec2(0, 1), ivec2(0), most), 0).rgb, d = texelFetch(now, clamp(q - ivec2(1, 0), ivec2(0), most), 0).rgb;
+	vec3 f = texelFetch(now, clamp(q + ivec2(1, 0), ivec2(0), most), 0).rgb, h = texelFetch(now, clamp(q + ivec2(0, 1), ivec2(0), most), 0).rgb;
+	vec3 mn4 = min(min(b, d), min(f, h)), mx4 = max(max(b, d), max(f, h));
+	vec3 hit_min = mn4 / max(4.0 * mx4, vec3(1e-6));
+	vec3 hit_max = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3(-1e-6));
+	vec3 lobe3 = max(-hit_min, hit_max);
+	float lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * exp2(-0.2);
+	return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), vec3(0.0), vec3(1.0));
+}
 
 float lighting_slope(float low, float center, float high, float depth_step)
 {
@@ -135,6 +243,34 @@ float ambient(ivec2 at, vec2 size, float dc)
 	return 1.0 - 0.55 * clamp(occlusion / 12.0, 0.0, 1.0);
 }
 
+// How far a pixel's depth is from what the camera looks at (PASS_focus), in parts of what the view spans: the radius of its blur
+float blur_radius(float d, vec2 focus, vec2 size)
+{
+	if (focus.x < -63.0 || depth_masked(d)) return 0.0;
+	return smoothstep(0.18, 0.55, abs(d - focus.x) / focus.y) * max(2.0, size.y / 120.0);
+}
+
+vec3 depth_of_field(vec2 at, ivec2 pixel, vec2 size, float d, vec3 c)
+{
+	vec2 focus = vec2(uintBitsToFloat(flat_places[3u * kPlane]), uintBitsToFloat(flat_places[3u * kPlane + 1u]));
+	float radius = blur_radius(d, focus, size);
+	if (radius < 0.5) return c;
+	vec3 sum = c;
+	float weight = 1.0;
+	for (uint i = 0u; i < 16u; i++)
+	{
+		float angle = float(i) * 2.39996; // the golden angle: the taps spread evenly over the disc
+		vec2 off = vec2(cos(angle), sin(angle)) * radius * sqrt((float(i) + 0.5) / 16.0);
+		// a sharp thing in front (or 2D) does not smear over a blurred one behind it: a tap counts as far as its own blur reaches
+		float w = clamp(blur_radius(log_depth(pixel + ivec2(off)), focus, size) / max(length(off), 0.5), 0.0, 1.0);
+		vec2 there = at + off / size;
+		if ((p.options & 128u) == 0u) there = p.source.xy + p.source.zw * there; // (what FSR enlarged is the picture in the window)
+		sum += textureLod(now, there, 0.0).rgb * w;
+		weight += w;
+	}
+	return sum / weight;
+}
+
 // The picture at the size it has in the window, with the effects; alpha 0 where the game's 2D (text, menus) lies over it
 void main()
 {
@@ -146,18 +282,21 @@ void main()
 	vec2 step = p.source.zw / vec2(p.w, p.h);
 	vec2 texels = step * vec2(textureSize(now, 0));
 	vec3 c;
-	if ((p.options & 16u) != 0u && scene > 0.5 && max(texels.x, texels.y) > 1.0625) // drawn bigger than the window: the 3D from four places of the pixel, the 2D stays crisp
+	if ((p.options & 128u) != 0u)
+		c = sharpened(ivec2(id));
+	else if ((p.options & 16u) != 0u && scene > 0.5 && max(texels.x, texels.y) > 1.0625) // drawn bigger than the window: the 3D from four places of the pixel, the 2D stays crisp
 	{
 		c = textureLod(now, uv + step * vec2(-0.25, -0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, -0.25), 0.0).rgb;
 		c = (c + textureLod(now, uv + step * vec2(-0.25, 0.25), 0.0).rgb + textureLod(now, uv + step * vec2(0.25, 0.25), 0.0).rgb) * 0.25;
 	}
 	else
 		c = textureLod(now, uv, 0.0).rgb;
-	if ((p.options & 5u) != 0u)
+	if ((p.options & 7u) != 0u)
 	{
-		vec2 size = p.native.zw * p.scale * vec2(1.0, (p.depth_format & 0x100u) != 0u ? 2.0 : 1.0);
+		vec2 size = picture_size();
 		ivec2 pixel = ivec2(at * size);
 		float d = log_depth(pixel);
+		if ((p.options & 2u) != 0u) c = depth_of_field(at, pixel, size, d, c);
 		if (d != kSky && !depth_masked(d))
 		{
 			if ((p.options & 1u) != 0u) c *= ambient(pixel, size, d);
@@ -165,6 +304,30 @@ void main()
 		}
 	}
 	imageStore(target, ivec2(id), vec4(c, scene));
+}
+#endif
+
+#ifdef PASS_focus
+// Depth of field: the camera looks at what is around the middle of the picture, where the player stands. The rest is measured against the
+// depth the whole view spans (top to bottom), so a close battle camera and a high field one blur alike.
+float mean_depth(int xs, int xe, int ys, int ye, int step) // in 1/20ths of the picture
+{
+	ivec2 size = ivec2(picture_size());
+	float sum = 0.0, n = 0.0;
+	for (int y = ys; y <= ye; y++)
+		for (int x = xs; x <= xe; x += step)
+		{
+			float d = log_depth(size * ivec2(x, y) / 20);
+			if (d > -63.0 && !depth_masked(d)) { sum += d; n += 1.0; }
+		}
+	return n > 0.0 ? sum / n : kSky;
+}
+void main()
+{
+	if (gl_GlobalInvocationID.xy != uvec2(0u)) return;
+	float top = mean_depth(4, 16, 1, 1, 3), bottom = mean_depth(4, 16, 18, 18, 3);
+	flat_places[3u * kPlane] = floatBitsToUint(mean_depth(9, 11, 10, 11, 1));
+	flat_places[3u * kPlane + 1u] = floatBitsToUint(top > -63.0 && bottom > -63.0 ? max(abs(bottom - top), 0.15) : 0.5);
 }
 #endif
 

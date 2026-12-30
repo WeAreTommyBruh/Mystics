@@ -18,8 +18,8 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 ## Limitations inherited from PS2-Native-Recomp
 - Since v0.1.0 the framework also has a faster renderer made from PCSX2's (Renderer = Fast in the settings, or `PS2_GS=pcsx2`; without the
   shaderc library, Debian's `libshaderc1`, it does not start and the usual one draws). In the Avalon battle at 4x it ran at about 189 to 208
-  fps against 148 to 159. Mystics keeps the older one as the usual one, because depth of field, HD textures, Smooth motion and FSR are
-  only in that one. FXAA, TAA, ambient occlusion and lighting are in both (all but FXAA in the fast one only with Vulkan, not with Windows'
+  fps against 148 to 159. Mystics keeps the older one as the usual one, because HD textures and Smooth motion are
+  only in that one. FXAA, TAA, FSR, ambient occlusion, depth of field and lighting are in both (all but FXAA in the fast one only with Vulkan, not with Windows'
   Direct3D). The widescreen UI,
   the title's SETTINGS row and the Switch Party box are in both (gs.cpp, `feed`).
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
@@ -39,6 +39,8 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Integer upscaling only (see B1).
 
 ## Standalone / settings limitations
+- In the usual renderer FSR enlarges the picture with its lines shown twice, which leaves fine horizontal streaks on slanted edges; the Fast
+  renderer enlarges from the lines the game drew.
 - FSR lowers the internal scale to leave room for upscaling and pauses SSAA while enabled. If the window is resized below the source dimensions, the renderer can fall back to downsampling. FXAA can run in either case.
 - Resolution in Borderless (or Fullscreen on a bigger screen) draws the picture at that size and stretches it to the window, so 720p
   on a 1080p screen looks softer, as a game's render resolution does. The game itself is still rendered at the scale shown in the
