@@ -152,7 +152,7 @@ add_custom_command(OUTPUT "${GSP_SHADER_CPP}"
     DEPENDS ${GSP_SHADER_PATHS} "${CMAKE_SOURCE_DIR}/cmake/pcsx2-gs-shaders.cmake" VERBATIM)
 
 add_library(ps2pcsx2gs STATIC ${GSP_SOURCES} ${GSP_COMMON} "${GSP}/3rdparty/fmt/src/format.cc" "${GSP_SHADER_CPP}" "${GSP_SHIM}/shim.cpp" "${GSP_SHIM}/wire.cpp" "${GSP_SHIM}/game_list.cpp"
-    "${GSP_SHIM}/panel.cpp" "${GSP_SHIM}/taa.cpp")
+    "${GSP_SHIM}/panel.cpp" "${GSP_SHIM}/taa.cpp" "${GSP_SHIM}/textures.cpp")
 if(WIN32)
     target_sources(ps2pcsx2gs PRIVATE "${GSP}/3rdparty/d3d12memalloc/src/D3D12MemAlloc.cpp")
 endif()

@@ -163,7 +163,7 @@ For stats, items and enemies, replace the game files that hold them ([Replace ga
 
 ## Replace textures
 
-1. Use a GPU renderer. Start Mystics with `PS2_TEX_DUMP` pointing to an empty directory, then visit the menu or area whose textures you want to change.
+1. Set **Renderer** to **Vulkan** (on Windows also Direct3D 12): Fast shows replaced textures but cannot write the dump. Start Mystics with `PS2_TEX_DUMP` pointing to an empty directory, then visit the menu or area whose textures you want to change.
 
    Linux
 
@@ -190,7 +190,7 @@ For stats, items and enemies, replace the game files that hold them ([Replace ga
 
    Replace the example key and dimensions with the values from your dump. Paths are relative to the index. Use forward slashes on both platforms.
 
-5. Enable the folder, restart, and revisit the same area. Texture mods load independently of the **HD textures** option, which still controls the legacy pack in `userdata/textures/`. Enabled mods are checked before that pack.
+5. Enable the folder, restart, and revisit the same area. Texture mods load independently of the **HD textures** option, which still controls the legacy pack in `userdata/textures/`. Enabled mods are checked before that pack. They work with every GPU renderer. With Fast, the game's own texture shows for a moment until the file has been read.
 
 An existing PCSX2 pack can be converted with `port/map-textures.py` and the matching original texture dumps. See [Mods and HD textures](../README.md#mods-and-hd-textures).
 

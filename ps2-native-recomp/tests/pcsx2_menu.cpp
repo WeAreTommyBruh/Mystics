@@ -1,13 +1,14 @@
 // Part of ps2-native-recomp, GPL-3.0-or-later.
 // No game data: our panel (the quick menu, a message) over the picture PCSX2's renderer presents, the live resolution and 16:9
 // (live as in a game). The window is never shown; what is checked is the buffer Windows is handed (present_capture.hpp).
-//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects|fsr|motion]
+//     ninja ps2pcsx2menutest; ps2pcsx2menutest d3d11|d3d12|vulkan [wide|smooth|effects|fsr|motion|textures]
 #include "present_capture.hpp"
 
 #include "gs/backend.hpp"
 #include "gs/gif.hpp"
 #include "gs/gs.hpp"
 #include "gs/pcsx2/pcsx2_gs.hpp"
+#include "gs/tex_key.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
@@ -19,10 +20,17 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 using namespace ps2;
@@ -549,6 +557,247 @@ void motion(const std::string &api, Resize resize) {
     same("and the same picture", moved, g_shown);
 }
 
+// "textures": the player's HD textures and those of mods (gs/pcsx2/textures.cpp). The game's own are grey here. A file has a colour for each
+// quarter: red, green, blue and yellow, as strong as its `strength`. The numbers in the index are made from the texels as the game sends them.
+const char *const kTextureFolder = "textures-test";
+
+struct TestTexture {
+    std::string name;
+    std::uint32_t psm, bits, cpsm, csa;  // cpsm: PSMCT32, PSMCT16 or 99 without a colour table
+    std::uint32_t scale;                 // of the file; 0: none
+    int strength;
+    bool any_palette = false;            // the index has the number without the colour table
+    std::uint32_t part = 0;              // drawn through a region clamp: the upper right 32 x 32 texels only
+    bool mip = false;                    // nearly halfway between two levels
+    std::uint32_t wide = 0;              // another width of the file's, which must not be used
+    bool untouched = false;              // the index says the file is as it was written out
+    bool mod = false;                    // a mod has a file for it too, with strength 255
+    std::uint32_t tbp = 0, cbp = 0, mip_tbp = 0;
+    std::vector<std::uint8_t> bytes, palette;
+    std::uint64_t key = 0;
+};
+std::vector<TestTexture> g_textures;
+
+std::uint32_t quarter(int strength, bool right, bool below) {
+    const auto v = static_cast<std::uint32_t>(strength);
+    return right ? below ? v | v << 8 : v << 8 : below ? v << 16 : v;
+}
+
+void write_png(const std::string &path, std::uint32_t w, std::uint32_t h, const std::function<std::uint32_t(std::uint32_t, std::uint32_t)> &texel) {
+    std::vector<std::uint8_t> raw, z = {0x78, 0x01}, png = {137, 80, 78, 71, 13, 10, 26, 10};
+    for (std::uint32_t y = 0; y < h; ++y) {
+        raw.push_back(0);
+        for (std::uint32_t x = 0; x < w; ++x) {
+            const std::uint32_t c = texel(x, y);
+            for (int s = 0; s < 24; s += 8) raw.push_back(static_cast<std::uint8_t>(c >> s));
+            raw.push_back(255);
+        }
+    }
+    for (std::size_t i = 0; i < raw.size(); i += 65535) {  // stored, not compressed
+        const std::size_t n = std::min<std::size_t>(65535, raw.size() - i);
+        z.insert(z.end(), {static_cast<std::uint8_t>(i + n == raw.size()), static_cast<std::uint8_t>(n), static_cast<std::uint8_t>(n >> 8), static_cast<std::uint8_t>(~n), static_cast<std::uint8_t>(~n >> 8)});
+        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(i), raw.begin() + static_cast<std::ptrdiff_t>(i + n));
+    }
+    z.insert(z.end(), 4, 0);  // the check sums are left out: nobody looks at them
+    const auto be = [&png](std::size_t v) { for (int s = 24; s >= 0; s -= 8) png.push_back(static_cast<std::uint8_t>(v >> s)); };
+    const auto chunk = [&](const char *type, const std::vector<std::uint8_t> &data) {
+        be(data.size());
+        png.insert(png.end(), type, type + 4);
+        png.insert(png.end(), data.begin(), data.end());
+        be(0);
+    };
+    std::vector<std::uint8_t> head;
+    for (const std::uint32_t v : {w, h}) for (int s = 24; s >= 0; s -= 8) head.push_back(static_cast<std::uint8_t>(v >> s));
+    head.insert(head.end(), {8, 6, 0, 0, 0});
+    chunk("IHDR", head), chunk("IDAT", z), chunk("IEND", {});
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char *>(png.data()), static_cast<std::streamsize>(png.size()));
+}
+
+void write_quarters(const std::string &path, std::uint32_t w, std::uint32_t h, int strength) {
+    write_png(path, w, h, [=](std::uint32_t x, std::uint32_t y) { return quarter(strength, x >= w / 2, y >= h / 2); });
+}
+
+void make_textures() {
+    std::filesystem::remove_all(kTextureFolder);
+    std::filesystem::create_directories(std::string(kTextureFolder) + "/mod");
+    constexpr std::uint32_t kNone = 99;
+    g_textures = {{"32 bits, 1x", 0x00, 32, kNone, 0, 1, 210},          {"32 bits, 8x", 0x00, 32, kNone, 0, 8, 200},
+                  {"24 bits, 2x", 0x01, 32, kNone, 0, 2, 190},          {"16 bits, 4x", 0x02, 16, kNone, 0, 4, 180},
+                  {"16 bits S, 4x", 0x0A, 16, kNone, 0, 4, 170},        {"8-bit colours, 4x", 0x13, 8, 0x00, 0, 4, 160},
+                  {"8-bit colours, table of 16 bits", 0x13, 8, 0x02, 0, 2, 150}, {"4-bit colours, 4x", 0x14, 4, 0x00, 5, 4, 140},
+                  {"4-bit colours, table of 16 bits", 0x14, 4, 0x02, 3, 2, 130}, {"8 high bits, 4x", 0x1B, 8, 0x00, 0, 4, 120},
+                  {"4 high bits (HL)", 0x24, 4, 0x00, 1, 2, 110},       {"4 high bits (HH)", 0x2C, 4, 0x00, 2, 2, 100}};
+    const auto add = [](TestTexture t, const std::function<void(TestTexture &)> &how) { how(t), g_textures.push_back(t); };
+    const TestTexture plain{"", 0x00, 32, kNone, 0, 4, 205}, eight{"", 0x13, 8, 0x00, 0, 4, 195};
+    add(eight, [](TestTexture &t) { t.name = "a file for every colour table", t.any_palette = true; });
+    add(plain, [](TestTexture &t) { t.name = "a part of a texture", t.part = 1; });
+    add(plain, [](TestTexture &t) { t.name = "two mipmap levels", t.mip = true, t.strength = 185; });
+    add(plain, [](TestTexture &t) { t.name = "no file", t.scale = 0; });
+    add(plain, [](TestTexture &t) { t.name = "a file of 3 times the size", t.scale = 3; });
+    add(plain, [](TestTexture &t) { t.name = "a file of another shape", t.wide = 128; });
+    add(plain, [](TestTexture &t) { t.name = "a file nobody changed", t.untouched = true; });
+    add(plain, [](TestTexture &t) { t.name = "a mod before the pack", t.mod = true; });
+    std::ofstream index(std::string(kTextureFolder) + "/textures_index.tsv"), mods(std::string(kTextureFolder) + "/mod/textures_index.tsv");
+    index << "# key_hex\twidth\theight\tmtime_ns\tsize_bytes\trel_path\n";
+    std::uint32_t tbp = 9600;
+    for (std::size_t n = 0; n < g_textures.size(); ++n) {
+        TestTexture &t = g_textures[n];
+        t.tbp = tbp, t.cbp = tbp + 64, t.mip_tbp = tbp + 96, tbp += 128;
+        std::uint32_t seed = static_cast<std::uint32_t>(n) * 977 + 5;
+        const auto next = [&seed] { return (seed = seed * 1103515245 + 12345) >> 16 & 0xFF; };
+        for (std::uint32_t i = 0; i < 64 * 64 * t.bits / 8; ++i) {
+            if (t.bits == 32) {  // grey
+                const std::uint32_t g = i % 4 ? t.bytes[i - i % 4] : next();
+                t.bytes.push_back(static_cast<std::uint8_t>(i % 4 == 3 ? 0x80 : g));
+            } else if (t.bits == 16) {
+                const std::uint32_t g = i % 2 ? t.bytes[i - 1] & 31u : next() & 31u, texel = g | g << 5 | g << 10 | 0x8000u;
+                t.bytes.push_back(static_cast<std::uint8_t>(i % 2 ? texel >> 8 : texel));
+            } else t.bytes.push_back(static_cast<std::uint8_t>(next()));
+        }
+        t.key = gs::content_key(t.bytes.data(), t.bytes.size());
+        if (t.cpsm != kNone) {
+            const std::uint32_t entries = t.bits == 8 ? 256 : 16, bytes = t.cpsm == 0 ? 4 : 2;
+            t.palette.resize(entries * bytes);
+            std::vector<std::uint32_t> table;
+            for (std::uint32_t k = 0; k < entries; ++k) {
+                const std::uint32_t g = next(), five = g >> 3, c = bytes == 4 ? g | g << 8 | g << 16 | 0x80000000u : five | five << 5 | five << 10 | 0x8000u;
+                table.push_back(c);
+                const std::uint32_t at = entries == 256 ? (k & ~0x18u) | (k & 8) << 1 | (k & 16) >> 1 : k;
+                std::memcpy(&t.palette[at * bytes], &c, bytes);
+            }
+            if (!t.any_palette) t.key = gs::palette_key(t.key, entries, [&](std::uint32_t k) { return table[k]; });
+        }
+        if (!t.scale) continue;
+        const std::string file = std::to_string(n) + ".png", path = std::string(kTextureFolder) + "/" + file;
+        if (n == 1) write_png(path, 512, 512, [](std::uint32_t x, std::uint32_t) { return x % 8 < 4 ? 0x0000C8u : 0xC80000u; });  // two stripes in each texel
+        else write_quarters(path, t.wide ? t.wide : 64 * t.scale, 64 * t.scale, t.strength);
+        unsigned long long time = 0, size = 0;
+        if (t.untouched) {
+            size = std::filesystem::file_size(path);
+            const auto file_time = std::filesystem::last_write_time(path);
+            time = static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::clock_cast<std::chrono::system_clock>(file_time).time_since_epoch()).count());
+        }
+        char line[160];
+        std::snprintf(line, sizeof line, "%016llx\t64\t64\t%llu\t%llu\t%s\n", static_cast<unsigned long long>(t.key), time, size, file.c_str());
+        index << line;
+        if (t.mod) {
+            write_quarters(std::string(kTextureFolder) + "/mod/" + file, 128, 128, 255);
+            mods << line;
+        }
+    }
+    os::set_env("PS2_TEX_OVERRIDES", kTextureFolder);
+    os::set_env("PS2_TEX_HOT_RELOAD", "1");
+    g_options.mod_texture_indexes = {std::string(kTextureFolder) + "/mod/textures_index.tsv"};
+}
+
+void registers(const std::vector<std::pair<std::uint64_t, std::uint64_t>> &list) {  // register, value
+    std::vector<Quad> p = {{{list.size() | 1ull << 15 | 1ull << 60, 0xE}}};
+    for (const auto &[reg, value] : list) p.push_back({{value, reg}});
+    gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+}
+
+void upload(std::uint32_t bp, std::uint32_t bw, std::uint32_t psm, std::uint32_t w, std::uint32_t h, std::vector<std::uint8_t> bytes) {
+    if (psm == 0x01) {  // three bytes a texel
+        std::vector<std::uint8_t> three;
+        for (std::size_t i = 0; i < bytes.size(); ++i) if (i % 4 != 3) three.push_back(bytes[i]);
+        bytes = three;
+    }
+    registers({{0x50, static_cast<std::uint64_t>(bp | bw << 16 | psm << 24) << 32}, {0x51, 0}, {0x52, w | static_cast<std::uint64_t>(h) << 32}, {0x53, 0}});
+    bytes.resize((bytes.size() + 15) / 16 * 16);
+    std::vector<Quad> p(1 + bytes.size() / 16);
+    p[0] = {{bytes.size() / 16 | 1ull << 15 | 2ull << 58, 0}};
+    std::memcpy(&p[1], bytes.data(), bytes.size());
+    gif::transfer(3, reinterpret_cast<const std::uint8_t *>(p.data()), static_cast<std::uint32_t>(p.size()));
+}
+
+// Five in a row, 120 x 52 each, in the 224 lines that are shown.
+void draw_textures() {
+    sprite(0, 0, 640, 448, 0x80101010);
+    for (std::size_t n = 0; n < g_textures.size(); ++n) {
+        const TestTexture &t = g_textures[n];
+        const std::uint64_t x = n % 5 * 126 + 4, y = n / 5 * 55 + 2, from = t.part ? 32 : 0, u = 64, v = t.part ? 32 : 64;
+        upload(t.tbp, 1, t.psm, 64, 64, t.bytes);
+        if (t.mip) upload(t.mip_tbp, 1, 0, 32, 32, std::vector<std::uint8_t>(t.bytes.begin(), t.bytes.begin() + 32 * 32 * 4));
+        const bool table = !t.palette.empty();
+        if (table) upload(t.cbp, 1, t.cpsm, t.bits == 8 ? 16 : 8, t.bits == 8 ? 16 : 2, t.palette);
+        const std::uint64_t tex0 = t.tbp | 1ull << 14 | static_cast<std::uint64_t>(t.psm) << 20 | 6ull << 26 | 6ull << 30 | 1ull << 34 | 1ull << 35 |
+                                   (table ? static_cast<std::uint64_t>(t.cbp) << 37 | static_cast<std::uint64_t>(t.cpsm) << 51 | static_cast<std::uint64_t>(t.csa) << 56 | 1ull << 61 : 0);
+        const auto xyz = [](std::uint64_t a, std::uint64_t b) { return a * 16 | b * 16 << 16; };
+        registers({{0x3F, 0}, {0x3B, 0x80 | 0x80ull << 32}, {0x14, t.mip ? 1 | 1ull << 2 | 5ull << 6 | 7ull << 32 : 0}, {0x34, t.mip_tbp | 1ull << 14}, {0x06, tex0},
+                   {0x08, t.part ? 2 | 2 << 2 | 32ull << 4 | 63ull << 14 | 0ull << 24 | 31ull << 34 : 5}, {0x00, 6 | 1 << 4 | 1 << 8}, {0x01, 0x80808080}, {0x03, from * 16},
+                   {0x05, xyz(x, y)}, {0x03, u * 16 | v * 16 << 16}, {0x05, xyz(x + 120, y + 52)}});
+    }
+}
+
+void textures() {
+    const auto run = [](int n) {
+        for (int i = 0; i < n; ++i) {
+            draw_textures();
+            gs::present();
+            gs::vblank(true);
+            gs::vblank(false);
+            if (i < 40) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // the files are read meanwhile
+        }
+    };
+    // the colour in the middle of a quarter of texture n
+    const auto at = [](std::size_t n, bool right, bool below) {
+        const double x = (static_cast<double>(n % 5 * 126 + 4) + (right ? 90 : 30)) / 636.0, y = (static_cast<double>(n / 5 * 55 + 2) + (below ? 39 : 13)) / 224.0;
+        return g_shown.rgba[static_cast<std::size_t>(y * g_shown.height) * g_shown.width + static_cast<std::size_t>(x * g_shown.width)] & 0xFFFFFF;
+    };
+    const auto shows = [&](std::size_t n, const std::string &what, int strength, bool part = false) {
+        std::string is;
+        bool right = true;
+        for (int q = 0; q < 4; ++q) {
+            const std::uint32_t want = part ? quarter(strength, true, false) : quarter(strength, q & 1, q & 2), c = at(n, q & 1, q & 2);
+            for (int s = 0; s < 24; s += 8) right &= std::abs(static_cast<int>(want >> s & 255) - static_cast<int>(c >> s & 255)) <= 1;
+            char text[32];
+            std::snprintf(text, sizeof text, "%06x for %06x  ", c, want);
+            is += text;
+        }
+        check(what, right, is);
+    };
+    const auto grey = [&](std::size_t n) {
+        bool is = true;
+        for (int q = 0; q < 4; ++q) {
+            const std::uint32_t c = at(n, q & 1, q & 2);
+            is &= (c & 255) == (c >> 8 & 255) && (c & 255) == (c >> 16 & 255) && c != 0x101010;
+        }
+        return is;
+    };
+    set_video_scale(4);
+    run(60);
+    std::size_t changing = 0;
+    for (std::size_t n = 0; n < g_textures.size(); ++n) {
+        const TestTexture &t = g_textures[n];
+        if (n == 1) {  // finer than the game's texels: a row of it has far more changes of colour than 64 texels
+            std::size_t changes = 0, texels = 0;
+            const std::size_t row = static_cast<std::size_t>(15.0 / 224 * g_shown.height) * g_shown.width;
+            for (std::size_t x = g_shown.width * 132 / 636; x < g_shown.width * 248 / 636; ++x, ++texels) {
+                const std::uint32_t a = g_shown.rgba[row + x], b = g_shown.rgba[row + x + 1];
+                changes += (a & 255) > (a >> 16 & 255) != (b & 255) > (b >> 16 & 255);
+            }
+            check(t.name + ": finer than the game's", changes > 80 && !grey(n), std::to_string(changes) + " changes");
+        } else if (!t.scale || t.scale == 3 || t.wide || t.untouched) check(t.name + ": the game's own", grey(n));
+        else shows(n, t.name, t.mod ? 255 : t.strength, t.part);
+        if (n == 0) changing = n;
+    }
+    // the same texels with another colour table: only the file for every table stays
+    for (TestTexture &t : g_textures)
+        for (std::size_t i = 0; t.cpsm == 0 && i < t.palette.size(); ++i)
+            if (i % 4 != 3) t.palette[i] ^= 0x20;
+    run(60);
+    for (std::size_t n = 0; n < g_textures.size(); ++n) {
+        const TestTexture &t = g_textures[n];
+        if (t.cpsm != 0) continue;
+        if (t.any_palette) shows(n, t.name + ", another table", t.strength);
+        else check(t.name + ", another table: the game's own", grey(n));
+    }
+    // a file changed while the game runs
+    write_quarters(std::string(kTextureFolder) + "/" + std::to_string(changing) + ".png", 128, 128, 77);
+    run(200);
+    shows(changing, "a file that changed is read again (PS2_TEX_HOT_RELOAD)", 77);
+}
+
 int main(int argc, char **argv) {
 #ifdef _WIN32
     const std::string api = argc > 1 ? argv[1] : "d3d11";
@@ -556,6 +805,8 @@ int main(int argc, char **argv) {
     const std::string api = argc > 1 ? argv[1] : "vulkan";
 #endif
     g_options.widescreen = argc > 2 && std::string(argv[2]) == "wide";
+    const bool textures_mode = argc > 2 && std::string(argv[2]) == "textures";
+    if (textures_mode) make_textures();
     os::set_env("PS2_GS", "pcsx2");
     os::set_env("PS2_GS_API", api);
     if (os::env("PS2_GS_CACHE").empty()) os::set_env("PS2_GS_CACHE", "gs-cache-test");
@@ -632,6 +883,15 @@ int main(int argc, char **argv) {
         motion(api, resize);
         gs::close_backend();
         std::printf("%s, motion: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
+        std::fflush(stdout);
+        std::_Exit(g_failed ? 1 : 0);
+    }
+
+    if (textures_mode) {
+        textures();
+        gs::close_backend();
+        std::filesystem::remove_all(kTextureFolder);
+        std::printf("%s, textures: %s\n", api.c_str(), g_failed ? "FAILED" : "passed");
         std::fflush(stdout);
         std::_Exit(g_failed ? 1 : 0);
     }

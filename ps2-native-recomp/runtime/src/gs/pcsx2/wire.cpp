@@ -6,6 +6,7 @@
 #include "gs/pcsx2/pcsx2_gs.hpp"
 #include "ps2/video.hpp"
 #include "ps2_taa.h"
+#include "ps2_textures.h"
 
 #include "Config.h"
 #include "GS/GS.h"
@@ -290,6 +291,16 @@ struct PS2GSStateAccess
 			e.clut_cbp[i] = c.m_CBP[i];
 	}
 
+	// Entry k of the colour table a texture uses, as it was loaded: 32 or 16 bits (textures.cpp).
+	static u32 clut_entry(const GSClut& c, const GIFRegTEX0& tex0, u32 k)
+	{
+		const bool four = GSLocalMemory::m_psm[tex0.PSM].pal == 16;
+		if (tex0.CPSM == PSMCT16 || tex0.CPSM == PSMCT16S)
+			return c.m_clut[(tex0.CSA * 16 + k) & 511];
+		const u32 at = four ? (tex0.CSA & 15) * 16 + k : k;
+		return c.m_clut[at] | static_cast<u32>(c.m_clut[at + 256]) << 16;
+	}
+
 	// The vertices that wait for the rest of their shape, as GSState::FlushPrim tells them.
 	static void vertices_out(const GSState& g, State& s)
 	{
@@ -429,6 +440,8 @@ struct PS2GSStateAccess
 	}
 };
 
+u32 ps2_textures::clut_entry(const GIFRegTEX0& tex0, u32 k) { return PS2GSStateAccess::clut_entry(g_gs_renderer->m_mem.m_clut, tex0, k); }
+
 namespace ps2::gs::pcsx2 {
 
 namespace {
@@ -469,6 +482,7 @@ bool open(const BackendOptions& options)
 		set_cache_folder(options.cache_folder);
 	if (!ps2_pcsx2_gs_open(options.api.c_str(), g_registers))
 		return false;
+	ps2_textures::open(options.textures);
 	if ((options.stats || g_windowed) && !g_gs_device->SetGPUTimingEnabled(true)) // the window's title shows it
 		std::fprintf(stderr, "[gs] this renderer cannot measure the graphics chip's time\n");
 	return true;
@@ -849,6 +863,7 @@ void close()
 	for (TripCopy& c : g_trips)
 		PS2GSStateAccess::trip_free(c);
 	GSclose();
+	ps2_textures::open(nullptr);
 }
 
 void registers(std::uint64_t* ad, std::uint32_t count) { PS2GSStateAccess::registers(*g_gs_renderer, ad, count); }

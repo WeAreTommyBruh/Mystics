@@ -4,6 +4,7 @@
 #include "gif.hpp"
 #include "queue.hpp"
 #include "raster.hpp"
+#include "tex_pack.hpp"
 #include "../hw.hpp"
 #include "../kernel.hpp"
 #ifdef PS2_GPU
@@ -894,6 +895,14 @@ static bool open_offered(std::uint32_t scale) {
     options.fixes = os::env("PS2_GS_FIXES");
     options.filter = std::atoi(os::env("PS2_TEXTURE_FILTER").c_str());
     options.stats = backend_stats();
+    static TexIndex *const textures = [] {
+        auto *index = new TexIndex;  // for good: a thread of the renderer reads its files
+        index->who = "gs";
+        return index;
+    }();
+    if (textures->load_configured(false)) options.textures = textures;
+    if (const std::string dump = os::env("PS2_TEX_DUMP"); !dump.empty() && dump != "0")
+        std::fprintf(stderr, "[gs] PS2_TEX_DUMP: only the usual renderer writes textures out (PS2_GS=vulkan)\n");
     g_backend_player = -1;
     const auto start = std::chrono::steady_clock::now();
     if (b->open(options)) {

@@ -70,6 +70,12 @@ For the anti-aliasing and the effects
                                     occlusion, depth of field and real-time lighting, which need the depth of each picture, and for FSR 1.
                                     Smooth motion: GSRenderer.cpp presents pictures in between first. Off, nothing changes
 
+For the player's HD textures and those of mods (runtime/src/gs/pcsx2/textures.cpp, include/ps2_textures.h; without any, nothing changes)
+  pcsx2/GS/Renderers/HW/GSTextureCache.cpp, GSTextureCache.h, GSRendererHW.cpp
+                                    LookupHashCache asks for the player's file first, by the numbers our other renderer gives textures;
+                                    a file that was read later takes the place of the game's texture between two frames, with its alpha.
+                                    PCSX2's own texture packs are something else and stay as they are
+
 For the player's picture shape (g_ps2_wide_shape in runtime/src/gs/pcsx2/shim.cpp; 16:9, nothing changes)
   pcsx2/GS/Renderers/Common/GSRenderer.cpp
                                     "16:9" is shown at the shape chosen in Mystics: 21:9, or the window's own

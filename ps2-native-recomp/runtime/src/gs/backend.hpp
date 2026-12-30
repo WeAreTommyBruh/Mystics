@@ -39,6 +39,8 @@ struct Extras {
     static constexpr std::uint32_t kNoCbp = ~0u;
 };
 
+struct TexIndex;
+
 struct BackendOptions {
     std::string api;           // PS2_GS_API: auto, d3d11, d3d12, vulkan
     std::string cache_folder;  // compiled shaders, kept between runs
@@ -48,6 +50,7 @@ struct BackendOptions {
     std::string fixes;         // PS2_GS_FIXES: "autoFlush=1,halfPixelOffset=5", names and values as in PCSX2's game list, to try them
     int filter = 0;            // PS2_TEXTURE_FILTER: 0 as the game asks, 1 bilinear, 2 to 16 anisotropic
     bool stats = false;        // measure the graphics chip's time
+    TexIndex *textures = nullptr;  // the player's HD textures and those of mods (tex_pack.hpp), kept until the program ends; nullptr: none
 };
 
 struct BackendStats {

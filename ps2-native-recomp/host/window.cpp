@@ -2965,7 +2965,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
             options("Text and menus", Command::sharp_2d, {kTwoD[0], kTwoD[1], kTwoD[2], kTwoD[3]}, std::clamp(g_sharp_next, 0, 3),
                     "How the game's 2D art is enlarged.", g_sharp_next != g_sharp_now ? "(next start)" : "");
         }
-        toggle("HD textures", Command::hd_textures, s.hd_textures, "Replacement textures from textures-ai/.", value_and_note(v.hd_textures).second);
+        toggle("HD textures", Command::hd_textures, s.hd_textures, "Replacement textures from userdata/textures/.", value_and_note(v.hd_textures).second);
         // the Fast renderer has the effects with Vulkan
         const bool effects = g_gpu_present && (!ps2::gs::backend_on() || ps2::gs::backend_effects());
         const char *const no_effects = ps2::gs::backend_on() ? "Not with the Fast renderer." : "Needs the GPU renderer.";

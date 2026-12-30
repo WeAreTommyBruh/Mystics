@@ -613,6 +613,8 @@ public:
 	/// Invalidates a temporary Z, a partial copy only created from the current DS for the current draw when Z is not offset but RT is.
 	void InvalidateTemporaryZ();
 
+	bool HasHashCacheTexture(const HashCacheKey& key) const { return m_hash_cache.find(key) != m_hash_cache.end(); } // ps2-native-recomp
+
 	/// Injects a texture into the hash cache, by using GSTexture::Swap(), transitively applying to all sources. Ownership of tex is transferred.
 	void InjectHashCacheTexture(const HashCacheKey& key, GSTexture* tex, const std::pair<u8, u8>& alpha_minmax);
 };

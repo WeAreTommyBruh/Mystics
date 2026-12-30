@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
+#ifdef PCSX2_GS_LIBRARY
+#include "ps2_textures.h" // ps2-native-recomp
+#endif
 #include "GSTextureCache.h"
 #include "GSTextureReplacements.h"
 #include "GSRendererHW.h"
@@ -7011,12 +7014,26 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 	                  (clut ? GSConfig.DumpPaletteTextures : GSConfig.DumpDirectTextures);
 	const bool replace = GSConfig.LoadTextureReplacements && GSTextureReplacements::HasAnyReplacementTextures();
 	bool can_cache = (TEX0.PSM >= PSMT8H && TEX0.PSM <= PSMT4HH) ? CanPreloadTextureSize(TEX0.TW, TEX0.TH) : CanCacheTextureSize(TEX0.TW, TEX0.TH);
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the player's HD textures and those of mods. Not over a colour table made on the graphics card
+	ps2_textures::Wanted own;
+	const bool own_file = ps2_textures::g_any && (!paltex || GSConfig.GPUPaletteConversion) && ps2_textures::find(TEX0, region, lod ? lod->y - lod->x + 1 : 1, own);
+	if (own_file)
+		paltex = false;
+	if (!dump && !replace && !can_cache && !own_file)
+		return nullptr;
+#else
 	if (!dump && !replace && !can_cache)
 		return nullptr;
+#endif
 
 	// need the hash either for replacing, dumping or caching.
 	// if dumping/replacing is on, we compute the clut hash regardless, since replacements aren't indexed
 	HashCacheKey key{HashCacheKey::Create(TEX0, TEXA, (dump || replace || !paltex) ? clut : nullptr, lod, region)};
+
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the same texels can be a part of another texture that has no file
+	if (own_file)
+		key.TEX0Hash = own.Key(key.TEX0Hash);
+#endif
 
 	// handle dumping first, this is mostly isolated.
 	if (dump)
@@ -7058,6 +7075,20 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 
 	// cache miss.
 	GL_CACHE("TC: HC Miss: %" PRIx64 " %" PRIx64 " R-%ux%u", key.TEX0Hash, key.CLUTHash, key.region_width, key.region_height);
+
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: at once if the file has been read, else ps2_textures::frame() brings it later
+	if (own_file)
+	{
+		std::pair<u8, u8> alpha_minmax;
+		if (GSTexture* const own_tex = ps2_textures::texture(own, key, &alpha_minmax))
+		{
+			const HashCacheEntry entry{own_tex, 1u, 0u, alpha_minmax, true, true};
+			m_hash_cache_replacement_memory_usage += entry.texture->GetMemUsage();
+			return &m_hash_cache.emplace(key, entry).first->second;
+		}
+		can_cache = true;
+	}
+#endif
 
 	// check for a replacement texture with the full clut key
 	if (replace)
@@ -8659,6 +8690,16 @@ void GSTextureCache::InjectHashCacheTexture(const HashCacheKey& key, GSTexture* 
 		m_hash_cache_replacement_memory_usage -= it->second.texture->GetMemUsage();
 
 	it->second.is_replacement = true;
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the textures in use took the alpha of the old one
+	for (Source* s : m_src.m_surfaces)
+	{
+		if (s->m_from_hash_cache == &it->second)
+		{
+			s->m_alpha_minmax = alpha_minmax;
+			s->m_valid_alpha_minmax = true;
+		}
+	}
+#endif
 	m_src.SwapTexture(it->second.texture, tex);
 	g_gs_device->Recycle(it->second.texture);
 	it->second.texture = tex;

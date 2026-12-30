@@ -89,7 +89,7 @@ Turn it on with the Camera setting, **F7**, or **L1 + R3** on a controller. The 
 |---|---|
 | Resolution | Draw the game at 1x to 4x the PS2's resolution. |
 | Button icons | Show Xbox buttons instead of PlayStation buttons (from the next start). *(dev build only)* |
-| Renderer | **Fast** is the quickest: it needs far less of the graphics card, but has no HD textures. TAA, FSR, ambient occlusion, depth of field, real-time lighting and Smooth motion work with it only with Vulkan (Linux). On Linux it needs the package `libshaderc1`. *(dev build only)* |
+| Renderer | **Fast** is the quickest: it needs far less of the graphics card. HD textures and mods work with it. TAA, FSR, ambient occlusion, depth of field, real-time lighting and Smooth motion work with it only with Vulkan (Linux). On Linux it needs the package `libshaderc1`. *(dev build only)* |
 | Anti-aliasing | FXAA, SSAA or TAA, alone or together. TAA gives steadier edges and less shimmer with a slightly softer picture, and needs a GPU renderer. |
 | Smooth motion | Extra in-between frames for 120 Hz and faster screens. |
 | Ambient occlusion | Soft shadows where surfaces meet. |
@@ -173,7 +173,7 @@ being written (`Saving to: ...`, then `Saved to: ...`). Layout, checksum and fie
 ## Mods and HD textures
 
 - **Mods** go in `userdata/mods/`. Turn them on and off in **Settings → Mods**. They can replace game files (models, music, voices, data), textures and gameplay settings. See the [modding guide](docs/MODDING.md) and the [example mods](docs/example-mods).
-- **HD texture packs** go in `userdata/textures/`. Then turn on **HD textures** in the settings and restart.
+- **HD texture packs** go in `userdata/textures/`. Then turn on **HD textures** in the settings and restart. They work with both renderers. With Fast a big pack also stays quick.
 - A **PCSX2 texture pack** can be converted (needs Python with Pillow):
 
 ```sh

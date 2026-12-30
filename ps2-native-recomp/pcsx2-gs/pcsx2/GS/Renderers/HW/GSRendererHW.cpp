@@ -13,6 +13,7 @@
 #include <bit>
 #ifdef PCSX2_GS_LIBRARY
 #include "ps2_taa.h" // ps2-native-recomp
+#include "ps2_textures.h"
 #endif
 
 using PS_ATST  = GSShader::PS_ATST;
@@ -102,6 +103,10 @@ void GSRendererHW::VSync(u32 field, bool registers_written, bool idle_frame)
 {
 	if (GSConfig.LoadTextureReplacements)
 		GSTextureReplacements::ProcessAsyncLoadedTextures();
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: the player's HD textures
+	if (ps2_textures::g_any)
+		ps2_textures::frame();
+#endif
 
 	if (!idle_frame)
 	{
