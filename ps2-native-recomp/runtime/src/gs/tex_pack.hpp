@@ -22,7 +22,7 @@ struct TexIndexEntry {
     std::uint32_t orig_w = 0, orig_h = 0;
     std::vector<TexCandidateFile> files;
     std::string active_path;
-    std::uint32_t cached_dec = 0xFFFFFFFFu;  // the painter's place for it
+    std::uint32_t cached_dec = 0xFFFFFFFFu;  // the painter's number for it (Override in gpu/gpu.cpp)
     std::uint64_t disk_mtime_sec = 0, disk_size = 0;
     bool tracked = false;
     bool modified = false;  // there is a file to draw: active_path

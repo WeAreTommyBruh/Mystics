@@ -29,6 +29,9 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   comes back when you leave it.
 - With Anti-blur on (the default), FSR left fine horizontal streaks and small steps on slanted edges and soft ground. It now enlarges the
   lines the game drew, not the picture that shows each of them twice.
+- With the usual renderer, an HD texture pack with more than 112 MB in one scene nearly stopped the game (1 to 2 fps) and drew wrong textures.
+  Such a scene now runs about as fast as without a pack, and any pack costs less speed than before. The files are read in the background, so
+  the game's own texture shows for a moment.
 
 ### Not tested yet
 - The third person camera indoors, while talking and in menus.

@@ -21,8 +21,9 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   fps against 148 to 159. The older one is still the usual one in Mystics; the fast one is untested on Windows. HD textures,
   FXAA, TAA, FSR, Smooth motion, ambient occlusion, depth of field and lighting are in both (all but HD textures and FXAA in the fast one only with
   Vulkan, not with Windows' Direct3D). The widescreen UI, the title's SETTINGS row and the Switch Party box are in both (gs.cpp, `feed`).
-- The usual renderer has at most 112 MB for HD textures. When one scene needs more (a test pack of 4x textures did), it reads the files again and
-  again: the game nearly stops and textures come out wrong. The fast one does not have this limit.
+- The usual renderer has at most 976 MB for the HD textures of one scene (less when the graphics card allows less in one piece). It starts with 128 MB
+  and takes more when a scene needs it; a test pack of 4x textures needed 120 to 244 MB. What does not fit is drawn smaller or as the game's own
+  texture. `PS2_TEX_OVERRIDE_MB=<n>` sets a lower limit, for a card with little memory.
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
   Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before
   these changes the graphics chip was the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them

@@ -78,7 +78,8 @@ static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read th
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
 constexpr std::uint32_t kDecodedWords = 4u << 20;
-constexpr std::uint32_t kMaxDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
+constexpr std::uint32_t kOverrideStartWords = 32u << 20;  // for the replacement textures, only when there are some; grows when a scene needs more
+constexpr std::uint32_t kDecodedAddress = 1u << 28;       // the shader's texture word has 28 bits for the place in g_decoded (gs.wgsl)
 constexpr std::uint32_t kDecodePrims = 64;
 
 
@@ -1395,7 +1396,8 @@ std::uint64_t bytes_id(const std::uint8_t *p, std::size_t n) {
 }
 
 // A palette load (`rec` as load_clut builds it: from slot, to slot, cbp, cpsm, csm, csa, 8-bit, cbw, cou, cov), as the load program in gs.wgsl does it.
-void id_clut(const std::uint32_t *rec) {
+// Returns the number of what was loaded: the same colours when it is the same.
+std::uint64_t id_clut(const std::uint32_t *rec) {
     const std::uint32_t cpsm = rec[3], csm = rec[4], csa = rec[5], entries = rec[6] ? 256u : 16u;
     std::uint64_t h = 0xC1u;
     for (int k = 2; k < 10; ++k) h = mix64(h, rec[k]);
@@ -1416,6 +1418,7 @@ void id_clut(const std::uint32_t *rec) {
         for (std::uint32_t g = 0; g < 16; ++g) next[g] = mix64(h, g);
     else next[csa & 15u] = h;
     g_id.slot[rec[1] % kClutSlots] = next;
+    return h;
 }
 
 // The palette groups a set-up's texture reads (convert in gs.wgsl): 0 to 255 for 8-bit indices, the 16 entries at CSA for 4-bit ones.
@@ -1490,8 +1493,43 @@ struct Kept {
 std::vector<Kept> g_kept;
 std::vector<std::uint32_t> g_kept_free;
 std::unordered_multimap<std::uint64_t, std::uint32_t> g_kept_index;
-std::vector<std::uint32_t> g_space[kCachedOrder + 1];
 std::uint64_t g_dec_batch = 0;
+
+// Free space in blocks of 2^k words, each at a multiple of its size.
+struct Space {
+    std::vector<std::uint32_t> blocks[29];  // the free blocks of each size
+
+    void clear() {
+        for (auto &list : blocks) list.clear();
+    }
+
+    void give(std::uint32_t offset, std::uint32_t order) {
+        while (order + 1 < std::size(blocks)) {
+            std::vector<std::uint32_t> &list = blocks[order];
+            const auto buddy = std::find(list.begin(), list.end(), offset ^ (1u << order));
+            if (buddy == list.end()) break;
+            *buddy = list.back();
+            list.pop_back();
+            offset &= ~(1u << order);
+            ++order;
+        }
+        blocks[order].push_back(offset);
+    }
+
+    bool take(std::uint32_t order, std::uint32_t &offset) {
+        std::uint32_t k = order;
+        while (k < std::size(blocks) && blocks[k].empty()) ++k;
+        if (k >= std::size(blocks)) return false;
+        offset = blocks[k].back();
+        blocks[k].pop_back();
+        while (k > order) {  // split, keep the lower half
+            --k;
+            blocks[k].push_back(offset + (1u << k));
+        }
+        return true;
+    }
+};
+Space g_space;
 
 void key_of(const std::uint32_t *w, std::uint32_t *key) {
     static const int kWords[] = {12, 13, 14, 15, 16, 17, 20};
@@ -1505,32 +1543,6 @@ std::uint64_t kept_hash(const std::uint32_t *key, std::uint64_t pal, std::uint64
     return h;
 }
 
-void space_free(std::uint32_t offset, std::uint32_t order) {
-    while (order < kCachedOrder) {
-        std::vector<std::uint32_t> &list = g_space[order];
-        const auto buddy = std::find(list.begin(), list.end(), offset ^ (1u << order));
-        if (buddy == list.end()) break;
-        *buddy = list.back();
-        list.pop_back();
-        offset &= ~(1u << order);
-        ++order;
-    }
-    g_space[order].push_back(offset);
-}
-
-bool space_take(std::uint32_t order, std::uint32_t &offset) {
-    std::uint32_t k = order;
-    while (k <= kCachedOrder && g_space[k].empty()) ++k;
-    if (k > kCachedOrder) return false;
-    offset = g_space[k].back();
-    g_space[k].pop_back();
-    while (k > order) {  // split, keep the lower half
-        --k;
-        g_space[k].push_back(offset + (1u << k));
-    }
-    return true;
-}
-
 void kept_drop(std::uint32_t i) {
     Kept &e = g_kept[i];
     const auto [first, last] = g_kept_index.equal_range(kept_hash(e.key, e.pal, e.ident));
@@ -1539,7 +1551,7 @@ void kept_drop(std::uint32_t i) {
             g_kept_index.erase(it);
             break;
         }
-    space_free(e.offset, e.order);
+    g_space.give(e.offset, e.order);
     e.live = false;
     g_kept_free.push_back(i);
 }
@@ -1548,8 +1560,8 @@ void dec_reset() {
     g_kept.clear();
     g_kept_free.clear();
     g_kept_index.clear();
-    for (auto &list : g_space) list.clear();
-    g_space[kCachedOrder].push_back(0);
+    g_space.clear();
+    g_space.give(0, kCachedOrder);
     g_tex_memo.clear();
     if (g_id.slot.empty()) g_id.slot.assign(kClutSlots, {});
     everything_fresh();
@@ -1559,7 +1571,7 @@ void dec_reset() {
 // PS2_GPU_BENCH, whose replays use what was kept before the frame and must find it unchanged).
 bool kept_room(std::uint32_t order, std::uint32_t &offset) {
     for (;;) {
-        if (space_take(order, offset)) return true;
+        if (g_space.take(order, offset)) return true;
         if (g_bench.capturing) return false;
         std::uint32_t victim = ~0u;
         for (std::uint32_t i = 0; i < g_kept.size(); ++i) {
@@ -1592,6 +1604,15 @@ void dec_stat_frame() {
 // Live .png texture override system (1x & HD 2x/4x/8x, off by default; enabled via PS2_TEX_OVERRIDES=1, PS2_TEX_OVERRIDES=<path>, or PS2_TEX_OVERRIDE_DIR=<path>).
 // Maps 64-bit upload content_key -> .png on disk. File metadata (stat) is checked once when a texture is first uploaded to VRAM,
 // and optionally every 120 frames at frame end (poll_tex_overrides_frame) when PS2_TEX_HOT_RELOAD=1 is set, never while drawing (plan_decodes).
+// The files are read on other threads; until then the game's own texture is drawn.
+//
+// The pictures lie in the last part of the decoded buffer. All that changes there (new pictures, places that are used again, a larger buffer) is
+// done between two frames, after everything drawn so far was submitted (overrides_frame): no submit ever reads a place that changed under it.
+// When there is no room, in this order:
+// - what was not drawn for half a minute leaves,
+// - the buffer grows, up to what the graphics card allows in one binding, 1 GB at most (PS2_TEX_OVERRIDE_MB=<n>: at most n MB for the pictures),
+// - what was not drawn for two seconds leaves,
+// - the picture is halved until it fits; if none does, the game's own texture stays, and room is looked for again later, before the file is read.
 TexIndex g_tex_files;  // tex_pack.hpp
 auto &g_tex_index = g_tex_files.entries;
 std::unordered_map<std::uint64_t, std::uint64_t> g_ident_tex_key;
@@ -1613,8 +1634,130 @@ struct PendingVramCopy {
 std::vector<PendingVramCopy> g_pending_vram_copies;
 std::vector<std::uint8_t> g_pending_vram_bytes;
 std::vector<std::uint8_t> g_state_vram_1x;
-std::uint32_t g_override_used = 0;
-std::uint32_t g_override_capacity = 0;
+
+constexpr std::uint32_t kOverrideBase = kCachedWords + kDecodedWords;    // where their part of g_decoded begins
+constexpr std::uint64_t kOverrideSoon = 120, kOverrideLate = 1800;      // frames not drawn
+constexpr std::size_t kOverrideFrameBytes = std::size_t{16} << 20;      // sent to the graphics card between two frames, beyond the first picture
+constexpr std::uint32_t kOverrideJobs = 6;                              // files being read at a time (their pictures wait in memory)
+constexpr std::uint32_t kNoShift = 0xFFu;
+
+struct OverridePlace {
+    std::uint32_t offset = 0, order = 0, shift = 0;  // 2^order words; the picture is 2^shift times as wide and high as the game's
+    bool held = false;
+};
+struct Override {
+    TexIndexEntry *entry = nullptr;
+    enum class State : std::uint8_t { unread, wanted, asked, done, bad } state = State::unread;
+    std::uint32_t version = 0;            // of the file and of the memory: what was asked for an older one is not used
+    std::uint32_t file_shift = kNoShift;  // the file's size, known once it was read
+    OverridePlace shown, next;            // next: where the file being read goes
+    std::uint64_t used = 0, retry = 0;    // the frame it was last drawn in; not asked for again before frame `retry`
+};
+std::deque<Override> g_overrides;  // TexIndexEntry::cached_dec is the number in here
+std::deque<std::uint32_t> g_override_wanted;
+Space g_override_space;
+std::uint32_t g_override_capacity = 0, g_override_limit = 0;  // words
+std::uint32_t g_override_jobs = 0;
+std::uint64_t g_override_frame = 0;
+struct OverrideStat {
+    std::uint64_t files = 0, evicted = 0, smaller = 0, refused = 0;
+} g_override_count;
+
+// Half the size in both directions, each texel the middle of four.
+void halve_picture(std::vector<std::uint32_t> &words, std::uint32_t &w, std::uint32_t &h) {
+    std::vector<std::uint32_t> to(static_cast<std::size_t>(w / 2) * (h / 2));
+    std::uint32_t *out = to.data();
+    for (std::uint32_t y = 0; y + 1 < h; y += 2) {
+        const std::uint32_t *a = words.data() + static_cast<std::size_t>(y) * w, *b = a + w;
+        for (std::uint32_t x = 0; x + 1 < w; x += 2) {
+            std::uint32_t texel = 0;
+            for (int s = 0; s < 32; s += 8)
+                texel |= (((a[x] >> s & 255u) + (a[x + 1] >> s & 255u) + (b[x] >> s & 255u) + (b[x + 1] >> s & 255u) + 2u) / 4u) << s;
+            *out++ = texel;
+        }
+    }
+    words = std::move(to);
+    w /= 2;
+    h /= 2;
+}
+
+struct OverrideJob {
+    std::uint32_t number = 0, version = 0;
+    std::string path;
+    std::uint32_t base_w = 0, base_h = 0;       // the game's texture
+    std::uint32_t most = kNoShift;              // the picture is wanted at 2^most times its size at most
+    std::uint32_t file_w = 0, file_h = 0, file_shift = kNoShift;  // what the file has; kNoShift: not a picture that can be used
+    std::uint32_t w = 0, h = 0, shift = 0;      // what `words` has
+    std::vector<std::uint32_t> words;
+
+    void run() {
+        if (words.empty()) {
+            if (!decode_png_rgba_ps2(path, w, h, words)) return;
+            file_w = w, file_h = h;
+            for (std::uint32_t k = 0; k <= 3; ++k)
+                if (w == base_w << k && h == base_h << k) shift = file_shift = k;
+            if (file_shift == kNoShift) return;
+        }
+        for (; shift > most; --shift) halve_picture(words, w, h);
+    }
+};
+
+struct OverrideReader {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::deque<OverrideJob> todo, done;
+    std::vector<std::thread> threads;
+    bool stop = false;
+
+    void work() {
+        std::unique_lock<std::mutex> lock(mutex);
+        for (;;) {
+            wake.wait(lock, [this] { return stop || !todo.empty(); });
+            if (stop) return;
+            OverrideJob job = std::move(todo.front());
+            todo.pop_front();
+            lock.unlock();
+            job.run();
+            lock.lock();
+            done.push_back(std::move(job));
+        }
+    }
+
+    void ask(OverrideJob job) {
+        ++g_override_jobs;
+#ifdef __EMSCRIPTEN__
+        job.run();
+        done.push_back(std::move(job));
+#else
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            todo.push_back(std::move(job));
+            if (threads.empty())
+                for (int i = 0; i < 2; ++i) threads.emplace_back([this] { work(); });
+        }
+        wake.notify_one();
+#endif
+    }
+
+    bool answer(OverrideJob &job) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (done.empty()) return false;
+        job = std::move(done.front());
+        done.pop_front();
+        --g_override_jobs;
+        return true;
+    }
+
+    ~OverrideReader() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            stop = true;
+        }
+        wake.notify_all();
+        for (std::thread &t : threads) t.join();
+    }
+} g_override_reader;
+
 bool g_tex_overrides_enabled = false;
 bool g_tex_dump_enabled = false;
 std::string g_tex_dump_dir;
@@ -1878,7 +2021,6 @@ void init_tex_overrides() {
     g_pending_vram_copies.clear();
     g_pending_vram_bytes.clear();
     g_tracked_tex_keys.clear();
-    g_override_used = 0;
     g_tex_overrides_enabled = false;
     g_tex_dump_enabled = false;
     g_tex_dump_dir.clear();
@@ -2214,7 +2356,20 @@ void copy_upload_to_vram_1x(const Image &im, const std::uint8_t *bytes, std::siz
 
 void flush_pending_vram_copies() {
     if (g_pending_vram_copies.empty()) return;
-    for (const PendingVramCopy &c : g_pending_vram_copies) {
+    // A copy with a later one to exactly the same place leaves nothing behind: games send their textures again every frame.
+    static std::unordered_set<std::uint64_t> places;
+    static std::vector<bool> dead;
+    places.clear();
+    dead.assign(g_pending_vram_copies.size(), false);
+    for (std::size_t i = g_pending_vram_copies.size(); i-- > 0;) {
+        const PendingVramCopy &c = g_pending_vram_copies[i];
+        std::uint64_t place = 0x9CAE5ull;
+        for (std::uint32_t v : {c.dbp, c.dbw, c.dpsm, c.dsax, c.dsay, c.rrw, c.done, c.bpp, c.pixels, c.lead_bits}) place = mix64(place, v);
+        dead[i] = !places.insert(place).second;
+    }
+    for (std::size_t i = 0; i < g_pending_vram_copies.size(); ++i) {
+        if (dead[i]) continue;
+        const PendingVramCopy &c = g_pending_vram_copies[i];
         const std::uint8_t *src = c.from_cache
             ? (reinterpret_cast<const std::uint8_t *>(g_cache_copy.data()) + c.offset)
             : (g_pending_vram_bytes.data() + c.offset);
@@ -2361,7 +2516,13 @@ void dump_drawn_texture(const std::uint32_t *w, std::uint32_t base_w, std::uint3
     }
 }
 
+void override_give(OverridePlace &place) {
+    if (place.held) g_override_space.give(place.offset, place.order);
+    place = {};
+}
+
 // Called during plan_decodes: never calls stat(); reads only in-memory flags updated at upload time and every 120 frames at frame end.
+// It does not wait for a file either: the texture is asked for, and overrides_frame puts it in its place.
 std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w, std::uint32_t base_h) {
     if (!g_tex_overrides_enabled) return 0xFFFFFFFFu;
     const std::uint32_t tw = w[15] & 0xFFu, th = w[15] >> 8;
@@ -2380,37 +2541,26 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
         g_tex_files.check(e);
     }
     if (!e.modified || base_w != e.orig_w || base_h != e.orig_h) return 0xFFFFFFFFu;
-    if (!e.dirty && e.cached_dec != 0xFFFFFFFFu) return e.cached_dec;
-
-    std::uint32_t png_w = 0, png_h = 0;
-    std::vector<std::uint32_t> words;
-    if (!decode_png_rgba_ps2(e.active_path, png_w, png_h, words)) {
+    if (e.cached_dec == 0xFFFFFFFFu) {
+        e.cached_dec = static_cast<std::uint32_t>(g_overrides.size());
+        g_overrides.emplace_back().entry = &e;
+        e.dirty = true;
+    }
+    Override &o = g_overrides[e.cached_dec];
+    if (e.dirty) {  // the file is new or changed: until it is read, what is there stays
         e.dirty = false;
-        return 0xFFFFFFFFu;
+        ++o.version;
+        o.file_shift = kNoShift;
+        o.retry = 0;
+        override_give(o.next);
+        if (o.state != Override::State::wanted) o.state = Override::State::unread;
     }
-
-    std::uint32_t hd_shift = 0;
-    if (png_w == base_w * 2 && png_h == base_h * 2) hd_shift = 1;
-    else if (png_w == base_w * 4 && png_h == base_h * 4) hd_shift = 2;
-    else if (png_w == base_w * 8 && png_h == base_h * 8) hd_shift = 3;
-    else if (png_w != base_w || png_h != base_h) {
-        e.dirty = false;
-        return 0xFFFFFFFFu;
+    o.used = g_override_frame;
+    if (o.state == Override::State::unread && g_override_frame >= o.retry) {
+        o.state = Override::State::wanted;
+        g_override_wanted.push_back(e.cached_dec);
     }
-
-    const auto word_count = static_cast<std::uint32_t>(words.size());
-    if (word_count > g_override_capacity) return 0xFFFFFFFFu;
-    if (g_override_used + word_count > g_override_capacity) {
-        g_override_used = 0;
-        for (auto &kv : g_tex_index) kv.second.cached_dec = 0xFFFFFFFFu;
-    }
-    const std::uint32_t dec_offset = kCachedWords + kDecodedWords + g_override_used;
-    g_override_used += word_count;
-    wgpuQueueWriteBuffer(g_queue, g_decoded, static_cast<std::uint64_t>(dec_offset) * 4, words.data(), static_cast<std::uint64_t>(word_count) * 4);
-    e.cached_dec = dec_offset | (hd_shift << 28);
-    e.dirty = false;
-    std::fprintf(stderr, "[gpu] loaded live %ux .png texture override: %s (%ux%u)\n", 1u << hd_shift, e.active_path.c_str(), png_w, png_h);
-    return e.cached_dec;
+    return o.shown.held ? (kOverrideBase + o.shown.offset) | (o.shown.shift << 28) : 0xFFFFFFFFu;
 }
 
 struct Decode {
@@ -5332,6 +5482,192 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
 
 static bool compile_pipelines();
 
+WGPUBuffer make_decoded(std::uint32_t override_words) {
+    return make_buffer(static_cast<std::uint64_t>(kOverrideBase + override_words) * 4,
+                       WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc : 0));
+}
+
+void override_space_add(std::uint32_t from, std::uint32_t to) {
+    while (from < to) {
+        const std::uint32_t order = std::min<std::uint32_t>(static_cast<std::uint32_t>(std::bit_width(to - from)) - 1u, from ? static_cast<std::uint32_t>(std::countr_zero(from)) : 31u);
+        g_override_space.give(from, order);
+        from += 1u << order;
+    }
+}
+
+// A larger decoded buffer with what is in the one of now. Between two frames only.
+bool override_grow() {
+    if (g_override_capacity >= g_override_limit) return false;
+    const std::uint32_t words = static_cast<std::uint32_t>(std::min<std::uint64_t>(std::uint64_t{g_override_capacity} * 2, g_override_limit));
+    struct Answer {
+        bool done = false, failed = false;
+    } answer;
+    wgpuDevicePushErrorScope(g_device, WGPUErrorFilter_OutOfMemory);
+    WGPUBuffer larger = make_decoded(words);
+    WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+    cb.mode = WGPUCallbackMode_AllowSpontaneous;
+    cb.callback = [](WGPUPopErrorScopeStatus, WGPUErrorType type, WGPUStringView, void *out, void *) {
+        static_cast<Answer *>(out)->failed = type != WGPUErrorType_NoError;
+        static_cast<Answer *>(out)->done = true;
+    };
+    cb.userdata1 = &answer;
+    wgpuDevicePopErrorScope(g_device, cb);
+    wait_until(answer.done);
+    if (!larger || answer.failed) {
+        if (larger) wgpuBufferRelease(larger);
+        std::fprintf(stderr, "[gpu] no memory for more than %u MB of texture overrides\n", g_override_capacity >> 18);
+        g_override_limit = g_override_capacity;
+        return false;
+    }
+    post::drain();
+    WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g_device, nullptr);
+    wgpuCommandEncoderCopyBufferToBuffer(enc, g_decoded, 0, larger, 0, static_cast<std::uint64_t>(kOverrideBase + g_override_capacity) * 4);
+    WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+    wgpuQueueSubmit(g_queue, 1, &cmd);
+    wgpuCommandBufferRelease(cmd);
+    wgpuCommandEncoderRelease(enc);
+    wgpuBufferRelease(g_decoded);
+    g_decoded = larger;
+    if (g_group) rebuild_group();
+    override_space_add(g_override_capacity, words);
+    g_override_capacity = words;
+    return true;
+}
+
+// The picture drawn the longest ago leaves, if that is more than `age` frames.
+bool override_evict(std::uint64_t age) {
+    Override *oldest = nullptr;
+    for (Override &o : g_overrides)
+        if (o.shown.held && o.used + age < g_override_frame && (!oldest || o.used < oldest->used)) oldest = &o;
+    if (!oldest) return false;
+    override_give(oldest->shown);
+    if (oldest->state == Override::State::done) oldest->state = Override::State::unread;
+    ++g_override_count.evicted;
+    return true;
+}
+
+// A place for the picture, as large as there is room for, down to 2^least times the game's size.
+bool override_place(Override &o, std::uint32_t least, std::uint64_t age) {
+    const std::uint32_t game = static_cast<std::uint32_t>(std::countr_zero(o.entry->orig_w) + std::countr_zero(o.entry->orig_h));
+    for (std::uint32_t shift = o.file_shift;; --shift) {
+        const std::uint32_t order = game + 2 * shift;
+        do {
+            if (g_override_space.take(order, o.next.offset)) {
+                o.next.order = order;
+                o.next.shift = shift;
+                o.next.held = true;
+                return true;
+            }
+        } while ((1u << order) <= g_override_limit && (override_evict(kOverrideLate) || override_grow() || override_evict(age)));
+        if (shift <= least) return false;
+    }
+}
+
+void override_no_room(Override &o) {
+    o.state = Override::State::unread;
+    o.retry = g_override_frame + kOverrideSoon;
+    ++g_override_count.refused;
+}
+
+// Between two frames, everything drawn is submitted: pictures that were read go to the graphics card, files wanted since are asked for.
+void overrides_frame() {
+    if (!g_tex_overrides_enabled || g_bench.capturing) return;  // (a captured frame is drawn again later and has to find the same textures)
+    using State = Override::State;
+    ++g_override_frame;
+    OverrideJob job;
+    for (std::size_t sent = 0; sent < kOverrideFrameBytes && g_override_reader.answer(job);) {
+        Override &o = g_overrides[job.number];
+        if (o.version != job.version || o.state != State::asked) continue;
+        if (job.file_shift == kNoShift) {
+            if (job.file_w) std::fprintf(stderr, "[gpu] texture override not used: %s (%ux%u is not 1, 2, 4 or 8 times %ux%u)\n", job.path.c_str(), job.file_w, job.file_h, job.base_w, job.base_h);
+            else std::fprintf(stderr, "[gpu] texture override not used: %s (not a PNG with 8 bits a colour)\n", job.path.c_str());
+            o.state = State::bad;
+            override_give(o.shown);
+            override_give(o.next);
+            continue;
+        }
+        o.file_shift = job.file_shift;
+        if (!o.next.held && !override_place(o, 0, kOverrideSoon)) {
+            override_no_room(o);
+            continue;
+        }
+        if (job.shift != o.next.shift) {
+            if (job.shift < o.next.shift) {  // the place was made for a file that was larger (not possible unless the file changed meanwhile)
+                override_give(o.next);
+                override_no_room(o);
+                continue;
+            }
+            job.most = o.next.shift;
+            g_override_reader.ask(std::move(job));
+            continue;
+        }
+        const std::size_t bytes = job.words.size() * 4;
+        post::drain();  // what was drawn before this may still be on its way to the queue
+        wt::write(g_queue, g_decoded, static_cast<std::uint64_t>(kOverrideBase + o.next.offset) * 4, job.words.data(), bytes);
+        sent += bytes;
+        override_give(o.shown);
+        o.shown = o.next;
+        o.next = {};
+        o.state = State::done;
+        std::fprintf(stderr, "[gpu] loaded live %ux .png texture override: %s (%ux%u)", 1u << job.file_shift, job.path.c_str(), job.file_w, job.file_h);
+        if (job.shift != job.file_shift) {
+            ++g_override_count.smaller;
+            std::fprintf(stderr, ", drawn as %ux%u: the %u MB for textures are full", job.w, job.h, g_override_capacity >> 18);
+        }
+        std::fprintf(stderr, "\n");
+    }
+
+    // now and then, one of those that had to be made smaller, if there is room for it now
+    if (g_override_frame % kOverrideSoon == 0)
+        for (std::uint32_t i = 0; i < g_overrides.size(); ++i) {
+            Override &o = g_overrides[i];
+            if (o.state != State::done || o.shown.shift >= o.file_shift || o.used + kOverrideSoon < g_override_frame) continue;
+            if (!override_place(o, o.shown.shift + 1, kOverrideLate)) continue;
+            o.state = State::wanted;
+            g_override_wanted.push_back(i);
+            break;
+        }
+
+    while (g_override_jobs < kOverrideJobs && !g_override_wanted.empty()) {
+        const std::uint32_t i = g_override_wanted.front();
+        g_override_wanted.pop_front();
+        Override &o = g_overrides[i];
+        if (o.state != State::wanted) continue;
+        if (o.used + kOverrideSoon < g_override_frame) {  // no longer drawn
+            override_give(o.next);
+            o.state = o.shown.held && o.file_shift != kNoShift ? State::done : State::unread;
+            continue;
+        }
+        if (o.file_shift != kNoShift && !o.next.held && !override_place(o, 0, kOverrideSoon)) {
+            override_no_room(o);
+            continue;
+        }
+        o.state = State::asked;
+        OverrideJob ask;
+        ask.number = i;
+        ask.version = o.version;
+        ask.path = o.entry->active_path;
+        ask.base_w = o.entry->orig_w;
+        ask.base_h = o.entry->orig_h;
+        if (o.next.held) ask.most = o.next.shift;
+        ++g_override_count.files;
+        g_override_reader.ask(std::move(ask));
+    }
+}
+
+// The memory is new and empty.
+void overrides_reset() {
+    g_override_space.clear();
+    override_space_add(0, g_override_capacity);
+    g_override_wanted.clear();
+    for (Override &o : g_overrides) {
+        ++o.version;
+        o.shown = o.next = {};
+        o.retry = 0;
+        if (o.state != Override::State::bad) o.state = Override::State::unread;
+    }
+}
+
 // The graphics chip's memory at the scale of now: at the start, and again after another renderer drew for a while (resume).
 static void make_memory() {
     g_copy_words = (1u << 20) * g_scale * g_scale;
@@ -5343,23 +5679,24 @@ static void make_memory() {
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 4ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-    constexpr std::uint64_t base_decoded_words = kCachedWords + kDecodedWords;
-    g_override_capacity = 0;
+    g_override_capacity = g_override_limit = 0;
     if (g_tex_overrides_enabled) {
         // The entire decoded buffer shares one storage binding with the replacement textures.
         WGPULimits device_limits = WGPU_LIMITS_INIT;
         if (wgpuDeviceGetLimits(g_device, &device_limits) == WGPUStatus_Success) {
-            const auto max_words = std::min(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize) / sizeof(std::uint32_t);
-            if (max_words > base_decoded_words)
-                g_override_capacity = static_cast<std::uint32_t>(std::min<std::uint64_t>(max_words - base_decoded_words, kMaxDecodedOverrideWords));
+            const auto max_words = std::min<std::uint64_t>(std::min(device_limits.maxStorageBufferBindingSize, device_limits.maxBufferSize) / sizeof(std::uint32_t), kDecodedAddress);
+            if (max_words > kOverrideBase) g_override_limit = static_cast<std::uint32_t>(max_words - kOverrideBase);
         }
-        if (g_override_capacity == 0) {
+        if (g_override_limit == 0) {
             g_tex_overrides_enabled = false;
             std::fprintf(stderr, "[gpu] no storage buffer space for texture overrides on this device\n");
+        } else if (const long megabytes = std::atol(os::env("PS2_TEX_OVERRIDE_MB").c_str()); megabytes > 0) {
+            g_override_limit = static_cast<std::uint32_t>(std::min<std::uint64_t>(g_override_limit, static_cast<std::uint64_t>(megabytes) << 18));
         }
+        g_override_capacity = std::min(g_override_limit, kOverrideStartWords);
     }
-    const std::uint64_t decoded_words = base_decoded_words + g_override_capacity;
-    g_decoded = make_buffer(decoded_words * 4, WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst : 0));  // the kept textures, then this submit's pictures (plus override space only when texture overrides are on)
+    g_decoded = make_decoded(g_override_capacity);  // the kept textures, then this submit's pictures (plus override space only when texture overrides are on)
+    overrides_reset();
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 }
 
@@ -6545,32 +6882,41 @@ void load_clut(std::uint64_t tex0, std::uint64_t texclut) {
     op.range = csm ? region(cbp, cbw, cpsm, static_cast<int>(cou * 16), static_cast<int>(cov), static_cast<int>(cou * 16 + 255), static_cast<int>(cov))
                    : region(cbp, 1, cpsm, 0, 0, 15, 15);
     queue_pre(op);
+    const std::uint64_t clut_id = g_dec_on ? id_clut(op.rec) : 0;
     if ((g_tex_dump_enabled || g_tex_overrides_enabled) && !g_swizzle.empty() && g_state_vram_1x.size() >= kMemorySize) {
-        flush_pending_vram_copies_overlapping(op.range.lo, op.range.hi);
         if (g_dump_clut.size() < kClutSlots) g_dump_clut.assign(kClutSlots, {});
         g_dump_clut[next] = g_dump_clut[g_clut_slot];
-        std::uint32_t f[5];
-        fmt_words(cpsm, cbp, csm ? cbw : 1u, f);
         const bool eight = rec[6] != 0;
         const std::uint32_t csa = rec[5], start = csm ? (csa * 16u) & 511u : eight ? 0u : (csa & 15u) * 16u;
         const std::uint32_t count = eight ? 256u : 16u;
-        for (std::uint32_t k = 0; k < count; ++k) {
-            std::uint32_t x = 0, y = 0;
-            if (csm) {
-                x = cou * 16u + k;
-                y = cov;
-            } else if (eight) {
-                const std::uint32_t j = (k & ~0x18u) | ((k & 0x08u) << 1u) | ((k & 0x10u) >> 1u);
-                x = j & 15u;
-                y = j >> 4u;
-            } else {
-                x = k & 7u;
-                y = k >> 3u;
+        // The colours of a load that was seen before are known by its number: games load the same palettes again every frame.
+        static std::unordered_map<std::uint64_t, std::array<std::uint32_t, 256>> seen;
+        static std::array<std::uint32_t, 256> unnumbered;
+        if (seen.size() >= 4096) seen.clear();
+        const auto [it, fresh] = clut_id ? seen.try_emplace(clut_id) : std::pair(seen.end(), true);
+        std::array<std::uint32_t, 256> &colours = clut_id ? it->second : unnumbered;
+        if (fresh) {
+            flush_pending_vram_copies_overlapping(op.range.lo, op.range.hi);
+            std::uint32_t f[5];
+            fmt_words(cpsm, cbp, csm ? cbw : 1u, f);
+            for (std::uint32_t k = 0; k < count; ++k) {
+                std::uint32_t x = 0, y = 0;
+                if (csm) {
+                    x = cou * 16u + k;
+                    y = cov;
+                } else if (eight) {
+                    const std::uint32_t j = (k & ~0x18u) | ((k & 0x08u) << 1u) | ((k & 0x10u) >> 1u);
+                    x = j & 15u;
+                    y = j >> 4u;
+                } else {
+                    x = k & 7u;
+                    y = k >> 3u;
+                }
+                colours[k] = read_pixel_1x(f, x, y);
             }
-            g_dump_clut[next][(start + k) & 511u] = read_pixel_1x(f, x, y);
         }
+        for (std::uint32_t k = 0; k < count; ++k) g_dump_clut[next][(start + k) & 511u] = colours[k];
     }
-    if (g_dec_on) id_clut(op.rec);
     if (g_live) hw::pal_clut(g_clut_slot, next, cbp, cpsm, csm, static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu, psm == PSMT8 || psm == PSMT8H);  // after queue_pre (a pending batch that overwrites the palette was flushed by it)
     if (hwcache::g_on) hwcache::clut_load(g_clut_slot, next, cbp, cpsm, csm, static_cast<std::uint32_t>(tex0 >> 56) & 0x1Fu, (psm == PSMT8 || psm == PSMT8H) ? 1u : 0u, cbw, cou, cov);
     g_clut_slot = next;
@@ -6587,6 +6933,7 @@ void flush() {
     if (stat::g_on) stat::frame_end();
     dec_stat_frame();
     poll_tex_overrides_frame();
+    overrides_frame();
     if (hwcache::g_on && hwcache::counting()) {
         if (hwcache::verify_on()) {
             static std::vector<std::uint8_t> memory(kMemorySize);
@@ -6889,6 +7236,14 @@ void stats() {
     stat::report();
     hwcache::report();
     std::fprintf(stderr, "[gpu] %llu uploads left out (the bytes already there; PS2_UPLOAD_SKIP=0 keeps them)\n", static_cast<unsigned long long>(g_uploads_skipped));
+    if (!g_overrides.empty()) {
+        std::uint64_t held = 0, words = 0;
+        for (const Override &o : g_overrides)
+            if (o.shown.held) ++held, words += 1ull << o.shown.order;
+        std::fprintf(stderr, "[gpu] texture overrides: %zu drawn, %llu files read; %llu there now (%llu of %u MB), %llu left for others, %llu made smaller, %llu times no room\n", g_overrides.size(),
+                     static_cast<unsigned long long>(g_override_count.files), static_cast<unsigned long long>(held), static_cast<unsigned long long>(words >> 18), g_override_capacity >> 18,
+                     static_cast<unsigned long long>(g_override_count.evicted), static_cast<unsigned long long>(g_override_count.smaller), static_cast<unsigned long long>(g_override_count.refused));
+    }
     std::fprintf(stderr, "[gpu] %llu submits, dispatches:", static_cast<unsigned long long>(g_submits));
     for (int i = 0; i < kPipelines; ++i) std::fprintf(stderr, " %s %llu", kEntryPoints[i], static_cast<unsigned long long>(g_dispatches[i]));
     std::fprintf(stderr, "\n");

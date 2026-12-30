@@ -520,5 +520,5 @@ PS2_TEX_DUMP=tex_dump ./ps2run game.elf --window
 PS2_TEX_OVERRIDES=tex_dump ./ps2run game.elf --window
 ```
 
-Set `PS2_TEX_OVERRIDES=<folder>` (or `PS2_TEX_OVERRIDE_DIR=<folder>`) to load modified `.png` files from that folder at 1x, 2x, 4x, or 8x resolution. Only files whose size or modification time differs from the `textures_index.tsv` baseline are loaded; set `PS2_TEX_HOT_RELOAD=1` to poll tracked files every 120 frames while the game runs. Screen copies and dynamic text pages are runtime snapshots that should not be edited.
+Set `PS2_TEX_OVERRIDES=<folder>` (or `PS2_TEX_OVERRIDE_DIR=<folder>`) to load modified `.png` files from that folder at 1x, 2x, 4x, or 8x resolution. Only files whose size or modification time differs from the `textures_index.tsv` baseline are loaded; set `PS2_TEX_HOT_RELOAD=1` to poll tracked files every 120 frames while the game runs. Files are read on other threads; the game's own texture is drawn until then. The space for them on the graphics card grows with what the scene draws, up to 976 MB or the card's limit for one buffer (`PS2_TEX_OVERRIDE_MB=<n>`: at most n MB); textures with no room are drawn at half the size or less, or stay the game's own. Screen copies and dynamic text pages are runtime snapshots that should not be edited.
 
