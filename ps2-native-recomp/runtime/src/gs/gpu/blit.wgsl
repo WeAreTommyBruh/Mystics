@@ -15,7 +15,7 @@ struct Blit {
     depth: u32,    // where the game's depth buffer under this picture is in `pixels` (0xFFFFFFFF: none)
     effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting, bit 3 temporal AA
     zpsm: u32,     // the depth buffer's format (0x30 32-bit, 0x31 24-bit, 0x32 and 0x3A 16-bit)
-    pad: u32,
+    halved: u32,   // 1: the game drew half the lines and the picture holds each one twice (rows 2n and 2n + 1)
 }
 
 @group(0) @binding(0) var<storage, read> pixels: array<u32>;
@@ -73,7 +73,16 @@ fn texel(base: u32, x: i32, y: i32) -> vec4<f32> {
     return unpack4x8unorm(pixels[base + cy * blit.width + cx]);
 }
 
-fn scene_texel(x: i32, y: i32) -> vec3<f32> {
+// How many rows of the picture hold one line the game drew, for the FSR pass. The display step copies line n to rows 2n and 2n + 1 from
+// the picture's first row on, whichever line of memory it starts at, so the pairs always begin at row 0. Two fields blended have more
+// lines than one of them: those are read row by row.
+fn line_rows() -> i32 {
+    return select(1, 2, blit.halved != 0u && blit.blend == 0u);
+}
+
+// one pixel of the picture, y in the game's own lines (rows: line_rows()), its position clamped to the picture
+fn scene_texel(x: i32, line: i32, rows: i32) -> vec3<f32> {
+    let y = clamp(line, 0, (i32(blit.height) - 1) / rows) * rows;
     var c = texel(blit.current, x, y).rgb;
     if (blit.blend != 0u) { c = (c + texel(blit.previous, x, y).rgb) * 0.5; }
     return c;
@@ -365,25 +374,28 @@ fn easu_tap(acc: ptr<function, vec4<f32>>, off: vec2<f32>, dir: vec2<f32>, len2:
     *acc = *acc + vec4<f32>(c * w, w);
 }
 
+// The picture is read by the lines the game drew: with every line there twice, the edge analysis saw flat pairs with a step between them,
+// and slanted edges and soft ground got fine horizontal streaks.
 fn easu(uv: vec2<f32>) -> vec3<f32> {
-    let size = vec2<f32>(f32(blit.width), f32(blit.height));
+    let rows = line_rows();
+    let size = vec2<f32>(f32(blit.width), f32(blit.height) / f32(rows));
     let p = uv * size - 0.5;
     let fp = floor(p);
     let pp = p - fp;
     let x = i32(fp.x);
     let y = i32(fp.y);
-    let b = scene_texel(x, y - 1);
-    let c = scene_texel(x + 1, y - 1);
-    let e = scene_texel(x - 1, y);
-    let f = scene_texel(x, y);
-    let g = scene_texel(x + 1, y);
-    let h = scene_texel(x + 2, y);
-    let i = scene_texel(x - 1, y + 1);
-    let j = scene_texel(x, y + 1);
-    let k = scene_texel(x + 1, y + 1);
-    let l = scene_texel(x + 2, y + 1);
-    let n = scene_texel(x, y + 2);
-    let o = scene_texel(x + 1, y + 2);
+    let b = scene_texel(x, y - 1, rows);
+    let c = scene_texel(x + 1, y - 1, rows);
+    let e = scene_texel(x - 1, y, rows);
+    let f = scene_texel(x, y, rows);
+    let g = scene_texel(x + 1, y, rows);
+    let h = scene_texel(x + 2, y, rows);
+    let i = scene_texel(x - 1, y + 1, rows);
+    let j = scene_texel(x, y + 1, rows);
+    let k = scene_texel(x + 1, y + 1, rows);
+    let l = scene_texel(x + 2, y + 1, rows);
+    let n = scene_texel(x, y + 2, rows);
+    let o = scene_texel(x + 1, y + 2, rows);
     let bl = fsr_luma(b); let cl = fsr_luma(c); let el = fsr_luma(e); let fl = fsr_luma(f); let gl = fsr_luma(g); let hl = fsr_luma(h);
     let il = fsr_luma(i); let jl = fsr_luma(j); let kl = fsr_luma(k); let ll = fsr_luma(l); let nl = fsr_luma(n); let ol = fsr_luma(o);
     var dir = vec2<f32>(0.0);
