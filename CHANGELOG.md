@@ -27,6 +27,8 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 ### Fixed
 - The Phorchoon slot machine was out of shape in widescreen, with the coin count outside its box. It is now shown in 4:3, and widescreen
   comes back when you leave it.
+- With Anti-blur on (the default), FSR left fine horizontal streaks and small steps on slanted edges and soft ground. It now enlarges the
+  lines the game drew, not the picture that shows each of them twice.
 
 ### Not tested yet
 - The third person camera indoors, while talking and in menus.

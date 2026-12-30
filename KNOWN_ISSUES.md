@@ -39,8 +39,6 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 - Integer upscaling only (see B1).
 
 ## Standalone / settings limitations
-- In the usual renderer FSR enlarges the picture with its lines shown twice, which leaves fine horizontal streaks on slanted edges; the Fast
-  renderer enlarges from the lines the game drew.
 - FSR lowers the internal scale to leave room for upscaling and pauses SSAA while enabled. If the window is resized below the source dimensions, the renderer can fall back to downsampling. FXAA can run in either case.
 - Resolution in Borderless (or Fullscreen on a bigger screen) draws the picture at that size and stretches it to the window, so 720p
   on a 1080p screen looks softer, as a game's render resolution does. The game itself is still rendered at the scale shown in the

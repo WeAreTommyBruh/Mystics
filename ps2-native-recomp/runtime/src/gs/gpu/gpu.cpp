@@ -7978,7 +7978,7 @@ bool present(const DisplaySource &src) {
     float vw = 0.0f, vh = 0.0f;
     drawn_size(vw, vh);
     const std::uint32_t blit[12] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
-                                    depth, effects, zpsm, 0u};
+                                    depth, effects, zpsm, src.halved ? 1u : 0u};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;
