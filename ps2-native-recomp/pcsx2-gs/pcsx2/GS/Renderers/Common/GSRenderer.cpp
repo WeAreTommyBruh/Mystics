@@ -288,6 +288,10 @@ float GSRenderer::GetModXYOffset()
 	return 0.0f;
 }
 
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp: 16:9 is the shape the player chose (shim.cpp): 21:9 or the window's own too
+extern float g_ps2_wide_shape;
+#endif
+
 static float GetCurrentAspectRatioFloat(bool is_progressive)
 {
 	switch (GSConfig.AspectRatio)
@@ -305,7 +309,11 @@ static float GetCurrentAspectRatioFloat(bool is_progressive)
 		case AspectRatioType::R4_3:
 			return 4.0f / 3.0f;
 		case AspectRatioType::R16_9:
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp
+			return g_ps2_wide_shape;
+#else
 			return 16.0f / 9.0f;
+#endif
 		case AspectRatioType::R10_7:
 			return 10.0f / 7.0f;
 	}
@@ -334,7 +342,11 @@ static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const
 	}
 	else if (EmuConfig.CurrentAspectRatio == AspectRatioType::R16_9)
 	{
+#ifdef PCSX2_GS_LIBRARY // ps2-native-recomp
+		targetAr = g_ps2_wide_shape;
+#else
 		targetAr = 16.0f / 9.0f;
+#endif
 	}
 	else if (EmuConfig.CurrentAspectRatio == AspectRatioType::R10_7)
 	{

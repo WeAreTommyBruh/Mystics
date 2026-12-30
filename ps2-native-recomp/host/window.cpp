@@ -2233,7 +2233,7 @@ void menu_paint(bool show_again = true) {
             g_menu_picture.width = 0;  // nothing to show after all
             g_overlay_on = false;
 #ifdef PS2_GPU
-            if (g_gpu_present) ps2::gs::gpu::set_overlay(nullptr, 0, 0, 0, 0);
+            if (g_gpu_present) show_panel(nullptr);
 #endif
             return;
         }
@@ -2972,7 +2972,7 @@ std::vector<gamemenu::Row> game_rows(gamemenu::Page page) {
         break;
     }
     case P::performance: {
-        choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; no Mystics effects or 16:9 menus." : "How the pictures are drawn. Next start.");
+        choice("Renderer", Command::renderer, v.renderer, s.renderer == pcsettings::kRendererFast ? "The quickest; no Mystics effects yet." : "How the pictures are drawn. Next start.");
         const bool smooth_ok = g_gpu_present && s.vsync && !ps2::gs::backend_on();
         toggle("Smooth motion", Command::smooth_motion, s.smooth_motion,
                ps2::gs::backend_on() ? "Not with the Fast renderer." : !g_gpu_present ? "Needs the GPU renderer." : !s.vsync ? "Needs VSync (Display)." : "In-between pictures on 120 Hz screens.",

@@ -380,11 +380,67 @@ void shapes() {
 
 }  // namespace
 
+// "wide": the 16:9 UI on the way to the renderer (gs.cpp, feed): flat shapes 3/4 as wide around the middle, the 3D as it is, and the
+// renderer's registers and strips the game's again after a changed shape.
+void wide() {
+    g_options.widescreen = true;
+    gs::write_privileged(0x12000000, 1 | 1 << 2 | 0xFF << 8);
+    gs::write_privileged(0x12000070, 10 << 9);  // the shown buffer is the one drawn into
+    const auto xyz = [](std::uint64_t x, std::uint64_t y, std::uint64_t z) { return x * 16 | y * 16 << 16 | z << 32; };
+    constexpr std::uint32_t kWhite = 0xFFFFFF;
+    const auto clear = [&] { send(3, sprite(0, 0, 640, 448, 0x80000000)); };
+    clear();
+    send(3, sprite(200, 100, 440, 200, 0x80FFFFFF));  // to 230..410
+    expect("a flat box, left of its new place", pixel(225, 150), 0);
+    expect("a flat box, its new left side", pixel(232, 150), kWhite);
+    expect("a flat box, its new right side", pixel(407, 150), kWhite);
+    expect("a flat box, right of its new place", pixel(415, 150), 0);
+    send(3, sprite(0, 0, 640, 448, 0x80FFFFFF));  // a fade over the whole picture; the scissor is the game's again
+    expect("a full-screen box, left", pixel(1, 150), kWhite);
+    expect("a full-screen box, right", pixel(638, 150), kWhite);
+    for (const bool reglist : {false, true}) {
+        clear();
+        const std::string name = reglist ? "REGLIST: " : "A+D: ";
+        const auto drawn = [&](const std::vector<std::pair<std::uint32_t, std::uint64_t>> &writes) {
+            if (!reglist) {
+                Data p;
+                for (const auto &[reg, value] : writes) ad(p, reg, value);
+                return packet(p);
+            }
+            std::uint64_t regs = 0;
+            Data q{{{0, 0}}};
+            for (std::size_t i = 0; i < writes.size(); ++i) {
+                regs |= static_cast<std::uint64_t>(writes[i].first) << (4 * i);
+                if (i % 2 == 0) q.push_back({{writes[i].second, 0}});
+                else q.back().d[1] = writes[i].second;
+            }
+            q[0] = {{1 | 1ull << 15 | 1ull << 58 | static_cast<std::uint64_t>(writes.size() & 15) << 60, regs}};
+            return q;
+        };
+        // a strip: its first triangle flat (changed), the second, in the next packet, not (as the game has it, with two of the first's corners)
+        send(2, drawn({{0x00, 4}, {0x01, 0x80FFFFFF}, {0x05, xyz(100, 100, 5)}, {0x05, xyz(100, 200, 5)}, {0x05, xyz(540, 100, 5)}}));
+        send(3, drawn({{0x05, xyz(540, 300, 9)}}));
+        expect((name + "a flat triangle, left of its new place").c_str(), pixel(110, 105), 0);
+        expect((name + "a flat triangle, its new left side").c_str(), pixel(160, 105), kWhite);
+        expect((name + "the strip's next triangle, as it was").c_str(), pixel(530, 200), kWhite);
+        // 3D, then flat, then 3D in one packet
+        clear();
+        send(2, drawn({{0x00, 3}, {0x01, 0x80FFFFFF}, {0x05, xyz(20, 20, 1)}, {0x05, xyz(60, 20, 2)}, {0x05, xyz(20, 60, 3)}, {0x05, xyz(120, 20, 4)},
+                       {0x05, xyz(160, 20, 4)}, {0x05, xyz(120, 60, 4)}, {0x05, xyz(20, 320, 1)}, {0x05, xyz(60, 320, 2)}, {0x05, xyz(20, 360, 3)}}));
+        expect((name + "3D before a flat shape").c_str(), pixel(25, 25), kWhite);
+        expect((name + "the flat shape's old place").c_str(), pixel(125, 25), 0);
+        expect((name + "the flat shape's new place").c_str(), pixel(175, 25), kWhite);
+        expect((name + "3D after a flat shape").c_str(), pixel(25, 325), kWhite);
+    }
+    g_options.widescreen = false;
+}
+
 int main(int argc, char **argv) {
     const std::string api = argc > 1 ? argv[1] : "auto";
     const bool threads = argc > 2 && std::string(argv[2]) == "threads";
     os::set_env("PS2_GS", "pcsx2");
     os::set_env("PS2_GS_API", api);
+    if (argc > 2 && std::string(argv[2]) == "wide") os::set_env("PS2_WIDE_UI", "1");
     gs::offer(gs::pcsx2::backend());
     gs::init();
     std::atomic<bool> stop{false};
@@ -400,6 +456,7 @@ int main(int argc, char **argv) {
     }
     gs::reset();
     if (argc > 2 && std::string(argv[2]) == "shapes") shapes();
+    else if (argc > 2 && std::string(argv[2]) == "wide") wide();
     else run(threads);
     if (threads) {
         stop.store(true);

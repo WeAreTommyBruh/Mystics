@@ -92,6 +92,10 @@ struct Backend {
     BackendStats (*stats)();
     double (*busy_ms)();  // the chip's time since the start, with a window or BackendOptions::stats; else 0
     void (*close)();
+    // `count` register writes, a value and a register number each, in the order given; ad[0] and [1] are free for a tag, the writes follow.
+    // They leave the packets of the three paths where they are (gs.cpp, feed). 16-byte aligned.
+    void (*registers)(std::uint64_t *ad, std::uint32_t count);
+    void (*read_memory)(std::uint8_t *memory);  // the 4 MB as the uploads left them, without what was drawn since
 };
 
 void offer(const Backend &backend);  // host/main.cpp: one is linked into this program; PS2_GS=<its name> takes it
@@ -110,6 +114,22 @@ bool use_backend(bool other, std::string &why);
 inline const Backend *backend() {
     const Backend *b = g_backend.load(std::memory_order_relaxed);
     return !b || g_backend_open ? b : open_backend();
+}
+
+// The GIF data on their way to a backend, for a game whose picture is changed shape by shape (the 16:9 UI, the extra title and options rows,
+// the Switch Party button; gs.cpp). gif.cpp's walk calls these; on() false: the data go to Backend::transfer as they are.
+namespace feed {
+bool on();
+void message(int path, const std::uint8_t *data, bool in_tag);
+void tag(std::uint32_t at);  // the quadword `at` is a tag
+void at(std::uint32_t quadword);
+void second_half(std::uint32_t reg, std::uint64_t value);
+std::uint32_t skip(const std::uint8_t *data, std::uint32_t loops, std::uint64_t regs, std::uint32_t nreg);
+void packed(std::uint32_t reg, const std::uint8_t *data);
+void write(std::uint32_t reg, std::uint64_t value);
+void message_end(std::uint32_t qwc);
+void settle();
+void forget();
 }
 
 }

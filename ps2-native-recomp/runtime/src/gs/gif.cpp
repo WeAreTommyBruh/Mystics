@@ -420,6 +420,73 @@ void render_reset() {
 // Another renderer reads the packets itself (gs/backend.hpp). After a loaded state it first gets the packets that were under way.
 bool g_paths_loaded = false;
 
+// The walk for gs::feed: the registers followed, the data sent on in pieces as large as they can be.
+static void feed_walk(Path &p, int path, const std::uint8_t *data, std::uint32_t qwc) {
+    namespace feed = gs::feed;
+    feed::message(path, data, p.active);
+    for (std::uint32_t i = 0; i < qwc;) {
+        const std::uint8_t *at = data + static_cast<std::size_t>(i) * 16;
+        if (!p.active) {
+            std::uint64_t tag[2];
+            std::memcpy(tag, at, 16);
+            p.nloop = static_cast<std::uint32_t>(tag[0]) & 0x7FFFu;
+            p.eop = (tag[0] >> 15) & 1u;
+            p.flg = static_cast<std::uint32_t>(tag[0] >> 58) & 3u;
+            p.nreg = static_cast<std::uint32_t>(tag[0] >> 60) & 0xFu;
+            if (!p.nreg) p.nreg = 16;
+            p.regs = tag[1];
+            p.loop = p.reg = 0;
+            p.active = p.nloop != 0;
+            feed::tag(i++);
+            if (p.active && ((tag[0] >> 46) & 1u) && p.flg == 0) feed::write(0x00, (tag[0] >> 47) & 0x7FFu);
+            p.address_data = false;
+            for (std::uint32_t r = 0; r < p.nreg; ++r) {
+                const std::uint32_t d = static_cast<std::uint32_t>(p.regs >> (r * 4)) & 0xFu;
+                p.address_data = p.address_data || !((1u << d) & 0xB43Eu);  // not only a vertex's registers
+            }
+            continue;
+        }
+        if (p.flg >= 2) {
+            const std::uint32_t run = std::min(qwc - i, p.nloop - p.loop);
+            p.loop += run, i += run;
+            if (p.loop >= p.nloop) p.active = false;
+            continue;
+        }
+        feed::at(i);
+        const auto step = [&] {
+            if (++p.reg < p.nreg) return;
+            p.reg = 0;
+            if (++p.loop >= p.nloop) p.active = false;
+        };
+        if (p.flg == 1) {
+            std::uint64_t half[2];
+            std::memcpy(half, at, 16);
+            const std::uint32_t first = static_cast<std::uint32_t>(p.regs >> (p.reg * 4)) & 0xFu;
+            feed::write(first, half[0]);
+            step();
+            if (p.active) {
+                feed::second_half(first, half[0]);
+                feed::write(static_cast<std::uint32_t>(p.regs >> (p.reg * 4)) & 0xFu, half[1]);
+                step();
+            }
+            ++i;
+            continue;
+        }
+        if (!p.reg && !p.address_data) {
+            const std::uint32_t loops = std::min(p.nloop - p.loop, (qwc - i) / p.nreg);
+            if (const std::uint32_t over = feed::skip(at, loops, p.regs, p.nreg)) {
+                p.loop += over, i += over * p.nreg;
+                if (p.loop >= p.nloop) p.active = false;
+                continue;
+            }
+        }
+        feed::packed(static_cast<std::uint32_t>(p.regs >> (p.reg * 4)) & 0xFu, at);
+        step();
+        ++i;
+    }
+    feed::message_end(qwc);
+}
+
 static void render_other(const gs::Backend &b, int path, const std::uint8_t *data, std::uint32_t qwc) {
     if (g_paths_loaded) [[unlikely]] {
         g_paths_loaded = false;
@@ -435,6 +502,7 @@ static void render_other(const gs::Backend &b, int path, const std::uint8_t *dat
     }
     if (path & kEndPacket) [[unlikely]] {
         note(g_runaway[path & 3], path & 3, 0, 0, qwc);
+        g_paths[path & 3].active = false;
         b.end_packet(path & 3);
         return;
     }
@@ -442,12 +510,18 @@ static void render_other(const gs::Backend &b, int path, const std::uint8_t *dat
         path &= 3;
         gs::TripTicket ticket;
         std::memcpy(&ticket, data, sizeof ticket);
-        if (gs::trip_restore(ticket, qwc, path)) return;
+        gs::feed::settle();
+        if (gs::trip_restore(ticket, qwc, path)) {  // the renderer stands in this image's tag, and our walk with it
+            if (Path &p = g_paths[path]; p.active && (p.loop += qwc) >= p.nloop) p.active = false;
+            return;
+        }
         std::vector<std::uint8_t> bytes = gs::trip_bytes(ticket);
         bytes.resize(static_cast<std::size_t>(qwc) * 16);
+        if (gs::feed::on()) return feed_walk(g_paths[path], path, bytes.data(), qwc);
         b.transfer(path, bytes.data(), qwc);
         return;
     }
+    if (gs::feed::on()) return feed_walk(g_paths[path & 3], path & 3, data, qwc);
     b.transfer(path & 3, data, qwc);
 }
 

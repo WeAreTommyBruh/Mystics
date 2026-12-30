@@ -61,6 +61,10 @@ For the player's anti-blur setting (g_ps2_anti_blur in runtime/src/gs/pcsx2/shim
   pcsx2/GS/Renderers/HW/GSRendererHW.cpp
                                     a full-screen blend with the frame shown before is not drawn
 
+For the player's picture shape (g_ps2_wide_shape in runtime/src/gs/pcsx2/shim.cpp; 16:9, nothing changes)
+  pcsx2/GS/Renderers/Common/GSRenderer.cpp
+                                    "16:9" is shown at the shape chosen in Mystics: 21:9, or the window's own
+
 Mistakes in the original that only show in a build like ours
   pcsx2/GS/Renderers/DX11/D3D.cpp   includes the Vulkan header only when Vulkan is built
   pcsx2/GS/Renderers/Vulkan/VKSwapChain.cpp

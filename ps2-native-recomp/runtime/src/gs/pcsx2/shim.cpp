@@ -96,6 +96,7 @@ const char* ps2_shaderc_library()
 
 static const std::uint8_t* g_registers = nullptr;
 bool g_ps2_anti_blur = false; // wire.cpp set_player
+float g_ps2_wide_shape = 16.0f / 9.0f; // wire.cpp set_widescreen
 
 extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers)
 {

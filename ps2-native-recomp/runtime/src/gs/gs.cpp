@@ -1019,6 +1019,7 @@ void render_reset() {
     g_transfer = Transfer{};
     g_primitives = 0;
     raster::reset();
+    feed::forget();
     if (const Backend *b = backend()) b->reset(true);
 }
 
@@ -1031,6 +1032,7 @@ void soft_reset() {
     std::memcpy(g_state.clut, clut, sizeof clut);
     ++g_setup_generation;
     ++g_ui_generation;
+    feed::forget();
     if (const Backend *b = backend()) b->reset(false);
 }
 
@@ -1502,6 +1504,11 @@ static bool wide_ui_squeeze(const State &s, int needed, Vertex *out, std::uint64
 // U, V (texel units, FST): the rows start at row U, the cursor at cursor U, V. Their places are noted for the host, and while the extra line
 // is selected the cursor is left out (it would point at the row the game still has selected).
 static void draw_queue(State &s, int needed);
+namespace feed {  // another renderer draws (backend.hpp): below, after kick()
+void read_memory();
+void shape(State &s, int needed);
+void load_palette(std::uint64_t tex0);
+}
 
 namespace titlemenu {
 struct Glyph {
@@ -1550,6 +1557,7 @@ int g_tex_w = 0, g_tex_h = 0;
 std::uint64_t g_tex0 = 0;
 void read_texture(std::uint64_t tex0, std::uint64_t texclut_reg) {
     if (tex0 == g_tex0 && !g_tex.empty()) return;
+    if (backend_on()) feed::read_memory();
 #ifdef PS2_GPU
     if (gpu_on() && !cpu_raster()) gpu::download(g_memory);  // the uploads are the GPU's: its graphics memory read back, once
 #endif
@@ -2058,7 +2066,7 @@ void replay(State &s) {
     const auto palette = [&](const Piece &p) {  // its own palette (a texture of 8 or 4 bits)
         const std::uint64_t tex0 = p.ctx[c].tex0;
         const std::uint32_t psm = static_cast<std::uint32_t>((tex0 >> 20) & 0x3Fu);
-        if (psm == 0x13u || psm == 0x14u || psm == 0x1Bu || psm == 0x24u || psm == 0x2Cu) load_clut((tex0 & ~(7ull << 61)) | (1ull << 61));
+        if (psm == 0x13u || psm == 0x14u || psm == 0x1Bu || psm == 0x24u || psm == 0x2Cu) backend_on() ? feed::load_palette(tex0) : load_clut((tex0 & ~(7ull << 61)) | (1ull << 61));
     };
     if (!g_line.empty()) palette(g_line.front());
     for (const Piece &p : g_line) {
@@ -2197,6 +2205,7 @@ void title_extra_fade(int fade, bool leaving) {
 
 // The shape in s.queue onto the picture: the drawing the GS does for a kick (also the title menu's extra row, titlemenu::draw_extra)
 static void draw_queue(State &s, int needed) {
+    if (backend_on()) [[unlikely]] return feed::shape(s, needed);
     if (!trace::any() || trace::draw(s, needed)) {
         Vertex squeezed[3];
         std::uint64_t scissor = 0;
@@ -2234,6 +2243,28 @@ static void draw_queue(State &s, int needed) {
             if (gpu_on()) gpu::draw(s, s.queue, needed);
 #endif
         }
+    }
+}
+
+// What stays in the queue for the next shape of a strip or fan
+[[gnu::always_inline]] static inline void next_shape(State &s, std::uint32_t prim) {
+    switch (prim) {
+    case 2:
+        s.queue[0] = s.queue[1];
+        s.count = 1;
+        break;
+    case 4:
+        s.queue[0] = s.queue[1];
+        s.queue[1] = s.queue[2];
+        s.count = 2;
+        break;
+    case 5:
+        s.queue[1] = s.queue[2];
+        s.count = 2;
+        break;
+    default:
+        s.count = 0;
+        break;
     }
 }
 
@@ -2281,25 +2312,352 @@ static void draw_queue(State &s, int needed) {
         if (battlebtn::g_due) [[unlikely]] battlebtn::after(s);
     }
     if (configrow::g_help_due) [[unlikely]] configrow::draw_extra(s, true);
-    switch (prim) {
-    case 2:
-        s.queue[0] = s.queue[1];
-        s.count = 1;
-        break;
-    case 4:
-        s.queue[0] = s.queue[1];
-        s.queue[1] = s.queue[2];
-        s.count = 2;
-        break;
-    case 5:
-        s.queue[1] = s.queue[2];
-        s.count = 2;
-        break;
-    default:
-        s.count = 0;
+    next_shape(s, prim);
+}
+
+// Another renderer (gs/backend.hpp) reads the GIF data itself, so what is changed above, shape by shape, would never reach it. In a game
+// that has such changes (on()), gif.cpp's walk comes through here first and keeps the registers in g_state, without drawing:
+//  - a tag's data go to the renderer as they came, in one piece with the tags around them, as long as nothing in them is changed;
+//  - at the first shape to be changed, what came before it is sent, the renderer's packet is ended there, and the rest of that tag goes
+//    as register writes of our own (A+D): the shape as it should be, the ones after it as lists of their own;
+//  - before the next tag that goes as it came, the renderer gets back every register the shapes changed, and the vertices that wait for the
+//    rest of their shape.
+// The 3D (fog on) is never changed, so its vertices are not looked at but for the last ones of a run (skip()).
+namespace feed {
+bool on() {
+    static const bool wanted = os::env("PS2_GS_PLAIN") != "1" && (wide_ui_on() || titlemenu::config().on || configrow::look().on);  // PS2_GS_PLAIN=1: the game's data as they are
+    return wanted;
+}
+struct alignas(16) Quad {
+    std::uint64_t value, reg;
+};
+std::vector<Quad> g_out(1);  // register writes on their way; the first is the tag's place (Backend::registers)
+int g_path = 0;
+const std::uint8_t *g_data = nullptr;  // the message in hand
+std::uint32_t g_at = 0;                // the quadword of it that is being read
+std::int64_t g_raw = -1;               // the first one not sent yet, to go as it came; -1: this tag goes as register writes
+bool g_ours[4] = {};                   // per path: the tag under way goes as register writes
+bool g_stale = false;                  // the renderer's registers are not all the game's
+bool g_half = false;                   // REGLIST: the second register of the quadword is read, this is the first:
+std::uint32_t g_half_reg = 0;
+std::uint64_t g_half_value = 0;
+// what the renderer has
+Context g_has[2];
+std::uint32_t g_has_prim = 0;  // ~0: to be written in any case (its queue may hold vertices)
+std::uint64_t g_has_rgbaq = 0;
+bool g_has_colour = false, g_has_ac = true;
+
+void put(std::uint32_t reg, std::uint64_t value) { g_out.push_back({value, reg}); }
+void send() {
+    if (g_out.size() <= 1) return;
+    if (const Backend *b = backend()) b->registers(&g_out[0].value, static_cast<std::uint32_t>(g_out.size() - 1));
+    g_out.resize(1);
+}
+void send_raw() {
+    if (g_raw >= 0 && g_at > g_raw) backend()->transfer(g_path, g_data + g_raw * 16, g_at - static_cast<std::uint32_t>(g_raw));
+    if (g_raw >= 0) g_raw = g_at;
+}
+std::uint64_t attributes(const State &s) { return s.prmodecont & 1u ? s.prim : (s.prim & 7u) | (s.prmode & ~7ull); }
+// From here on the renderer gets what we write. The registers are the game's, all but the quadword in hand is sent.
+void take_over(const State &s) {
+    g_has[0] = s.ctx[0], g_has[1] = s.ctx[1];
+    g_has_prim = ~0u, g_has_colour = false, g_has_ac = s.prmodecont & 1u;
+    g_ours[g_path] = g_stale = true;
+}
+void begin(const State &s) {
+    if (g_ours[g_path]) return;
+    send_raw();
+    backend()->end_packet(g_path);
+    g_raw = -1;
+    if (g_half) put(g_half_reg, g_half_value);
+    take_over(s);
+}
+void context(int i, const Context &c, std::uint64_t scissor) {
+    Context &h = g_has[i];
+    const auto one = [&](std::uint32_t reg, std::uint64_t &has, std::uint64_t want) {
+        if (has != want) put(reg + static_cast<std::uint32_t>(i), has = want);
+    };
+    constexpr std::uint64_t kLoad = 7ull << 61;  // CLD: the colours are loaded where the game writes TEX0, not again here
+    if ((h.tex0 ^ c.tex0) & ~kLoad) put(0x06 + static_cast<std::uint32_t>(i), c.tex0 & ~kLoad);
+    h.tex0 = c.tex0;
+    one(0x08, h.clamp, c.clamp), one(0x14, h.tex1, c.tex1), one(0x18, h.xyoffset, c.xyoffset);
+    one(0x34, h.miptbp1, c.miptbp1), one(0x36, h.miptbp2, c.miptbp2), one(0x40, h.scissor, scissor), one(0x42, h.alpha, c.alpha);
+    one(0x47, h.test, c.test), one(0x4A, h.fba, c.fba), one(0x4C, h.frame, c.frame), one(0x4E, h.zbuf, c.zbuf);
+}
+void prim(std::uint64_t attr) {
+    const std::uint32_t want = static_cast<std::uint32_t>(attr) & 0x7FFu;
+    if (want == g_has_prim) return;
+    put(0x00, want);
+    if (!g_has_ac) put(0x1B, want);  // PRIM gives only the shape then
+    g_has_prim = want;
+}
+void corner(const Vertex &v, std::uint64_t attr, std::uint32_t xyz) {
+    std::uint32_t q, s, t;
+    std::memcpy(&q, &v.q, 4), std::memcpy(&s, &v.s, 4), std::memcpy(&t, &v.t, 4);
+    const std::uint64_t rgbaq = v.r | static_cast<std::uint64_t>(v.g) << 8 | static_cast<std::uint64_t>(v.b) << 16 | static_cast<std::uint64_t>(v.a) << 24 | static_cast<std::uint64_t>(q) << 32;
+    if (!g_has_colour || rgbaq != g_has_rgbaq) put(0x01, g_has_rgbaq = rgbaq), g_has_colour = true;
+    if (attr & 0x10u) {
+        if (attr & 0x100u) put(0x03, v.u | static_cast<std::uint64_t>(v.v) << 16);
+        else put(0x02, s | static_cast<std::uint64_t>(t) << 32);
+    }
+    if (attr & 0x20u) put(0x0A, static_cast<std::uint64_t>(v.f) << 56);
+    put(xyz, (v.x & 0xFFFFu) | static_cast<std::uint64_t>(v.y & 0xFFFFu) << 16 | static_cast<std::uint64_t>(v.z) << 32);
+}
+void draw(const State &s, const Vertex *v, int needed, std::uint64_t scissor) {
+    const std::uint64_t attr = attributes(s);
+    const int i = static_cast<int>((attr >> 9) & 1u);
+    context(i, s.ctx[i], scissor);
+    prim((attr & ~7ull) | (needed == 1 ? 0u : needed == 3 ? 3u : (attr & 7u) == 6u ? 6u : 1u));
+    for (int k = 0; k < needed; ++k) corner(v[k], attr, 0x05);
+}
+// The shape in s.queue: as draw_queue() for the painter. One that stays as it is and is still in the data to be sent needs nothing.
+void shape(State &s, int needed) {
+    const int i = static_cast<int>((attributes(s) >> 9) & 1u);
+    Vertex squeezed[3];
+    std::uint64_t scissor = 0;
+    if (g_options.widescreen && wide_ui_on() && wide_ui_squeeze(s, needed, squeezed, scissor)) {
+        begin(s);
+        if (wideui::g_logo_fill) {
+            wideui::g_logo_fill = false;
+            std::uint32_t lo = ~0u, hi = 0;
+            for (int k = 0; k < needed; ++k) lo = std::min(lo, s.queue[k].u), hi = std::max(hi, s.queue[k].u);
+            for (const auto &[side, u] : {std::pair{wideui::g_logo_left, lo + 8}, std::pair{wideui::g_logo_right, hi > 8 ? hi - 8 : hi}}) {
+                if (!side) continue;
+                Vertex fill[3];
+                for (int k = 0; k < needed; ++k) fill[k] = s.queue[k], fill[k].u = u;
+                draw(s, fill, needed, side);
+            }
+        }
+        draw(s, squeezed, needed, scissor);
+    } else if (g_ours[g_path]) draw(s, s.queue, needed, s.ctx[i].scissor);
+}
+// (Switch Party's pieces: a colour table that is not the one of the shape before)
+void load_palette(std::uint64_t tex0) {
+    const std::uint32_t i = static_cast<std::uint32_t>(attributes(g_state) >> 9) & 1u;
+    put(0x06 + i, (tex0 & ~(7ull << 61)) | (1ull << 61));
+    g_has[i].tex0 = tex0;
+}
+// The renderer's graphics memory into g_memory, which stands still otherwise (the title menu's texture, once)
+void read_memory() {
+    send_raw();
+    send();
+    backend()->read_memory(g_memory);
+}
+// As the painter's kick(), without its colours for the title's rows and palettes that Mystics' effects change
+void kick(bool draw) {
+    State &s = g_state;
+    const std::uint32_t prim = static_cast<std::uint32_t>(s.prim) & 7u;
+    const int needed = prim == 0 ? 1 : (prim == 1 || prim == 2 || prim == 6) ? 2 : prim == 7 ? 1 : 3;
+    if (s.count < needed) return;
+    if (prim == 7 || (draw && prim == 6 && ps2::anti_blur() && frame_blend(s))) draw = false;  // the renderer leaves the blend out itself
+    if (draw) {
+        int lift_by = 0, move_x = 0;
+        bool keep = !(prim >= 3 && titlemenu::config().on) || titlemenu::sprite(s, needed, lift_by);
+        int move_y = -lift_by * 16;
+        if (keep && prim == 6 && configrow::look().on && configrow::g_show.load(std::memory_order_relaxed)) keep = configrow::sprite(s, needed, move_x, move_y);
+        if (keep && battlebtn::g_show.load(std::memory_order_relaxed)) battlebtn::before(s, needed, prim);
+        const int fade = std::exchange(titlemenu::g_row_fade_now, 128);
+        const bool more = titlemenu::g_extra_due || configrow::g_extra_due || battlebtn::g_due;
+        if (!keep) begin(s);
+        else if (move_x || move_y || fade < 128 || more) {
+            begin(s);
+            const Vertex game[3] = {s.queue[0], s.queue[1], s.queue[2]};
+            for (int i = 0; i < needed; ++i) {
+                s.queue[i].x += static_cast<std::uint32_t>(move_x), s.queue[i].y += static_cast<std::uint32_t>(move_y);
+                s.queue[i].a = static_cast<std::uint8_t>(s.queue[i].a * fade / 128);
+            }
+            shape(s, needed);
+            s.queue[0] = game[0], s.queue[1] = game[1], s.queue[2] = game[2];
+            if (titlemenu::g_extra_due) titlemenu::draw_extra(s, needed);
+            if (configrow::g_extra_due) configrow::draw_extra(s);
+            if (battlebtn::g_due) battlebtn::after(s);
+        } else shape(s, needed);
+    }
+    if (configrow::g_help_due) [[unlikely]] {
+        begin(s);
+        configrow::draw_extra(s, true);
+    }
+    next_shape(s, prim);
+}
+void next_vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f) {
+    State &s = g_state;
+    if (s.count >= 3) s.count = 2;
+    Vertex &v = s.queue[s.count++];
+    v.x = x, v.y = y, v.z = z, v.f = f;
+    v.r = static_cast<std::uint8_t>(s.rgbaq), v.g = static_cast<std::uint8_t>(s.rgbaq >> 8);
+    v.b = static_cast<std::uint8_t>(s.rgbaq >> 16), v.a = static_cast<std::uint8_t>(s.rgbaq >> 24);
+    const std::uint32_t q = static_cast<std::uint32_t>(s.rgbaq >> 32);
+    std::memcpy(&v.q, &q, 4), std::memcpy(&v.s, &s.st, 4), std::memcpy(&v.t, reinterpret_cast<const char *>(&s.st) + 4, 4);
+    v.u = static_cast<std::uint32_t>(s.uv) & 0x3FFFu, v.v = static_cast<std::uint32_t>(s.uv >> 16) & 0x3FFFu;
+}
+void vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f, bool draw) {
+    next_vertex(x, y, z, f);
+    kick(draw);
+}
+// write() without the drawing and all that is the renderer's own (transfers, colour tables) or the emulation side's (SIGNAL, FINISH)
+void write(std::uint32_t reg, std::uint64_t value) {
+    State &s = g_state;
+    const auto xyz = [&](bool fog, bool draw) {
+        vertex(static_cast<std::uint32_t>(value) & 0xFFFFu, static_cast<std::uint32_t>(value >> 16) & 0xFFFFu, static_cast<std::uint32_t>(value >> 32) & (fog ? 0xFFFFFFu : ~0u),
+               static_cast<std::uint8_t>((fog ? value : s.fog) >> 56), draw);
+    };
+    switch (reg) {  // a vertex's
+    case 0x01: s.rgbaq = value; return;
+    case 0x02: s.st = value; return;
+    case 0x03: s.uv = value; return;
+    case 0x04: return xyz(true, true);
+    case 0x05: return xyz(false, true);
+    case 0x0A: s.fog = value; return;
+    case 0x0C: return xyz(true, false);
+    case 0x0D: return xyz(false, false);
+    default: break;
+    }
+    ++g_ui_generation;
+    const bool ours = g_ours[g_path];
+    const std::uint32_t i = reg & 1u;
+    bool later = true;  // ours: context() and prim() write it when it is needed
+    switch (reg) {
+    case 0x00: s.prim = value, s.count = 0; break;
+    case 0x06: case 0x07: s.ctx[i].tex0 = g_has[i].tex0 = value, later = false; break;
+    case 0x08: case 0x09: s.ctx[i].clamp = value; break;
+    case 0x14: case 0x15: s.ctx[i].tex1 = value; break;
+    case 0x16: case 0x17: {
+        constexpr std::uint64_t kMask = 0xFFFFFFE0'03F00000ull;
+        if (ours) context(static_cast<int>(i), s.ctx[i], g_has[i].scissor);  // it changes a part of the renderer's TEX0
+        s.ctx[i].tex0 = (s.ctx[i].tex0 & ~kMask) | (value & kMask);
+        g_has[i].tex0 = s.ctx[i].tex0, later = false;
         break;
     }
+    case 0x18: case 0x19:
+        if ((g_smode2 & 3u) == 3u && ps2::anti_blur()) value &= ~(8ull << 32);  // as write()
+        s.ctx[i].xyoffset = value;
+        break;
+    case 0x1A: s.prmodecont = value, g_has_ac = value & 1u, g_has_prim = ~0u, later = false; break;
+    case 0x1B: s.prmode = value; break;
+    case 0x1C: s.texclut = value, later = false; break;
+    case 0x22: s.scanmsk = value, later = false; break;
+    case 0x34: case 0x35: s.ctx[i].miptbp1 = value; break;
+    case 0x36: case 0x37: s.ctx[i].miptbp2 = value; break;
+    case 0x3B: s.texa = value, later = false; break;
+    case 0x3D: s.fogcol = value, later = false; break;
+    case 0x40: case 0x41: s.ctx[i].scissor = value; break;
+    case 0x42: case 0x43: s.ctx[i].alpha = value; break;
+    case 0x44: s.dimx = value, later = false; break;
+    case 0x45: s.dthe = value, later = false; break;
+    case 0x46: s.colclamp = value, later = false; break;
+    case 0x47: case 0x48: s.ctx[reg - 0x47].test = value; break;
+    case 0x49: s.pabe = value, later = false; break;
+    case 0x4A: case 0x4B: s.ctx[i].fba = value; break;
+    case 0x4C: case 0x4D: s.ctx[i].frame = value; break;
+    case 0x4E: case 0x4F: s.ctx[i].zbuf = value; break;
+    default: later = false; break;
+    }
+    if (ours && !later) put(reg, value);
 }
+void packed(std::uint32_t reg, const std::uint8_t *data) {
+    State &s = g_state;
+    Reg128 q;
+    std::memcpy(&q, data, 16);
+    switch (reg) {
+    case 0x0: write(0x00, q.d[0] & 0x7FFu); break;
+    case 0x1: {
+        std::uint32_t qbits;
+        std::memcpy(&qbits, &s.q, 4);
+        s.rgbaq = (q.w[0] & 0xFFu) | ((q.w[1] & 0xFFu) << 8) | ((q.w[2] & 0xFFu) << 16) | ((q.w[3] & 0xFFu) << 24) | (static_cast<std::uint64_t>(qbits) << 32);
+        break;
+    }
+    case 0x2: s.st = q.d[0], std::memcpy(&s.q, &q.w[2], 4); break;
+    case 0x3: s.uv = (q.w[0] & 0x3FFFu) | ((q.w[1] & 0x3FFFu) << 16); break;
+    case 0x4: case 0xC:
+        vertex(q.w[0] & 0xFFFFu, q.w[1] & 0xFFFFu, (q.w[2] >> 4) & 0xFFFFFFu, static_cast<std::uint8_t>((q.w[3] >> 4) & 0xFFu), reg == 0x4 && !((q.d[1] >> 47) & 1u));
+        break;
+    case 0x5: case 0xD:
+        vertex(q.w[0] & 0xFFFFu, q.w[1] & 0xFFFFu, q.w[2], static_cast<std::uint8_t>(s.fog >> 56), reg == 0x5 && !((q.d[1] >> 47) & 1u));
+        break;
+    case 0xA: s.fog = static_cast<std::uint64_t>((q.w[3] >> 4) & 0xFFu) << 56; break;
+    case 0xE: write(static_cast<std::uint32_t>(q.d[1] & 0xFFu), q.d[0]); break;
+    case 0xF: break;
+    default: write(reg, q.d[0]); break;
+    }
+}
+// The game's registers and waiting vertices back into the renderer
+void settle() {
+    if (!g_stale) return;
+    const State &s = g_state;
+    for (int i = 0; i < 2; ++i) context(i, s.ctx[i], s.ctx[i].scissor);
+    put(0x00, s.prim & 0x7FFu);
+    if (!g_has_ac) put(0x1B, s.prmode);
+    for (int i = 0; i < std::min(s.count, 2); ++i) {
+        const Vertex &v = s.queue[i];
+        put(0x03, v.u | static_cast<std::uint64_t>(v.v) << 16);
+        put(0x0A, static_cast<std::uint64_t>(v.f) << 56);
+        corner(v, 0x10u, 0x0D);
+    }
+    put(0x01, s.rgbaq), put(0x02, s.st), put(0x03, s.uv), put(0x0A, s.fog);
+    g_stale = false;
+    send();
+}
+void message(int path, const std::uint8_t *data, bool in_tag) {
+    g_path = path, g_data = data, g_at = 0, g_half = false, g_raw = -1;
+    if (!in_tag) g_ours[path] = false;
+    else if (!g_ours[path]) settle(), g_raw = 0;
+    else if (!g_stale) take_over(g_state);  // other packets came in between
+}
+void tag(std::uint32_t at) {
+    g_at = at, g_half = false;
+    g_ours[g_path] = false;
+    if (g_raw < 0) settle(), g_raw = at;
+    g_state.q = 1.0f;
+}
+void at(std::uint32_t quadword) { g_at = quadword, g_half = false; }
+void second_half(std::uint32_t reg, std::uint64_t value) { g_half = true, g_half_reg = reg, g_half_value = value; }
+void message_end(std::uint32_t qwc) {
+    g_at = qwc;
+    send_raw();
+    send();
+}
+// `loops` whole loops of a PACKED tag without A+D or PRIM: how many of them need not be looked at (the last vertices are, for the strip).
+// Triangles are changed only by the title menu (textured, UV) and the 16:9 UI: not those with fog, into another buffer than the shown
+// ones, or in perspective (every Q away from 1), as wide_ui_squeeze tells the 3D.
+std::uint32_t skip(const std::uint8_t *data, std::uint32_t loops, std::uint64_t regs, std::uint32_t nreg) {
+    if (loops < 2 || g_ours[g_path]) return 0;
+    const std::uint64_t attr = attributes(g_state);
+    const std::uint32_t type = static_cast<std::uint32_t>(attr) & 7u;
+    if ((type != 3u && type != 4u) || ((attr & 0x110u) == 0x110u && titlemenu::config().on)) return 0;
+    // the usual vertex (ST, RGBAQ, XYZF2 or XYZ2) in a strip: the last two are taken as they are, below; else the last loops are looked at
+    const std::uint32_t pattern = nreg == 3 ? static_cast<std::uint32_t>(regs) & 0xFFFu : 0;
+    const bool usual = pattern == 0x412u || pattern == 0x512u, whole = usual && type == 4u;
+    const std::uint32_t over = whole ? loops : loops > 5 ? (loops - 3) / 3 * 3 : 0;
+    if (!over) return 0;
+    const auto done = [&] {
+        for (std::uint32_t k = loops - 2; whole && k < loops; ++k) {
+            const std::uint8_t *at = data + static_cast<std::size_t>(k) * 48;
+            packed(0x2, at), packed(0x1, at + 16);
+            Reg128 q;
+            std::memcpy(&q, at + 32, 16);
+            const bool fog = pattern == 0x412u;
+            next_vertex(q.w[0] & 0xFFFFu, q.w[1] & 0xFFFFu, fog ? (q.w[2] >> 4) & 0xFFFFFFu : q.w[2], static_cast<std::uint8_t>(fog ? q.w[3] >> 4 : g_state.fog >> 56));
+            if (g_state.count == 3) next_shape(g_state, 4);
+        }
+        return over;
+    };
+    if ((attr & 0x20u) || !g_options.widescreen || !wide_ui_on()) return done();
+    const std::uint32_t page = static_cast<std::uint32_t>(g_state.ctx[(attr >> 9) & 1u].frame) & 0x1FFu;
+    if (page != g_shown_page[0].load(std::memory_order_relaxed) && page != g_shown_page[1].load(std::memory_order_relaxed)) return done();
+    if ((attr & 0x110u) != 0x10u || !usual) return 0;
+    for (std::uint32_t k = 0; k < over; ++k) {
+        float q;
+        std::memcpy(&q, data + static_cast<std::size_t>(k) * 48 + 8, 4);
+        if (std::fabs(q - 1.0f) <= 1.0f / 1024.0f) return 0;
+    }
+    return done();
+}
+void forget() {
+    g_stale = false;
+    for (bool &o : g_ours) o = false;
+    g_out.resize(1);
+}
+}  // namespace feed
 
 [[gnu::always_inline]] static inline void vertex(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint8_t f, bool draw) {
     State &s = g_state;
@@ -4030,6 +4388,7 @@ void render_state(ps2::state::Stream &s) {
     Extras extras;
     if (s.saving()) {
         if (const Backend *b = backend()) {
+            feed::settle();
             if (!b->save(g_state, g_memory, extras)) throw std::runtime_error("the renderer gave no state");
             extras_to_painter(extras);
         } else {
@@ -4103,7 +4462,7 @@ void render_state(ps2::state::Stream &s) {
         if (extras.transfer && (g_state.trxdir & 3u) == 0 && (g_transfer.mark & 0xFFFF0000u) == kMarked) gpu::image_resume(g_state, extras.x, extras.y, extras.part, extras.part_bytes);
     }
 #endif
-    if (const Backend *b = s.loading() ? backend() : nullptr) b->load(g_state, g_memory, extras);
+    if (const Backend *b = s.loading() ? backend() : nullptr) feed::forget(), b->load(g_state, g_memory, extras);
 }
 
 std::atomic<std::uint32_t> g_renderer_done{0};
@@ -4184,6 +4543,7 @@ bool change_renderer(bool other, std::string &why) {
         }
         g_backend.store(g_offered);
         g_backend_vsynced = false;
+        feed::forget();
         g_offered->load(g_state, g_memory, extras);
 #ifdef PS2_GPU
         if (gpu_on()) gpu::suspend();
@@ -4193,6 +4553,7 @@ bool change_renderer(bool other, std::string &why) {
             why = "the renderer is not open yet";
             return false;
         }
+        feed::settle();
         if (!g_offered->save(g_state, g_memory, extras)) {
             why = "the renderer gave no state";
             return false;
@@ -4219,6 +4580,7 @@ bool change_renderer(bool other, std::string &why) {
 #endif
             if (open_for_window(asked)) {
                 g_backend.store(g_offered);
+                feed::forget();
                 g_offered->load(g_state, g_memory, extras);
             }
             return false;

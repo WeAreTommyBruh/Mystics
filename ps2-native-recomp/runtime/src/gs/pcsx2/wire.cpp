@@ -4,6 +4,7 @@
 #include "gs/gs.hpp"
 #include "gs/pcsx2/game_list.hpp"
 #include "gs/pcsx2/pcsx2_gs.hpp"
+#include "ps2/video.hpp"
 
 #include "Config.h"
 #include "GS/GS.h"
@@ -355,6 +356,31 @@ struct PS2GSStateAccess
 		g.m_q = q;
 	}
 
+	// Register writes of ours in between the game's packets: a packet of its own on the reader no path of ours uses.
+	static void registers(GSState& g, u64* ad, u32 count)
+	{
+		const GIFPath path = g.m_path[0];
+		const float q = g.m_q;
+		while (count)
+		{
+			const u32 n = std::min(count, 0x7FFFu);
+			ad[0] = n | 1u << 15 | 1ull << 60;
+			ad[1] = 0xE;
+			g.m_path[0] = {};
+			g.Transfer<0>(reinterpret_cast<const u8*>(ad), n + 1);
+			ad += n * 2;
+			count -= n;
+		}
+		g.m_path[0] = path;
+		g.m_q = q;
+	}
+
+	static void read_memory(GSState& g, u8* to)
+	{
+		g.FlushWrite();
+		std::memcpy(to, g.m_mem.m_vm8, ps2::gs::kMemorySize);
+	}
+
 	static int bits_of(bool up, GIFRegBITBLTBUF b) { return GSLocalMemory::m_psm[up ? b.DPSM : b.SPSM].trbpp; }
 
 	static void transfer_out(const GSState& g, Extras& e)
@@ -584,8 +610,15 @@ std::uint32_t set_scale(std::uint32_t scale)
 	return static_cast<std::uint32_t>(GSConfig.UpscaleMultiplier);
 }
 
+} // namespace
+} // namespace ps2::gs::pcsx2
+extern float g_ps2_wide_shape;
+namespace ps2::gs::pcsx2 {
+namespace {
+
 void set_widescreen(bool wide)
 {
+	g_ps2_wide_shape = ps2::display_aspect();
 	const AspectRatioType now = wide ? AspectRatioType::R16_9 : AspectRatioType::R4_3;
 	if (EmuConfig.CurrentAspectRatio == now)
 		return;
@@ -808,12 +841,16 @@ void close()
 	GSclose();
 }
 
+void registers(std::uint64_t* ad, std::uint32_t count) { PS2GSStateAccess::registers(*g_gs_renderer, ad, count); }
+
+void read_memory(std::uint8_t* memory) { PS2GSStateAccess::read_memory(*g_gs_renderer, memory); }
+
 } // namespace
 
 const Backend& backend()
 {
 	static const Backend b = {"pcsx2", open, transfer, end_packet, gif_reset, reset, vsync, read_image, trip_save, trip_restore, trip_read, transfer_registers, picture, attach, resize_window,
-		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close};
+		present_again, set_panel, kMaxScale, set_scale, set_widescreen, set_player, wait_idle, load, save, load_paths, stats, busy_ms, close, registers, read_memory};
 	return b;
 }
 

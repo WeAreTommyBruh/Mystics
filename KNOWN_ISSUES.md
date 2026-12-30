@@ -18,8 +18,8 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 ## Limitations inherited from PS2-Native-Recomp
 - Since v0.1.0 the framework also has a faster renderer made from PCSX2's (Renderer = Fast in the settings, or `PS2_GS=pcsx2`; without the
   shaderc library, Debian's `libshaderc1`, it does not start and the usual one draws). In the Avalon battle at 4x it ran at about 189 to
-  208 fps against 148 to 159. Mystics keeps the older one, because the widescreen UI, ambient occlusion, lighting, the title's SETTINGS row,
-  the Switch Party box, Smooth motion and TAA are only in that one.
+  208 fps against 148 to 159. Mystics keeps the older one as the usual one, because ambient occlusion, lighting, HD textures, Smooth motion,
+  FSR and TAA are only in that one. The widescreen UI, the title's SETTINGS row and the Switch Party box are in both (gs.cpp, `feed`).
 - Slower than PCSX2 on the same PC in the framework author's measurements (GS done in compute shaders).
   Measured 2026-12-13 in the Avalon battle (RX 5600 XT, Ryzen 5 3400G, Linux Vulkan, unpaced, the window's thread layout). Before
   these changes the graphics chip was the limit (99 % busy even at 1x), not the processor. Each frame the game sends about 85 textures (8-bit, 13 of them

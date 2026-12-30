@@ -253,6 +253,10 @@ int main(int argc, char **argv) {
     g_options.widescreen = true;  // the quick menu's widescreen row
     frames(2);
     check("16:9 while the game runs", at(g_shown, 0.1, 0.5) == 0 && at(g_shown, 0.9, 0.5) == 0 && at(g_shown, 0.17, 0.5) != 0);
+    set_display_aspect(64.0f / 27.0f);
+    frames(2);
+    check("21:9 while the game runs", at(g_shown, 0.01, 0.5) == 0 && at(g_shown, 0.99, 0.5) == 0 && at(g_shown, 0.05, 0.5) != 0);
+    set_display_aspect(16.0f / 9.0f);
     g_options.widescreen = false;
     frames(2);
     check("and 4:3 again", at(g_shown, 0.17, 0.5) == 0 && at(g_shown, 0.25, 0.5) != 0);
