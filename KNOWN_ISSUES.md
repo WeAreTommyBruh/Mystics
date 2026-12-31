@@ -41,7 +41,15 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   picture) took 17.5 ms a frame, now 14.4. A batch whose textures read nothing it draws keeps each pixel in registers until its last layer
   (PS2_GPU_KEEP=0 turns it off), a few big shapes get their texture decoded beforehand, and mipmap words that cannot change a pixel are
   left out. Pictures byte-identical in ten runs from eight save states (fights, a menu, the field, and the Hyper Art with three filter
-  settings). With SSAA at 4x this scene still leaves little to spare on an RX 5600 XT, so a slower card will drop below 60 fps in it.
+  settings).
+  Later that day, with Smooth motion, ambient occlusion and real-time lighting on as well, that was not enough: the pillars took 19.9 ms and
+  Avalon's Nothingness 22. Now 15.2 and 13.5, and the field 6.9 instead of 7.9 (means over 60 to 100 frames from one save state, no speed
+  limit). Batches of glow have draw programs of their own (`GLOW` in gs.wgsl, Vulkan only; PS2_GPU_GLOW=0 turns them off), more mipmap words that change
+  nothing are left out, and the depth that the effects read is kept as log2 in squares of 4 x 4. Game and window pictures byte-identical in
+  12 comparisons (three Hyper Art scenes, the command screen of a fight and the field, with several filter and effect settings). All 31 Hyper Arts, Variable and Mystic Arts were
+  timed before the change and the 13 slowest again after it: at most 17 ms over half a second, but for one hiccup of 18.4 in Detonating Rose that
+  did not come back from a save state. Held at 60 fps, both scenes average 57 to 60. They leave little to spare on an RX 5600 XT, so a slower card
+  will drop below 60 fps in them; ambient occlusion and the texture filter are the settings that cost most there.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 

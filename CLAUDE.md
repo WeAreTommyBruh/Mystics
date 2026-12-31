@@ -99,20 +99,22 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 ## Where the work stands (2026-12-31)
 
 - The newest release is v0.2.0 (2026-12-29). `git log` shows the last code change on `dev-build`. The build installed on
-  this PC also has the two fixes of 2026-12-31: reserves with Party size 1 or 2, and Hyper Arts slowing down in the usual renderer.
+  this PC also has the fixes of 2026-12-31: reserves with Party size 1 or 2, Hyper Arts slowing down in the usual renderer (two rounds), and
+  the game staying as a process after its window was closed (`LogTee::stop` in `host/main.cpp` waited until every program started by the game
+  had closed the log pipe; tested on Linux with a stand-in `curl` that leaves a program behind).
+- Measure speed with the player's current settings (`userdata/settings.ini`): the first Hyper Art fix was timed with older ones and fell short.
 - Since 0.2.0: the Fast renderer with FXAA, TAA, FSR, Smooth motion, ambient occlusion, depth of field, real-time lighting, HD textures and
   widescreen menus; big HD packs and FSR's streaks fixed in the usual renderer; the slot machine shown in 4:3; a faster build.
 - No requested work is unfinished.
 
 **Not tested**
-- Everything since 0.2.0 on Windows. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
+- Everything since 0.2.0 on Windows, the shutdown fix included (its Windows part has not been compiled). Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.
 - Smooth motion on a real 120 Hz screen.
-- Hyper Arts other than Lang's Roaring Fang after the speed fix, and story battles with Party size 1 or 2 and Party switching on.
+- Story battles with Party size 1 or 2 and Party switching on.
+- The glow draw programs (`GLOW` in `gs.wgsl`) on other graphics cards. They are used with Vulkan only.
 
 **Known leftovers, none of them asked for yet**
-- On 2026-12-31 the game (build of 2026-12-30) did not end after its window was closed: the log said "window closed", but the process stayed for
-  hours and kept the memory cards locked. Cause not known.
 - `KNOWN_ISSUES.md` still says "dev build only" for TAA and Native loading, but both are in 0.2.0.
 - Battle Speed does nothing in some fights.
 - Two games started at the same instant can clash over `/GS.mem`.

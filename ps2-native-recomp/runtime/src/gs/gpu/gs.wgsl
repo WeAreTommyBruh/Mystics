@@ -31,6 +31,12 @@ override EXPLICIT_FMA: bool = false;
 // the host builds the draw program twice: HAS_MIP = false (plain, the one every draw without mipmap words uses, built at start) and
 // HAS_MIP = true (built in the background, used by the batches that carry a mipmap table). With false every use below folds away.
 override HAS_MIP: bool = false;
+// Glow: light added over the scene in 3D, always with the same drawing modes (glow_setup). Legaia 2's Hyper Arts lay dozens of layers of it over the
+// whole screen, so two copies of the draw program are built for it (gpu.cpp, glow_of). 0: the general program. 1: for batches with large glow sprites
+// among other shapes; such a sprite gets its modes as constants, so its copy of the drawing code comes out short. 2: for batches of nothing but glow,
+// without the general code. The drawing code is the same in all three, only with constants in it, so the picture is too. The extra copy in 1 slows
+// all other shapes down by a tenth or more, and a short copy for the triangles gained nothing there: hence programs of their own.
+override GLOW: u32 = 0u;
 // Maximum bilinear taps along the long axis of a 3D texture's pixel footprint. Zero keeps the GS filter.
 override TEXTURE_FILTER: u32 = 0u;
 
@@ -640,8 +646,20 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
             c = o | 0xFF000000u;
         }
     }
+    var at = prm(8u) + gid.y * w + gid.x;
+    if (psm >= PSMZ32 && prm(19u) != 0u) {
+        // The effects read dozens of depths around each pixel of the window (log_depth in blit.wgsl), so they are kept the way they are read:
+        // as log2, worked out once here, and in squares of 4 x 4 (a cache line then holds neighbours above and below).
+        var z = f32(c & 0xFFFFu) / 65535.0;
+        if (psm == PSMZ32) {
+            z = f32(c) / 4294967295.0;
+        } else if (psm == 0x31u) {
+            z = f32(c & 0xFFFFFFu) / 16777215.0;
+        }
+        c = bitcast<u32>(select(-64.0, log2(z), z > 0.0));
+        at = prm(8u) + (gid.y / 4u) * ((w + 3u) & 0xFFFFFFFCu) * 4u + (gid.x / 4u) * 16u + (gid.y % 4u) * 4u + gid.x % 4u;
+    }
     // DISPLAY allows pictures up to 2048 x 2048, more than a field's area of `scratch` holds: never write past its end
-    let at = prm(8u) + gid.y * w + gid.x;
     if (at < arrayLength(&scratch)) {
         scratch[at] = c;
     }
@@ -1732,20 +1750,53 @@ fn edge_at(ax: f32, ay: f32, bx: f32, by: f32, qx: f32, qy: f32) -> f32 {
     return select(w, -w, swap);
 }
 
-fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
+// The modes of a glow, in the words of a set-up (gpu.cpp has the same numbers: glow_of). Flags: smooth shading, texture (or none), fog, blending,
+// alpha test, depth test, no depth write, colours clamped, texture alpha, bilinear (F_MARK is left out: plot() never marks a glow). Modes: alpha
+// test NEVER that keeps the colour, depth GEQUAL, MODULATE, Cs * As + Cd. How the texture wraps is left open.
+const GLOW_FLAGS: u32 = 0xEA4Fu;
+const GLOW_MODES: u32 = 0x48210u;
+const WRAP_MODES: u32 = 0xF000000u;
+const SLOPED: u32 = 0x1000u;  // added to word 1 of a glow triangle: its depth is not the same everywhere, so it is never a flat 2D piece
+
+// Word 1 of a textured glow: its kind and kFilterTexture (gpu.cpp), which it always has while the texture filter is on.
+fn glow_word1(word1: u32, kind: u32) -> u32 {
+    if (TEXTURE_FILTER != 0u) {
+        return 0x800u | kind;
+    }
+    return (word1 & 0x800u) | kind;
+}
+
+fn glow_setup(s: Setup) -> Setup {
+    var g = s;
+    g.flags = GLOW_FLAGS;
+    g.modes = GLOW_MODES | (s.modes & WRAP_MODES);
+    g.tpsm = PSMT8;
+    g.cpsm = PSMCT32;
+    g.fpsm = PSMCT32;
+    g.fbmsk = 0u;
+    g.dec = s.dec & 0xFFFFFFFu;
+    return g;
+}
+
+fn is_glow_sprite(s: Setup, word1: u32) -> bool {
+    return kept && word1 == glow_word1(word1, 1u) && (s.flags & ~F_MARK) == GLOW_FLAGS && (s.modes & ~WRAP_MODES) == GLOW_MODES && s.tpsm == PSMT8 && s.dec < 0x10000000u &&
+        s.cpsm == PSMCT32 && s.fpsm == PSMCT32 && s.fbmsk == 0u;
+}
+
+fn shade_at(p: u32, word1: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
     rt_copy = false;
-    // word 1: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource),
+    // word 1 of the shape: the kind of shape in the low byte, bit 8 when the texture is an upscaled picture the GS drew (gpu.cpp, kUpscaledSource),
     // bit 9 when a nearest triangle reads strictly its own framebuffer pixel (gpu.cpp, kSelfTex)
-    let kind = data[p + 1u] & 0xFFu;
-    upscaled_source = (data[p + 1u] & 0x100u) != 0u;
-    rendered_source = (data[p + 1u] & 0x400u) != 0u;
-    self_tex = (data[p + 1u] & 0x200u) != 0u;
+    let kind = word1 & 0xFFu;
+    upscaled_source = (word1 & 0x100u) != 0u;
+    rendered_source = (word1 & 0x400u) != 0u;
+    self_tex = (word1 & 0x200u) != 0u;
     var at: Attr;
     var filter_texture = false;
     var footprint = Footprint(vec2<f32>(0.0), 1.0, 1u);
     sharp_sprite = false;
     piece_2d = kind != 0u;
-    let allow_filter = (data[p + 1u] & 0x800u) != 0u;  // gpu.cpp kFilterTexture
+    let allow_filter = (word1 & 0x800u) != 0u;  // gpu.cpp kFilterTexture
     switch kind {
         case 0u {
             let x0 = fat(p + 4u);
@@ -1772,7 +1823,7 @@ fn shade_at(p: u32, s: Setup, x: i32, y: i32, k: u32, px: f32, py: f32) {
             // in hair). So: textured, one depth, one horizontal and one vertical edge.
             let flat = y0 == y1 || y1 == y2 || y2 == y0;
             let upright = x0 == x1 || x1 == x2 || x2 == x0;
-            let level = fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
+            let level = (word1 & SLOPED) == 0u && fat(p + 25u) == 0.0 && fat(p + 26u) == 0.0;
             let rect = flat && upright && level && has(s, F_TME);
             let ui = rect || (level && has(s, F_FST) && !has(s, F_ZTE));
             // For `marks`, an untextured one counts too when drawn in screen coordinates (FST: 3D is drawn with STQ): Legaia 2's
@@ -2113,7 +2164,27 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
             s.mip_at = mips + si * MIP_WORDS;
             s.mip = data[s.mip_at];
         }
-        shade_at(p, s, x, y, k, px, py);
+        let word1 = data[p + 1u];
+        if (GLOW == 2u) {
+            // every shape is one of these three (glow_of); the calls are apart so that each is built for its kind
+            kept = true;
+            alias_serial = 0u;
+            if ((word1 & 1u) != 0u) {
+                shade_at(p, glow_word1(word1, 1u), glow_setup(s), x, y, k, px, py);
+            } else if (has(s, F_TME)) {
+                shade_at(p, glow_word1(word1, 0u) | SLOPED, glow_setup(s), x, y, k, px, py);
+            } else {
+                var g = glow_setup(s);
+                g.flags = GLOW_FLAGS & ~F_TME;
+                shade_at(p, SLOPED, g, x, y, k, px, py);
+            }
+        } else if (GLOW == 1u && is_glow_sprite(s, word1)) {
+            kept = true;
+            alias_serial = 0u;
+            shade_at(p, glow_word1(word1, 1u), glow_setup(s), x, y, k, px, py);
+        } else {
+            shade_at(p, word1, s, x, y, k, px, py);
+        }
     }
     if (kept) {
         if (frame_written) {

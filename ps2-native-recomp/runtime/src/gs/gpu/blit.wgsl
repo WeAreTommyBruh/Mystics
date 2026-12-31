@@ -457,15 +457,11 @@ fn fsr_scene(uv: vec2<f32>) -> vec3<f32> {
 // nearest depth (log2 0) for 2D overlays and composited layers whose depth does not represent their visible surface.
 const kSky: f32 = -64.0;  // nothing drawn with depth (sky, backdrop): as far as can be
 
+// (the display step of gs.wgsl keeps it as log2, kSky for none, in squares of 4 x 4)
 fn log_depth(x: i32, y: i32) -> f32 {
     let cx = u32(clamp(x, 0, i32(blit.width) - 1));
     let cy = u32(clamp(y, 0, i32(blit.height) - 1));
-    let raw = pixels[blit.depth + cy * blit.width + cx];
-    var z = f32(raw & 0xFFFFu) / 65535.0;
-    if (blit.zpsm == 0x30u) { z = f32(raw) / 4294967295.0; }
-    if (blit.zpsm == 0x31u) { z = f32(raw & 0xFFFFFFu) / 16777215.0; }
-    if (z <= 0.0) { return kSky; }
-    return log2(z);
+    return bitcast<f32>(pixels[blit.depth + (cy / 4u) * ((blit.width + 3u) & 0xFFFFFFFCu) * 4u + (cx / 4u) * 16u + (cy % 4u) * 4u + cx % 4u]);
 }
 
 // One step of the stored depth at log depth d, in log2: far away the value is small and one step is a large ratio (Legaia 2's battle

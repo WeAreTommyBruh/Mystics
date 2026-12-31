@@ -243,13 +243,18 @@ public:
         if (pipe(fds) != 0) return false;
         saved_ = dup(2);
         if (saved_ < 0) saved_ = open("/dev/null", O_WRONLY);
+        // a program started from here gets stderr itself (2), not these
+        for (const int fd : {fds[0], fds[1], saved_}) fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (dup2(fds[1], 2) < 0) return false;
 #endif
         read_fd_ = fds[0];
         write_fd_ = fds[1];
         homes_ = &ps2::os::home_names();  // read now, before a crash handler may need it (it must not allocate)
         active_ = true;
-        thread_ = std::thread([this] { pump(); });
+        thread_ = std::thread([this] {
+            pump();
+            ended_.store(true);
+        });
         if (!file_) std::fprintf(stderr, "[log] no log file could be made in %s or in the temporary folder: this log is not written to disk\n", ps2::os::utf8(folder).c_str());
         else if (place != folder) std::fprintf(stderr, "[log] %s cannot be written to; this log is written to %s instead\n", ps2::os::utf8(folder).c_str(), path_.c_str());
         else std::fprintf(stderr, "[log] this log is also written to %s\n", path_.c_str());
@@ -291,24 +296,36 @@ public:
     }
 
     // stderr goes straight to where it went before; the file is closed. Safe to call twice.
+    // The copy thread ends at the marker written here, not at the end of the pipe: a program the game started (a browser, a helper it left
+    // behind) has the pipe as its stderr, so the end came only when that program closed, and until then the closed game stayed as a process
+    // that kept the memory cards locked (seen on 2026-12-31).
     void stop() {
         if (!active_) return;
-        flush(500);
-        active_ = false;
 #ifdef _WIN32
         _dup2(saved_, err_fd_);
         _setmode(err_fd_, _O_BINARY);
         SetStdHandle(STD_ERROR_HANDLE, reinterpret_cast<HANDLE>(_get_osfhandle(err_fd_)));
-        _close(write_fd_);
 #else
         dup2(saved_, 2);
-        close(write_fd_);
 #endif
+        ending_.store(true);
+        // sent again now and then: a marker that two reads of the pipe cut in two is not seen
+        for (int waited = 0; !ended_.load() && waited < 5000; ++waited) {
+            if (waited % 250 == 0) put(write_fd_, kMarker, sizeof kMarker - 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        active_ = false;
+        if (!ended_.load()) {  // the copy thread is stuck (a disk that does not answer): the program ends without it
+            if (thread_.joinable()) thread_.detach();
+            return;
+        }
         if (thread_.joinable()) thread_.join();
 #ifdef _WIN32
+        _close(write_fd_);
         _close(read_fd_);
         _close(saved_);
 #else
+        close(write_fd_);
         close(read_fd_);
         close(saved_);
 #endif
@@ -372,6 +389,7 @@ private:
                 chunk.remove_prefix(at + sizeof kMarker - 1);
                 take({}, true);  // everything written before the flush is out, also an end held back by take()
                 ++seen_;
+                if (ending_.load()) return;  // stop() sets it before its marker
             }
         }
     }
@@ -424,6 +442,8 @@ private:
     std::thread thread_;
     std::mutex m_;
     std::atomic<std::uint64_t> sent_{0}, seen_{0};
+    std::atomic<bool> ending_{false};  // stop(): the copy thread ends at the next marker
+    std::atomic<bool> ended_{false};   // and has ended
     std::uint64_t written_ = 0;
     std::deque<std::string> ring_;
     std::vector<std::string> head_;

@@ -23,14 +23,16 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   (`PS2_TUNED=0 ./build.sh` builds without them).
 - With the Fast renderer at 4x and no speed limit, on a Ryzen 5 3400G with an RX 5600 XT: about 350 fps in a boss battle (PCSX2 2.8.2: 320),
   325 in 16:9, and 257 on the world map (PCSX2: 253).
-- Hyper Arts with big light effects no longer slow down with the usual renderer at 4x with SSAA and the 8x texture filter. In the light
-  pillars of Lang's Roaring Fang a frame took 17.5 ms on an RX 5600 XT, too long for 60 fps, and now takes 14.4. Battles and walking around
-  gain 6 to 17 % too. The picture is the same.
+- Hyper Arts with big light effects slow down much less with the usual renderer. On an RX 5600 XT at 4x with SSAA, the 8x texture filter,
+  Smooth motion, ambient occlusion and real-time lighting, the light pillars of Lang's Roaring Fang now take about 15 ms a frame and Avalon's
+  Nothingness 13.5. They took 20 and 22, too long for 60 fps. Fights and walking around are faster too. The picture is the same.
 
 ### Fixed
 - With Party switching on and Party size 1 or 2, the reserve members joined the fight as extra fighters. The results screen then showed blank
   members with LV 0, the EXP was split with them, and the Switch Party button was missing. They now wait as reserves, as with a party of
   three. A member you switch in stays in the party after the battle.
+- The game could stay in memory after you closed it, with the memory cards locked, so the next start had no saves. It happened when a program
+  the game had started was still running. It no longer waits for that program.
 - The Phorchoon slot machine was out of shape in widescreen, with the coin count outside its box. It is now shown in 4:3, and widescreen
   comes back when you leave it.
 - With Anti-blur on (the default), FSR left fine horizontal streaks and small steps on slanted edges and soft ground. It now enlarges the

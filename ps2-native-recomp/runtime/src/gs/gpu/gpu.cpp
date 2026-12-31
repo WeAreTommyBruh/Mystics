@@ -184,6 +184,12 @@ WGPUComputePipeline g_raster_mip = nullptr;
 // The draw program for batches whose tile lists are kept per strip (PS2_GPU_STRIPS, STRIPS in gs.wgsl), plain and with mipmap levels (built with
 // g_raster_mip); nullptr without strips.
 WGPUComputePipeline g_raster_strips = nullptr, g_raster_strips_mip = nullptr;
+// The draw programs for batches of nothing but glow, and with large glow sprites among other shapes (glow_of, GLOW in gs.wgsl). Built after
+// g_raster_mip in its thread; nullptr until then and where they are not used.
+enum Glow : std::uint8_t { kNoGlow, kSomeGlow, kOnlyGlow };  // the values of GLOW
+std::atomic<WGPUComputePipeline> g_raster_some_glow{nullptr}, g_raster_only_glow{nullptr};
+bool g_vulkan = false;         // the chip is used through Vulkan
+bool g_glow_programs = false;  // GLOW is used (compile): Vulkan only, where compilers are quick; FXC takes long over every copy of the drawing code
 std::thread *g_raster_mip_thread = nullptr;  // never destroyed: a running thread's destructor at exit would end the program
 std::atomic<bool> g_raster_mip_ready{false};
 std::mutex g_raster_mip_lock;
@@ -194,18 +200,21 @@ struct Command {
     std::uint32_t param;
     bool mip = false;  // kRaster only: the batch carries a mipmap table, so it needs the draw program built with HAS_MIP (g_raster_mip)
     bool strips = false;  // kRaster only: the batch's tile lists are kept per strip (g_raster_strips)
+    Glow glow = kNoGlow;  // kRaster only: glow_of
 };
 
 // The program a draw command runs. A batch with a mipmap table runs the HAS_MIP program, and waits here, once, until it is built.
 WGPUComputePipeline pipeline_of(const Command &c) {
     if (c.pipeline != kRaster) return g_pipelines[c.pipeline];
+    if (c.glow != kNoGlow && !c.strips)  // never waited for: until it is there the general program draws the same picture
+        if (WGPUComputePipeline glow = (c.glow == kOnlyGlow ? g_raster_only_glow : g_raster_some_glow).load(std::memory_order_acquire)) return glow;
     if (!c.mip) return c.strips ? g_raster_strips : g_pipelines[kRaster];
     if (!g_raster_mip_ready.load(std::memory_order_acquire)) {
         std::lock_guard<std::mutex> lock(g_raster_mip_lock);
         if (!g_raster_mip_ready.load(std::memory_order_acquire)) {
             const auto start = std::chrono::steady_clock::now();
-            if (g_raster_mip_thread && g_raster_mip_thread->joinable()) g_raster_mip_thread->join();
-            g_raster_mip_ready.store(true, std::memory_order_release);
+            // (the thread itself goes on with the glow programs, which nobody waits for)
+            while (!g_raster_mip_ready.load(std::memory_order_acquire)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
             std::fprintf(stderr, "[gpu] waited %.0f ms for the mipmap draw program\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         }
     }
@@ -2831,9 +2840,9 @@ bool keeps_pixels() {
 }
 
 // True when the mipmap words of the batch can change a pixel. They also say which filter a texture gets nearer and further away, and most
-// setups that have them read level 0 only; a 3D triangle that the texture filter smooths is bilinear whatever they say (`filter_texture` in
-// plot(), gs.wgsl), so a batch of nothing but such triangles runs the plain draw program, which is quicker (Legaia 2's light pillars in a Hyper
-// Art: dozens of layers of glow over the whole screen).
+// setups that have them read level 0 only, with the filter that the setup names anyway. A 3D triangle that the texture filter smooths is
+// bilinear whatever they say (`filter_texture` in plot(), gs.wgsl). A batch without a shape that needs them runs a draw program without
+// mipmap levels, which is quicker (Legaia 2's light pillars in a Hyper Art: dozens of layers of glow over the whole screen).
 bool needs_mips(std::uint32_t prims) {
     const Batch &b = g_batch;
     if (!b.any_mip) return false;
@@ -2841,7 +2850,15 @@ bool needs_mips(std::uint32_t prims) {
         const std::uint32_t *rec = b.prims.data() + i * kPrimWords;
         const std::uint32_t *mip = b.mips.data() + rec[0] * kMipWords;
         if (!mip[0]) continue;
-        if (mip_top_of(mip) || !g_texture_filter || !(rec[1] & kFilterTexture) || (rec[1] & kKindMask) != 0u) return true;
+        if (mip_top_of(mip)) return true;
+        // Level 0 only: what is left is the filter, MMAG near and MMIN far, or with LCM = 1 always one of the two, by the sign of K (mip_pick_lod in
+        // gs.wgsl). When it is the one that the setup's flag names, the words change nothing.
+        const std::uint32_t mmin = (mip[0] >> 5) & 7u;
+        const bool mag = (mip[0] & 16u) != 0, min = mmin == 1 || mmin >= 4, fixed = (mip[0] & 1u) != 0;  // bilinear near, bilinear far, LCM
+        const bool positive = static_cast<std::int32_t>(((mip[0] >> 16) & 0xFFFu) << 20) > 0;
+        const bool bilinear = (b.setups.data()[rec[0] * kSetupWords] & 16384u) != 0;
+        if (fixed ? (positive ? min : mag) == bilinear : mag == bilinear && min == bilinear) continue;
+        if (!g_texture_filter || !(rec[1] & kFilterTexture) || (rec[1] & kKindMask) != 0u) return true;
         // the shader's `ui`: a flat piece in 2D keeps its own filter
         const auto at = [&](int word) {
             float f;
@@ -2855,6 +2872,37 @@ bool needs_mips(std::uint32_t prims) {
         if (box || ((flags & 16u) && !(flags & 512u))) return true;
     }
     return false;
+}
+
+// The glow in the batch: light added over the scene in 3D, with depth tested but not written (GLOW in gs.wgsl, whose glow_setup takes these checks for
+// granted). For a kept batch without mipmap table, after plan_decodes. PS2_GPU_GLOW=0 turns the glow programs off.
+Glow glow_of(std::uint32_t prims) {
+    constexpr std::uint32_t kFlags = 0xEA4Fu, kTextured = 2u, kMark = 0x10000u, kModes = 0x48210u, kWrap = 0xF000000u;
+    // (kFilterTexture: with the texture filter on every glow has it; with it off it still says how a sprite is sharpened, see `filter_texture` in shade_at)
+    const std::uint32_t filtered = g_texture_filter ? kFilterTexture : 0u, either = g_texture_filter ? 0u : kFilterTexture;
+    const Batch &b = g_batch;
+    if (!g_glow_programs || !prims || b.fpsm != 0) return kNoGlow;
+    bool only = true;
+    std::uint64_t sprites = 0;  // pixels in the boxes of the glow sprites
+    for (std::uint32_t i = 0; i < prims; ++i) {
+        const std::uint32_t *rec = b.prims.data() + i * kPrimWords;
+        const std::uint32_t *w = b.setups.data() + rec[0] * kSetupWords;
+        const bool textured = (w[0] & kTextured) != 0;
+        bool glow = ((w[0] & ~kMark) | kTextured) == kFlags && (w[7] & ~kWrap) == kModes && w[4] == 0 &&
+                    (!textured || (w[14] == 0x13u && w[16] == 0 && w[24] < 0x10000000u));  // an 8-bit texture with 32-bit colours, decoded, not an HD one
+        if (glow && textured && (rec[1] & ~either) == (filtered | 1u)) {
+            sprites += static_cast<std::uint64_t>((rec[3] & 0xFFFFu) - (rec[2] & 0xFFFFu) + 1) * ((rec[3] >> 16) - (rec[2] >> 16) + 1);
+            continue;
+        }
+        if (!only) continue;
+        float dz1, dz2;
+        std::memcpy(&dz1, rec + 25, sizeof dz1);
+        std::memcpy(&dz2, rec + 26, sizeof dz2);
+        // (a triangle at one depth may be a flat 2D piece, which the general code looks into)
+        only = glow && (rec[1] & ~either) == (textured ? filtered : 0u) && (dz1 != 0.0f || dz2 != 0.0f);
+    }
+    if (only) return kOnlyGlow;
+    return sprites >= 4u * 640u * 448u ? kSomeGlow : kNoGlow;  // four screens of it: enough to outweigh what the other shapes lose
 }
 
 // `shared_depth`: the batch's frame and depth buffer share memory (flush_batch); the copy then also covers the words both can reach, which the
@@ -3209,8 +3257,9 @@ void flush_batch() {
             alias_serial = serial;
         }
     }
+    const bool kept = snapshot == 0 && shared_depth.lo >= shared_depth.hi && keeps_pixels();
     const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, lists.tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, mip_offset,
-                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, snapshot == 0 && shared_depth.lo >= shared_depth.hi && keeps_pixels() ? 1u : 0u});
+                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, kept ? 1u : 0u});
     note_raster(prims, lists.tiles, lists.total, snapshot);
     if (stat::g_on) {
         stat::batch(prims, kWhyName[g_why]);
@@ -3225,6 +3274,7 @@ void flush_batch() {
     if (g_bench.capturing && hw::enabled()) hw::capture_batch(static_cast<std::uint32_t>(g_bench.subs.size()), static_cast<std::uint32_t>(g_commands.size()), b.prims.data(), prims, b.setups.data(), static_cast<std::uint32_t>(b.setups.size() / kSetupWords));
     if (alias_serial && b.zwrite) dispatch_linear(kZMerge, alias_w * alias_h, push_params({setup_offset, alias_list, 0, alias_x, alias_y, alias_w, alias_w * alias_h}));  // clears the list
     Command raster{kRaster, 0, 0, param, mip_offset != 0xFFFFFFFFu};
+    if (kept && !raster.mip) raster.glow = glow_of(prims);
     set_raster_grid(raster, lists);
     g_commands.push_back(raster);
     g_shape_params.push_back(param);
@@ -4245,6 +4295,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     }
     Pipeline current = kPipelines;
     bool current_mip = false, current_strips = false;  // a batch kept per strip runs another program (g_raster_strips)
+    Glow current_glow = kNoGlow;
     ++g_submits;
     ++g_total_passes;
     static const unsigned skip = [] {  // PS2_GPU_SKIP=raster,snapshot: leave these kinds of work out (the picture is wrong; only to see what they cost)
@@ -4268,12 +4319,13 @@ void submit(WGPUTextureView present_view = nullptr) {
             pass = wgpuCommandEncoderBeginComputePass(enc, &cd);
             current = kPipelines;
         }
-        if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips) {
+        if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips || c.glow != current_glow) {
             wt::Scope s(wt::kSetPipeline);
             wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
             current = c.pipeline;
             current_mip = c.mip;
             current_strips = c.strips;
+            current_glow = c.glow;
         }
         const std::uint32_t offset = c.param * kParamStride;
         {
@@ -4465,16 +4517,18 @@ double bench_time(const std::vector<BenchBuffers> &bufs, unsigned skip, unsigned
             WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, nullptr);
             Pipeline current = kPipelines;
             bool current_mip = false, current_strips = false;
+            Glow current_glow = kNoGlow;
             for (std::size_t n = 0; n < g_bench.subs[i].commands.size(); ++n) {
                 const Command &c = g_bench.subs[i].commands[n];
                 if (skip & (1u << c.pipeline)) continue;
                 if (size_filter && size_filter <= 2 && c.pipeline == kRaster && ((c.x * c.y <= 8u) == (size_filter == 1))) continue;  // 1: leave out the small runs (8 tiles or fewer), 2: leave out the big ones
                 if (size_filter >= 3 && c.pipeline == kRaster && (g_bench_glow[i][n] != 0) == (size_filter == 3)) continue;  // 3: leave out the full-screen sprite passes (lane glow), 4: leave out all the others
-                if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips) {
+                if (c.pipeline != current || c.mip != current_mip || c.strips != current_strips || c.glow != current_glow) {
                     wgpuComputePassEncoderSetPipeline(pass, pipeline_of(c));
                     current = c.pipeline;
                     current_mip = c.mip;
                     current_strips = c.strips;
+                    current_glow = c.glow;
                 }
                 const std::uint32_t offset = c.param * kParamStride;
                 wgpuComputePassEncoderSetBindGroup(pass, 0, bufs[i].group, 1, &offset);
@@ -5473,10 +5527,12 @@ static bool open_backend([[maybe_unused]] std::uint32_t backends, const char *na
     bool selected_dx12 = false;
     g_vendor_id = 0;
     g_navi10_vulkan = false;
+    g_vulkan = false;
     WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
     if (wgpuAdapterGetInfo(adapter, &info) == WGPUStatus_Success) {
         selected_dx12 = info.backendType == WGPUBackendType_D3D12;
         g_vendor_id = info.vendorID;
+        g_vulkan = info.backendType == WGPUBackendType_Vulkan;
 #if defined(__linux__) && !defined(__ANDROID__)
         g_navi10_vulkan = info.backendType == WGPUBackendType_Vulkan && info.vendorID == 0x1002 && info.deviceID == 0x731Fu;
 #endif
@@ -5991,13 +6047,16 @@ static bool compile_pipelines() {
     const bool edges = g_scale_edges;
     // `mip`: the draw program that reads mipmap levels (HAS_MIP in gs.wgsl); without it the program is the plain one. `strips`: the draw program for
     // lists per strip (STRIPS in gs.wgsl, PS2_GPU_STRIPS)
-    auto make_pipeline = [=](int entry, bool mip, bool strips = false) {
+    // `glow`: the draw programs for batches with glow (GLOW in gs.wgsl)
+    const bool glow_programs = g_glow_programs = g_vulkan && os::env("PS2_GPU_GLOW") != "0" &&
+                                                 (shader_text.empty() || shader_text.find("override GLOW") != std::string::npos);
+    auto make_pipeline = [=](int entry, bool mip, bool strips = false, Glow glow = kNoGlow) {
         WGPUComputePipelineDescriptor cd = WGPU_COMPUTE_PIPELINE_DESCRIPTOR_INIT;
         cd.layout = g_pipeline_layout;
         cd.compute.module = module;
         cd.compute.entryPoint = view(kEntryPoints[entry]);
         // a shader loaded with PS2_GS_SHADER may lack the later constants; each is listed only when the shader declares it
-        WGPUConstantEntry constants[10];
+        WGPUConstantEntry constants[11];
         std::size_t count = 0;
         const auto set = [&](bool declared, const char *key, double value) {
             if (!declared) return;
@@ -6016,6 +6075,7 @@ static bool compile_pipelines() {
         set(has_strips, "STRIPS", strips && !split ? 1.0 : 0.0);    // (the plain programs get false and TILE rows)
         set(has_split, "SPLIT", strips && split ? 1.0 : 0.0);        // the strip programs of split tiles
         set(has_strips, "ROWS", strips ? 2.0 : static_cast<double>(tile));
+        set(glow_programs, "GLOW", static_cast<double>(glow));
         cd.compute.constantCount = count;
         cd.compute.constants = constants;
         return wgpuDeviceCreateComputePipeline(g_device, &cd);
@@ -6029,6 +6089,8 @@ static bool compile_pipelines() {
         g_raster_mip_thread = nullptr;
     }
     if (g_raster_mip) wgpuComputePipelineRelease(g_raster_mip);
+    for (auto *glow : {&g_raster_some_glow, &g_raster_only_glow})
+        if (WGPUComputePipeline old = glow->exchange(nullptr)) wgpuComputePipelineRelease(old);
     if (g_raster_strips) wgpuComputePipelineRelease(g_raster_strips);
     if (g_raster_strips_mip) wgpuComputePipelineRelease(g_raster_strips_mip);
     for (int i = 0; i < kPipelines; ++i) {
@@ -6044,10 +6106,15 @@ static bool compile_pipelines() {
         if (users->fetch_sub(1) == 1) wgpuShaderModuleRelease(module);
     };
     const bool strips = g_strips || split;
-    const auto build_mip = [make_pipeline, release_module, strips]() {
+    const auto build_mip = [make_pipeline, release_module, strips, glow_programs]() {
         const auto start = std::chrono::steady_clock::now();
         g_raster_mip = make_pipeline(kRaster, true);
         if (strips) g_raster_strips_mip = make_pipeline(kRaster, true, true);
+        g_raster_mip_ready.store(true, std::memory_order_release);
+        if (glow_programs) {
+            g_raster_only_glow.store(make_pipeline(kRaster, false, false, kOnlyGlow), std::memory_order_release);
+            g_raster_some_glow.store(make_pipeline(kRaster, false, false, kSomeGlow), std::memory_order_release);
+        }
         std::fprintf(stderr, "[gpu] mipmap draw program %s in %.0f ms\n", g_raster_mip ? "compiled" : "FAILED (levels are ignored)", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
         release_module();
     };
