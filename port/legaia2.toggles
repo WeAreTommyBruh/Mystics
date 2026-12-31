@@ -82,13 +82,17 @@
 # fourth word) and its sound bank, while the halfword 0x10024 is 1. The host keeps that unit hidden until a switch.
 00117DC0 2A220005 00010024 1
 00117DD4 24110004 00010024 1
-# The fifth place (the second reserve; the host writes the list's fifth word, -1 for none) is loaded as unit 9. Party units are 0 to 3 and
-# enemies 4 to 9, of which setup fills four at most, so 9 is free, and it has a stat block (there are ten). The loader (0x125440) counts the
-# party at gp-0x61EC and takes no fifth: slti v0,a0,4 -> 5. At that one call (the count is 4) the unit's number is 9 instead of the count
-# (daddu s6,a0,zero -> addiu s6,zero,9) and the count stays 4 (addiu a3,s6,1 -> addiu a3,zero,4).
+# The two reserves have units of their own at every party size: the fourth place is unit 3, the fifth (the second reserve; the host writes the
+# list's fifth word, -1 for none) is unit 9. Party units are 0 to 3 and enemies 4 to 9, of which setup fills four at most, so 9 is free, and
+# it has a stat block (there are ten). The loader (0x125440) gives a member the party count (gp-0x61EC) as the unit's number and adds one to it.
+# With a party of three the count is 3 at the fourth place, but with one or two (Party size) the reserves went into units 1 and 2 and fought
+# as members the list does not have. The condition is the place being loaded (gp-0xE80): at 3 the count is taken as 3 (lw a0 -> addiu
+# a0,zero,3), and the host puts it back for a smaller party (system.cpp keep_reserve_hidden); at 4 the unit is 9 (daddu s6,a0,zero ->
+# addiu s6,zero,9) and the count stays as it is (addiu a3,s6,1 -> lw a3,-0x61EC(gp)). slti v0,a0,4 -> 5 lets the fifth in.
+00125530 24040003 004A43F0 3
 00125534 28820005 00010024 1
-0012553C 24160009 0049F084 4
-00125558 24070004 0049F084 4
+0012553C 24160009 004A43F0 4
+00125558 8F879E14 004A43F0 4
 # Its stat block (0x290F48, called by the loader with the unit's number): units 0 to 3 are looked up in the party list, the rest in the enemies'.
 # While the fifth place loads (gp-0xE80, the place being loaded, is 4) unit 9 is looked up in the party list too, as place 4 (slti
 # v0,t9,4 -> 10; sll v1,t9,2 -> addiu v1,zero,0x10). Without it the member had level 1 and 1 HP.

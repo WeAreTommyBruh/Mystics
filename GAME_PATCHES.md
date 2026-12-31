@@ -271,6 +271,9 @@ list member by member with loading waits between them, so a list filled in the f
 is read. Going back to 3 fills the list from the party order once, while walking about. The Gameplay page also has **Solo battles** and **Duo battles**
 rows: switches for Party size 1 and 2 (the same setting; off goes back to 3).
 
+**With Party switching on (2026-12-31):** the two reserves, the fourth and fifth of the party order, are loaded for any Party size and wait
+in units 3 and 9 (`docs/party-switch-re.md`, step 7). Lang cannot be switched out, so with Party size 1 and Lang first nobody can be switched.
+
 **Four members (tried 2026-12-13, not kept):** toggles that made battle setup's loops take four places (`0x117DC0 slti 3` -> 4,
 `0x117DD4 addiu s1,2` -> 3) did load a fourth member, but the battle has only three places on screen and in its status boxes: the
 fourth was drawn over the first (two names and HP numbers in one box). The battle code is built for three throughout, so there is no

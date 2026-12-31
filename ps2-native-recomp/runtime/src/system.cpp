@@ -282,8 +282,8 @@ void run_test_calls() {
 }
 
 // Legaia 2 in-battle party switch (docs/party-switch-re.md). With the halfword 0x10024 at 1, battle setup loads the first reserve
-// (the list's fourth word) into unit 3 (code toggles 0x117DC0 / 0x117DD4); keep_reserve_hidden puts the party count back to 3 once
-// setup is done so the HUD and turns use three places. swap_battle_place exchanges place `place` with unit 3: the unit bytes, the
+// (the list's fourth word) into unit 3 (code toggles 0x117DC0 / 0x117DD4); keep_reserve_hidden puts the party count back to the party's own
+// once setup is done so the HUD and turns use its places only. swap_battle_place exchanges place `place` with unit 3: the unit bytes, the
 // actor pointer, the stat block (the results read block i and list[i]), the list words and where the two actors stand.
 namespace party_switch {
 constexpr std::uint32_t kUnits = 0x49F018, kUnitSize = 0x1560, kActors = 0x325240, kBlocks = 0x417528, kBlockSize = 0xB0;
@@ -337,10 +337,16 @@ void unhide_reserve(const Reserve &r) {
     wr(kActors + 4 * r.unit, rd(r.saved_actor));
     wr(unit_at(r.unit) + kUnitFlags, rd(r.saved_flags));
 }
+// The members the battle has without the reserves: the list's first three words that are not empty (Party size 1 and 2 leave some empty)
+std::uint32_t party_places() {
+    std::uint32_t n = 0;
+    for (std::uint32_t i = 0; i < 3; ++i) n += static_cast<std::int32_t>(rd(kList + 4 * i)) >= 0;
+    return n;
+}
 // The list's fifth word: the party order's fifth member, where the fourth is the order's too (a script's own list has -1 there). Written
 // until the four before it are loaded.
 void write_second_reserve() {
-    if (rd(kSwitch) != 1 || (in_battle() && rd(kPartyCount) >= 3)) return;
+    if (rd(kSwitch) != 1 || (in_battle() && (rd(kPartyCount) >= 3 || rd(kReserves[0].saved_actor)))) return;
     const std::int32_t first = static_cast<std::int32_t>(rd(kList + 4 * 3));
     const std::int32_t second = static_cast<std::int8_t>(PS2_RAM[kOrder + 4]);
     const bool ours = first >= 0 && first == static_cast<std::int8_t>(PS2_RAM[kOrder + 3]) && second >= 0 && second <= 4 && second != first;
@@ -352,18 +358,26 @@ void keep_reserve_hidden() {
         for (const Reserve &r : kReserves) if (rd(r.saved_actor)) wr(r.saved_actor, 0);
         return;
     }
-    if (rd(kSwitch) != 1 || rd(kPartyCount) != 4) return;
+    if (rd(kSwitch) != 1) return;
+    // The fourth place's load leaves the count at 4 (port/legaia2.toggles). A party of three keeps that until the menu; a smaller one gets its
+    // own count back at once, so the rest of setup (where they stand, the status boxes) is that of a party of one or two.
+    const std::uint32_t places = party_places();
+    if (places < 3) {
+        if (rd(kPartyCount) == 4) wr(kPartyCount, places);
+    } else if (rd(kPartyCount) != 4) {
+        return;
+    }
     // Until the first party menu a reserve is still a member to the battle (the count stays 4 through setup), and the opening camera
     // would show them at the formation's spots: they wait off-stage from the moment they have an actor
     const bool menu = party_menu_up();
     for (const Reserve &r : kReserves) {
         if (static_cast<std::int32_t>(rd(kList + 4 * r.place)) < 0) continue;
         const std::uint32_t a = rd(kActors + 4 * r.unit) & 0x1FFFFFFu;
-        if (!valid_actor(a)) continue;
+        if (!valid_actor(a) || rd(r.saved_actor)) continue;  // not loaded yet, or hidden before (an enemy called in as the sixth has unit 9)
         if (menu) hide_reserve(r);
-        else if (!rd(r.saved_actor)) put_off_stage(a);
+        else put_off_stage(a);
     }
-    if (menu) wr(kPartyCount, 3);
+    if (menu && places == 3) wr(kPartyCount, 3);
 }
 
 // While the party menu is up the game already reads the first attacker's motions (0x129858) and keeps the place they are for in gp-0xFCC.

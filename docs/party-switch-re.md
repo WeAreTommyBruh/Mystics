@@ -287,3 +287,21 @@ Gather Crabs and four Avalons. NOT VERIFIED: a battle that calls in more enemies
 
 The reserves waited at z 120000, which an open field shows behind the enemies (seen by the owner, 2026-12-29). They now wait at 1.0e8, less than
 a pixel tall. The new distance was tested on the forest stage only.
+
+## Step 7 (2026-12-31): parties of one and two
+
+The loader `0x125440` numbers a party unit by the count so far (`0x49F084`). With Party size 1 or 2 the count is 1 or 2 when the fourth place
+is loaded, so the reserves went into units 1 and 2 and fought as members that the party list (`0x314808`) does not have. Seen by the owner:
+two blank panels with LV 0 on the results screen, the EXP divided by three, no Switch Party button.
+
+The toggles now go by the place being loaded (gp-0xE80, `0x4A43F0`), not by the count: at place 3 the count is taken as 3 (`0x125530`), so the
+unit is 3; at place 4 the unit is 9 (`0x12553C`) and the count stays (`0x125558`). The count is then 4 whatever the party's size, and the host
+(`system.cpp`, `keep_reserve_hidden`) puts back the number of the list's first three places that are filled.
+
+**Results (test fights from the Demiurge Tower save, Gather Crab, to the end of the battle):**
+* PASS. Party size 1: Lang alone, the button shows, one panel, all the EXP. The build before showed the owner's screen.
+* PASS. Party size 2, without a switch and with Sharon switched into place 1: two panels, party order 0 3 2 1 4 afterwards.
+* PASS. Party size 3 with Ayne switched into place 2: order 0 1 4 3 2 afterwards, and the field menu lists Lang, Maya, Ayne.
+* PASS. Party size 1 with Sharon first in the order, Ayne switched into place 0: Ayne fights, gets the EXP and is first afterwards.
+* PASS. Party size 1 against Avalon: loads, one member, both reserves hidden (not played to the end).
+* NOT VERIFIED. Story battles with a small party.

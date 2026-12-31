@@ -1166,8 +1166,28 @@ fn blend4(c00: u32, c10: u32, c01: u32, c11: u32, fx: f32, fy: f32) -> u32 {
     return o.x | (o.y << 8u) | (o.z << 16u) | (o.w << 24u);
 }
 
+// A kept batch (prm 16 is 1; gpu.cpp, keeps_pixels): no texture of the batch reads a word that its shapes write, and its frame and depth buffer
+// share none. Nobody but this thread then looks at its pixel until the batch is done, so the pixel's colour and depth stay in registers from one
+// shape to the next and go to memory once, after the last. `vram` is atomic, so every read and write of it goes past the chip's small caches: in
+// a stack of see-through layers (Legaia 2's light pillars in a Hyper Art) each layer cost up to four such trips. The depth uses alias_z above.
+var<private> kept: bool = false;
+var<private> frame_c: u32 = 0u;  // the colour's bits, shifted down as load_at gives them
+var<private> frame_have = false;
+var<private> frame_written = false;
+
+fn frame_at(l: Loc, k: u32) -> u32 {
+    if (!kept) {
+        return load_at(l, k);
+    }
+    if (!frame_have) {
+        frame_have = true;
+        frame_c = load_at(l, k);
+    }
+    return frame_c;
+}
+
 fn read_frame(s: Setup, l: Loc, k: u32) -> u32 {
-    let raw = load_at(l, k);
+    let raw = frame_at(l, k);
     switch s.fpsm {
         case 0x01u {
             return raw | 0x80000000u;
@@ -1194,6 +1214,24 @@ fn pack16(v: u32) -> u32 {
 }
 
 fn write_frame(s: Setup, l: Loc, k: u32, c: u32, mask: u32) {
+    if (kept) {
+        var v = c;
+        var m = mask;
+        if (s.fpsm == 0x02u || s.fpsm == 0x0Au) {
+            v = pack16(c);
+            m = pack16(mask);
+            if ((mask & 0x80000000u) != 0u) {
+                m = m | 0x8000u;
+            }
+        }
+        if ((m & l.mask) != 0u) {
+            v = (v & ~m) | (frame_at(l, k) & m);
+        }
+        frame_c = v & l.mask;
+        frame_have = true;
+        frame_written = true;
+        return;
+    }
     switch s.fpsm {
         case 0x02u, 0x0Au {
             let old = load_at(l, k);
@@ -1253,14 +1291,14 @@ var<private> alias_z: u32 = 0u;
 var<private> alias_have = false;
 var<private> alias_written = false;
 
-// The depth now at the pixel's depth place: memory, or in a shared batch the thread's own copy.
+// The depth now at the pixel's depth place: memory, or in a shared or kept batch the thread's own copy.
 fn depth_at(k: u32) -> u32 {
-    if (alias_serial == 0u) {
+    if (alias_serial == 0u && !kept) {
         return load_at(pix_zl, k);
     }
     if (!alias_have) {
         alias_have = true;
-        if (in_snapshot(pix_zl.word)) {
+        if (alias_serial != 0u && in_snapshot(pix_zl.word)) {
             alias_z = (scratch[(pix_zl.word - snapshot_lo) * SCALE * SCALE + k] >> pix_zl.shift) & pix_zl.mask;
         } else {
             alias_z = load_at(pix_zl, k);
@@ -1425,9 +1463,13 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
                 let taps = footprint.taps;
                 let axis = footprint.axis / f32(1u << n);
                 var sum = vec4<f32>(0.0);
+                // (one sample, the usual case, is kept as read; sample() stays in one place, see mip_pick)
                 for (var j = 0u; j < taps; j = j + 1u) {
                     let offset = axis * ((f32(j) + 0.5) / f32(taps) - 0.5);
                     c = sample(l, lu + offset.x, lv + offset.y, k);
+                    if (taps == 1u) {
+                        break;
+                    }
                     sum += unpack4x8unorm(c);
                 }
                 if (taps > 1u) {
@@ -1634,7 +1676,7 @@ fn plot(s: Setup, x: i32, y: i32, k: u32, at: Attr, filter_texture: bool, footpr
         }
     }
     if (write_z && zte) {
-        if (alias_serial != 0u) {
+        if (alias_serial != 0u || kept) {
             alias_z = z & zl.mask;
             alias_have = true;
             alias_written = true;
@@ -2045,6 +2087,7 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
     snapshot_inv = 1.0 / f32(snapshot_stride);
     let mips = prm(9u);
     alias_serial = prm(11u);
+    kept = prm(16u) != 0u;
     // Every set-up of a batch has the same frame and depth buffer: the batch key (gpu.cpp, cache.key) is FRAME's base, width and format and
     // ZBUF's base and format, the only inputs of a set-up's frame and depth format words (30 to 39, fmt_words). So the pixel's frame and depth
     // places are worked out once here, from the batch's first set-up, instead of on every change of set-up.
@@ -2072,7 +2115,14 @@ fn raster(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) l
         }
         shade_at(p, s, x, y, k, px, py);
     }
-    if (alias_written) {  // a shared batch (depth_at): the pixel's depth goes to the batch's list, zmerge writes it
+    if (kept) {
+        if (frame_written) {
+            store(pix_fl, k, frame_c);
+        }
+        if (alias_written) {
+            store(pix_zl, k, alias_z);
+        }
+    } else if (alias_written) {  // a shared batch (depth_at): the pixel's depth goes to the batch's list, zmerge writes it
         let cx = sx - prm(12u);
         let cy = sy - prm(13u);
         if (cx < prm(14u) && cy < prm(15u)) {

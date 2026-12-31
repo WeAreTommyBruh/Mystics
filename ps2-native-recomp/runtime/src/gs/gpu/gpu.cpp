@@ -2715,10 +2715,10 @@ void plan_decodes(std::uint32_t prims) {
         // A texture whose shapes cover few pixels is read in place, as a small batch's are (the same texels either way): Silent Hill 2 draws
         // its 512 x 512 palette pages with a few pixels per set-up and many palettes, and decoded 6 to 8 million texels a frame for that.
         // The pixels are the shapes' boxes (more than they cover), four taps each when filtered, and decoding wins from an eighth of the texels on.
-        const auto worth_words = [&](std::uint32_t decode_words) {
+        const auto worth_words = [&](std::uint32_t decode_words, double share = 8.0) {
             ensure_setup_taps();
             const double taps = g_setup_taps[i] * ((w[0] & 16384u) ? 4.0 : 1.0) * g_scale * g_scale;
-            return taps * 8.0 >= static_cast<double>(decode_words);
+            return taps * share >= static_cast<double>(decode_words);
         };
         if (cache && tw <= 10 && th <= 10) {
             std::uint64_t ident;
@@ -2741,7 +2741,9 @@ void plan_decodes(std::uint32_t prims) {
                     g_assigned.push_back({i, found->offset, words, 0, full_v1});
                     continue;
                 }
-                if (!big) continue;
+                // A batch of a few shapes decodes only what its shapes read at least twice over: a few see-through layers over the whole screen
+                // (the light pillars of Legaia 2's Hyper Arts, 32 to 45 shapes) read every texel dozens of times.
+                if (!big && !worth_words(words, 0.5)) continue;
                 if (!worth_words(words)) {
                     ++g_dec_count.in_place;
                     continue;
@@ -2812,6 +2814,48 @@ void plan_decodes(std::uint32_t prims) {
 // from the first to the last word that both touch (follows upstream 883d903).
 std::uint32_t mip_top_of(const std::uint32_t *mip);
 Range mip_level_range(const std::uint32_t *setup, const std::uint32_t *mip, std::uint32_t level);
+
+// True when the draw program may keep each pixel's colour and depth in registers through the whole batch (`kept` in gs.wgsl): no texture of the
+// batch reads a word that the batch may write. That its frame and depth buffer share no memory is for the caller (flush_batch).
+// PS2_GPU_KEEP=0 turns it off.
+bool keeps_pixels() {
+    static const bool on = os::env("PS2_GPU_KEEP") != "0";
+    const Batch &b = g_batch;
+    if (!on || b.has_self_tex || b.has_self_read) return false;
+    const Range fb = pages(b.fbp, b.fbw, b.fpsm, b.minx, b.miny, b.maxx, b.maxy);
+    const Range z = pages(b.zbp, b.fbw, b.zpsm, b.minx, b.miny, b.maxx, b.maxy);
+    if (fb.hi > kMemorySize || (b.zte && z.hi > kMemorySize)) return false;  // memory wraps round: a texture's words could be the same by another address
+    for (const Range &t : g_batch_reads)
+        if (t.hi > kMemorySize || t.overlaps(fb.lo, fb.hi) || (b.zwrite && t.overlaps(z.lo, z.hi))) return false;
+    return true;
+}
+
+// True when the mipmap words of the batch can change a pixel. They also say which filter a texture gets nearer and further away, and most
+// setups that have them read level 0 only; a 3D triangle that the texture filter smooths is bilinear whatever they say (`filter_texture` in
+// plot(), gs.wgsl), so a batch of nothing but such triangles runs the plain draw program, which is quicker (Legaia 2's light pillars in a Hyper
+// Art: dozens of layers of glow over the whole screen).
+bool needs_mips(std::uint32_t prims) {
+    const Batch &b = g_batch;
+    if (!b.any_mip) return false;
+    for (std::uint32_t i = 0; i < prims; ++i) {
+        const std::uint32_t *rec = b.prims.data() + i * kPrimWords;
+        const std::uint32_t *mip = b.mips.data() + rec[0] * kMipWords;
+        if (!mip[0]) continue;
+        if (mip_top_of(mip) || !g_texture_filter || !(rec[1] & kFilterTexture) || (rec[1] & kKindMask) != 0u) return true;
+        // the shader's `ui`: a flat piece in 2D keeps its own filter
+        const auto at = [&](int word) {
+            float f;
+            std::memcpy(&f, rec + word, sizeof f);
+            return f;
+        };
+        if (at(25) != 0.0f || at(26) != 0.0f) continue;
+        const float x0 = at(4), y0 = at(5), x1 = at(6), y1 = at(7), x2 = at(8), y2 = at(9);
+        const std::uint32_t flags = b.setups.data()[rec[0] * kSetupWords];
+        const bool box = (y0 == y1 || y1 == y2 || y2 == y0) && (x0 == x1 || x1 == x2 || x2 == x0);
+        if (box || ((flags & 16u) && !(flags & 512u))) return true;
+    }
+    return false;
+}
 
 // `shared_depth`: the batch's frame and depth buffer share memory (flush_batch); the copy then also covers the words both can reach, which the
 // draw program reads the depth test's first value from (depth_at in gs.wgsl).
@@ -3129,8 +3173,8 @@ void flush_batch() {
     plan_decodes(prims);
     const std::uint32_t prim_offset = static_cast<std::uint32_t>(b.prims.begin);  // the records stay where draw() wrote them (g_shapes, kept by commit() below); place_shapes adds the arena's size at submit
     const std::uint32_t setup_offset = arena_append(b.setups.data(), b.setups.size() * 4);
-    // The mipmap table only when a setup of the batch has one (the draw program then reads it for every setup; prm 9 is ~0 otherwise)
-    const std::uint32_t mip_offset = b.any_mip && b.mips.size() / kMipWords == b.setups.size() / kSetupWords ? arena_append(b.mips.data(), b.mips.size() * 4) : 0xFFFFFFFFu;
+    // The mipmap table only when it can change a pixel of the batch (the draw program then reads it for every setup; prm 9 is ~0 otherwise)
+    const std::uint32_t mip_offset = b.mips.size() / kMipWords == b.setups.size() / kSetupWords && needs_mips(prims) ? arena_append(b.mips.data(), b.mips.size() * 4) : 0xFFFFFFFFu;
     for (const Decode &d : g_decodes) dispatch_linear(kDecode, d.words, push_params({setup_offset + d.setup * kSetupWords, d.offset, d.words, d.v0}));
     std::uint32_t tile_offset = 0;
     tiles::Lists lists;
@@ -3166,7 +3210,7 @@ void flush_batch() {
         }
     }
     const std::uint32_t param = push_params({tile_offset, prim_offset, setup_offset, lists.tiles, list_offset, snapshot_lo, snapshot_hi, snapshot_stride, snapshot_run, mip_offset,
-                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h});
+                                             alias_list, alias_serial, alias_x, alias_y, alias_w, alias_h, snapshot == 0 && shared_depth.lo >= shared_depth.hi && keeps_pixels() ? 1u : 0u});
     note_raster(prims, lists.tiles, lists.total, snapshot);
     if (stat::g_on) {
         stat::batch(prims, kWhyName[g_why]);

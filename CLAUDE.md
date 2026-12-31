@@ -27,7 +27,7 @@ SDL_AUDIODRIVER=dummy PS2_JOBS=7 ./build.sh
 ```
 
 This builds everything and installs `./Legaia2` in this folder. The disc image is found in `disc/`. The first build takes 10 to 30 minutes.
-Close the game first (`pgrep -ax Legaia2`). The log is `analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
+Close the game first (`pgrep -af '(^|/)Legaia2( |$)'` finds it; `pgrep -x` and the script's own check miss it). The log is `analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
 
 For a quick build while working, without installing (`ps2-native-recomp/build/native-legaia2/ps2run`):
 
@@ -53,7 +53,11 @@ done; wait
 
 - Expected `ok` counts, in that order: 158, 156, 21, 1, 37, 5, 26, 38, 17, 42, 31. That is 532 in all, and none bad.
 - Keep the `sleep 2`: two programs that start at the same instant clash over PCSX2's shared memory name (`/GS.mem`).
-- They do not cover the usual renderer. Check that one by comparing pictures.
+- They do not cover the usual renderer. Check that one by comparing pictures, and with its own tests in `ps2-native-recomp/tests/`
+  (`self_read_tri.py`, `zmerge_alias.py`, `depth_trip.py`, `scale_*.py`, `gs_zero_line.py`, `ps2mipmaptest`, `ps2drawstriptest`). Never run
+  the same `.py` test twice at once: the copies overwrite each other's program.
+- Runs from the start of the game or into a battle differ by chance, old against old too. Two runs from the same save state do not
+  (`--rtc 1000000000`, `native_loading = off`).
 - `ps2padtest` (controller input) has one known failure, noted in `KNOWN_ISSUES.md`.
 
 **Pictures and speed.** Make a folder with copies of `Legaia2`, `standalone.ini`, `libSDL2-2.0.so.0`, `libshaderc_shared.so.1` and
@@ -94,7 +98,8 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 
 ## Where the work stands (2026-12-31)
 
-- The last code change on `dev-build` is `1cb65fe`. It is on GitHub and installed on this PC. The newest release is v0.2.0 (2026-12-29).
+- The newest release is v0.2.0 (2026-12-29). `git log` shows the last code change on `dev-build`. The build installed on
+  this PC also has the two fixes of 2026-12-31: reserves with Party size 1 or 2, and Hyper Arts slowing down in the usual renderer.
 - Since 0.2.0: the Fast renderer with FXAA, TAA, FSR, Smooth motion, ambient occlusion, depth of field, real-time lighting, HD textures and
   widescreen menus; big HD packs and FSR's streaks fixed in the usual renderer; the slot machine shown in 4:3; a faster build.
 - No requested work is unfinished.
@@ -103,8 +108,11 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 - Everything since 0.2.0 on Windows. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.
 - Smooth motion on a real 120 Hz screen.
+- Hyper Arts other than Lang's Roaring Fang after the speed fix, and story battles with Party size 1 or 2 and Party switching on.
 
 **Known leftovers, none of them asked for yet**
+- On 2026-12-31 the game (build of 2026-12-30) did not end after its window was closed: the log said "window closed", but the process stayed for
+  hours and kept the memory cards locked. Cause not known.
 - `KNOWN_ISSUES.md` still says "dev build only" for TAA and Native loading, but both are in 0.2.0.
 - Battle Speed does nothing in some fights.
 - Two games started at the same instant can clash over `/GS.mem`.

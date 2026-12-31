@@ -37,6 +37,11 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   byte-identical over 151 battle captures at 1x and 2x and 133 field captures at 1x; PS2_GPU_STRIPS=0 turns it off), and VIF1 data that
   completes a command waiting from an earlier transfer is no longer copied whole behind it (PS2_VIF_COPY_ALL=1 copies it). At 1x and 2x
   the chip is no longer the limit: the emulation thread's own time (about 4.5 ms a frame at 1x) and the VU1 thread (fully busy) are.
+  2026-12-31, at 4x with SSAA and the 8x texture filter: the light pillars of Lang's Roaring Fang (about 23 layers of glow over the whole
+  picture) took 17.5 ms a frame, now 14.4. A batch whose textures read nothing it draws keeps each pixel in registers until its last layer
+  (PS2_GPU_KEEP=0 turns it off), a few big shapes get their texture decoded beforehand, and mipmap words that cannot change a pixel are
+  left out. Pictures byte-identical in ten runs from eight save states (fights, a menu, the field, and the Hyper Art with three filter
+  settings). With SSAA at 4x this scene still leaves little to spare on an RX 5600 XT, so a slower card will drop below 60 fps in it.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 
