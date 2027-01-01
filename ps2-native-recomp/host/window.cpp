@@ -1991,7 +1991,8 @@ SDL_Rect g_update_button{};  // the title's Update button in window pixels while
 // The version the title shows in its top left corner, over the sky (the logo starts about line 20): the release tag and commit
 // build.sh writes into standalone.ini (source_tag, source_commit, the ones the update check compares), "v0.1.9" for a release and
 // "dev 1a2b3c4" for a build between them; empty (nothing shown) when the file names neither.
-constexpr double kTitleVersionLeft = 20.0, kTitleVersionTop = 2.0;
+// Under it, the version of the game this program was made from: USA or PAL.
+constexpr double kTitleVersionLeft = 20.0, kTitleVersionTop = 2.0, kTitleRowHeight = 13.0;
 std::string title_version() {
     const pcsettings::Standalone &st = pcsettings::standalone();
     std::string v;  // in capitals, as the title's words are
@@ -2110,7 +2111,7 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
                        const ps2::TitleExtraPlace &place, quickmenu::Picture &out) {
     const double advance = 13.0;
     const auto to_x = [&](double game_x) { return pic_x + (320.0 + (game_x - 320.0) * squeeze) * pic_w / 640.0; };
-    static quickmenu::Picture version, notice, label;
+    static quickmenu::Picture version, region, notice, label;
     // a word right-aligned at right_x (game pixels), its top at line `top`: where its picture goes (title_put), false without the art
     const auto make = [&](const std::string &text, quickmenu::Picture &word, double right_x, double top, int &ox, int &oy) {
         if (!gamemenu::title_word(gamemenu::font_safe(text), height, advance, px, py, place.grey, place.alpha, 3, word)) return false;
@@ -2120,12 +2121,16 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     };
     int ox = 0, oy = 0;
     static const std::string version_text = title_version();
-    if (!version_text.empty() && make(version_text, version, 0.0, kTitleVersionTop, ox, oy)) {
-        // left-aligned at the picture's own left edge: not drawn in with the game's 4:3 art (squeeze), so in widescreen it sits in
-        // the corner of the screen rather than above the logo
-        ox = static_cast<int>(std::lround(pic_x + kTitleVersionLeft * pic_w / 640.0)) - version.x;
-        title_put(version, ox, oy, w, h, out);
-    }
+    const std::string &serial = pcsettings::standalone().serial;
+    static const std::string region_text = ps2::legaia::is_pal(serial) ? "PAL" : ps2::legaia::is_usa(serial) ? "USA" : "";
+    // left-aligned at the picture's own left edge: not drawn in with the game's 4:3 art (squeeze), so in widescreen it sits in
+    // the corner of the screen rather than above the logo
+    const auto left_corner = [&](const std::string &text, quickmenu::Picture &word, double top) {
+        if (text.empty() || !make(text, word, 0.0, top, ox, oy)) return;
+        title_put(word, static_cast<int>(std::lround(pic_x + kTitleVersionLeft * pic_w / 640.0)) - word.x, oy, w, h, out);
+    };
+    left_corner(version_text, version, kTitleVersionTop);
+    left_corner(region_text, region, kTitleVersionTop + (version_text.empty() ? 0.0 : kTitleRowHeight));
 #ifndef __ANDROID__
     if (!g_update_available) return;
     // the corner over the sky, clear of the logo (its top is about line 28): the notice, and under it the button, framed
@@ -2136,7 +2141,7 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     // as the title's own rows: capitals in the menu font, and the game's own Triangle icon before UPDATE, as its battle text puts a
     // button's icon before what it does ("<circle> BUTTON DISPLAYS ARTS LIST")
     if (make("NEW UPDATE AVAILABLE", notice, 628.0, kTitleVersionTop, ox, oy)) title_put(notice, corner(notice, 0.0), oy, w, h, out);
-    if (!make("UPDATE", label, 622.0, kTitleVersionTop + 13.0, ox, oy)) return;
+    if (!make("UPDATE", label, 622.0, kTitleVersionTop + kTitleRowHeight, ox, oy)) return;
     ox = corner(label, 0.0);
     static quickmenu::Picture icon;
     const double icon_h = height * 1.9;  // the icon a little taller than the capitals, as in the game's text
@@ -2151,6 +2156,26 @@ void title_extras_draw(int w, int h, double pic_x, double pic_y, double pic_w, d
     const int x1 = ox + label.x + label.width, y1 = std::max(oy + label.y + label.height, y0 + icon.height);
     g_update_button = {x0, y0, x1 - x0, y1 - y0};
 #endif
+}
+
+// PS2_MENU_PPM=<folder>: every drawing of the menu and of the title's words as menu_NNN.ppm there, for checking them without a screen (a test
+// run's), over black, as the panel is over a dark game picture
+void write_menu_picture() {
+    static const std::string folder = ps2::os::env("PS2_MENU_PPM");
+    if (folder.empty()) return;
+    static int number = 0;
+    char name[32];
+    std::snprintf(name, sizeof name, "/menu_%03d.ppm", number++);
+    std::FILE *f = ps2::os::open(folder + name, "wb");
+    if (!f) return;
+    const quickmenu::Picture &p = g_menu_picture;
+    std::fprintf(f, "P6\n%d %d\n255\n", p.width, p.height);
+    std::vector<unsigned char> rgb;
+    rgb.reserve(p.rgba.size() * 3);
+    for (const std::uint32_t px : p.rgba)
+        for (const int shift : {0, 8, 16}) rgb.push_back(static_cast<unsigned char>((px >> shift & 0xFF) * (px >> 24) / 255));
+    std::fwrite(rgb.data(), 1, rgb.size(), f);
+    std::fclose(f);
 }
 
 // Party switching (Settings > Gameplay): the battle's Switch Party button, drawn by the GS as one of the game's own command boxes
@@ -2214,23 +2239,7 @@ void menu_paint(bool show_again = true) {
             v.key_note = g_key_note;
         }
         g_menu.draw(w, h, v, g_menu_picture);
-        // PS2_MENU_PPM=<folder>: every drawing of the menu as menu_NNN.ppm there, for checking a page without a screen (a test run's)
-        if (const std::string folder = ps2::os::env("PS2_MENU_PPM"); !folder.empty()) {
-            static int number = 0;
-            char name[32];
-            std::snprintf(name, sizeof name, "/menu_%03d.ppm", number++);
-            if (std::FILE *f = ps2::os::open(folder + name, "wb")) {
-                const quickmenu::Picture &p = g_menu_picture;
-                std::fprintf(f, "P6\n%d %d\n255\n", p.width, p.height);
-                for (const std::uint32_t px : p.rgba) {
-                    const unsigned a = px >> 24;  // over black, as the panel is over a dark game picture
-                    const unsigned char rgb[3] = {static_cast<unsigned char>((px & 0xFF) * a / 255), static_cast<unsigned char>((px >> 8 & 0xFF) * a / 255),
-                                                  static_cast<unsigned char>((px >> 16 & 0xFF) * a / 255)};
-                    std::fwrite(rgb, 1, 3, f);
-                }
-                std::fclose(f);
-            }
-        }
+        write_menu_picture();
     } else if (dark > 0 || g_title_word_on) {  // black over the whole picture as the title goes to or comes from the
         // settings, and the title's SETTINGS word under it
         g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;
@@ -2243,6 +2252,7 @@ void menu_paint(bool show_again = true) {
 #endif
             return;
         }
+        write_menu_picture();
         if (!g_note_text.empty()) {  // a note (sign-in, saving) over the title's words, not in their place
             if (g_menu_picture.width == 0) {
                 g_menu_picture.width = w, g_menu_picture.height = h, g_menu_picture.x = g_menu_picture.y = 0;

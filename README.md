@@ -118,7 +118,7 @@ keyboard). It opens the download page in your browser; if no browser opens, the 
 source and build again with your disc.
 
 The title screen shows the version you are running in its top left corner: the release (for example `v0.2.0`), or `dev` and the
-commit for a build between releases.
+commit for a build between releases. Under it is the version of the game: USA or PAL.
 
 What changed in each version is in the [changelog](CHANGELOG.md).
 

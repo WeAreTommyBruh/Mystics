@@ -20,7 +20,7 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - **The PAL version of the game.** Put your PAL disc (SLES-50891) in `disc` and build: you get `Legaia2-PAL`, next to the USA game if you
   have both (`./build.sh --pal`). Settings, both renderers, widescreen, the third person camera, Party switching, the gameplay options and Debug & cheats work
   in it. It keeps its 50 pictures a second and has its own memory card. The PAL disc's blurry, slightly shrunk picture with a thin black frame is
-  gone: it is as sharp as the USA one. Tested on Linux only, in short scenes, not in a whole playthrough. Android is still USA only.
+  gone: it is as sharp as the USA one. The title screen now shows USA or PAL under the version. Tested on Linux only, in short scenes, not in a whole playthrough. Android is still USA only.
 
 ### Faster
 - The game now needs about 11 % less processor time with the usual renderers. The build lays the program out by counts taken from real play
