@@ -14,6 +14,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PS2_GENERATED "" CACHE PATH "Folder with the C++ generated for a game")
+include(cmake/cold.cmake)
 set(PS2_RUNTIME_LIB "" CACHE FILEPATH "libps2runtime.a built earlier from this source tree (scripts/runtime.sh); a game links it instead of compiling the runtime again")
 
 # ps2run.exe with no DLL next to it (SDL2 and winpthread linked in): the single-file pack (scripts/extract_disc.py bundle). The normal Windows build
@@ -171,6 +172,8 @@ else()
         # (runtime/src/ee_live.cpp, docs/ee-live.md): the translator is the one of the eerecomp tool, and the headers its output includes
         # are embedded in the runner as well.
         target_sources(ps2runtime PRIVATE recomp/eerecomp_gen.cpp recomp/codegen.cpp recomp/analysis.cpp recomp/elf.cpp recomp/snr2.cpp)
+        # the two translators are big to compile and run only for code the build does not know
+        ps2_cold(recomp/vurecomp_gen.cpp recomp/eerecomp_gen.cpp recomp/codegen.cpp recomp/analysis.cpp recomp/elf.cpp recomp/snr2.cpp)
         foreach(entry "cpu:Cpu" "fpu:Fpu" "vu:Vu" "vu_ops:VuOps" "memory:Memory" "mmi:Mmi" "generated:Generated" "ee_live_abi:EeLiveAbi")
             string(REPLACE ":" ";" pair "${entry}")
             list(GET pair 0 hdr)
@@ -929,6 +932,8 @@ endif()
 
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
+    # units that hardly run are compiled quickly; before lowopt, whose flags then win
+    ps2_cold_units("${PS2_GENERATED}" PS2_UNITS)
     add_library(ps2game STATIC ${PS2_UNITS})
     # a unit that crashed the compiler is built with lower optimisation (scripts/build_units.sh); no list, no change
     include("${CMAKE_SOURCE_DIR}/cmake/lowopt.cmake")

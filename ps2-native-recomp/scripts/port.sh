@@ -311,19 +311,43 @@ build_runner() {
   local renderer_args config
   renderer_arguments
   config="sdl2-required ${cxx_flags[*]} ${runtime_lib:-own runtime}"
+  # units that hardly run, compiled quickly (cmake/cold.cmake); nothing added without a list
+  local cold=()
+  if [ -n "${PS2_COLD_UNITS:-}" ] && [ -f "$PS2_COLD_UNITS" ]; then
+    cold=(-DPS2_COLD_UNITS="$PS2_COLD_UNITS")
+    config="$config cold $PS2_COLD_UNITS"
+  else
+    cold=(-DPS2_COLD_UNITS=)
+  fi
   [ -z "$renderer_lib" ] || config="$config pcsx2-renderer $renderer_lib"  # nothing added without it, so folders from before keep their configuration; the app looks for the word
   check_configuration "$native" PS2_GENERATED
   if [ ! -f "$native/build.ninja" ] || [ "$(cat "$native/.port-config" 2> /dev/null)" != "$config" ]; then
     rm -f "$native/.port-config"  # written again only when the configuration is whole
-    configure_folder "$native" PS2_GENERATED -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" -DPS2_REQUIRE_SDL2=ON "${renderer_args[@]}" || return 1
+    configure_folder "$native" PS2_GENERATED -DCMAKE_BUILD_TYPE=$build_type "${cxx_flags[@]}" -DPS2_GENERATED="$generated" -DPS2_RUNTIME_LIB="$runtime_lib" -DPS2_REQUIRE_SDL2=ON "${cold[@]}" "${renderer_args[@]}" || return 1
     echo "$config" > "$native/.port-config"
   fi
   # a unit that crashes the compiler is built again a step lower (scripts/build_units.sh); a real error stops here as before
   ps2_ninja "$native" ps2run || return 1
 }
 
+# What the exploring runs start from: the translation (without the vector programs, which come after them), the program and the runs' own
+# options. When they found nothing new in it once, the same translation is not explored again: every build of a changed renderer or
+# window spent about a minute there. PS2_EXPLORE=1 explores all the same.
+explored="$game/explored.txt"
+explore_key() {
+  { printf '%s\n' "$frames" "${presses[*]}" "${wide[*]}" "${patches[*]}"
+    cat "$elf" "$game/entries.txt"
+    [ ! -f "$game/patches.txt" ] || cat "$game/patches.txt"
+    find "$generated" -type f ! -name 'vu[01]*' | LC_ALL=C sort | while IFS= read -r f; do cksum < "$f"; done
+    find "$game/vu0" "$game/vu1" -type f | wc -l; } | cksum
+}
+
 echo "== [4/6] exploring"
-if [ "$explore" = 1 ]; then
+if [ "$explore" = 1 ] && [ "${PS2_EXPLORE:-0}" != 1 ] && [ -f "$explored" ] && [ "$(cat "$explored")" = "$(explore_key)" ]; then
+  echo "this translation was explored before, with nothing new left to find (PS2_EXPLORE=1 explores again)"
+elif [ "$explore" = 1 ]; then
+  rm -f "$explored"
+  complete=0
   for ((round = 1; round <= rounds; round++)); do
     build_native
     echo "[port] testing round $round of at most $rounds"
@@ -363,7 +387,10 @@ print(len(new))
 EOF
 )
     echo "round $round: ${reason:-ran to the end}, $added new entry points, $captured new window images$([ "${started:-0}" = 0 ] || echo ", $started new programs it started")"
-    [ "$added" -gt 0 ] || [ "$captured" -gt 0 ] || [ "${started:-0}" -gt 0 ] || break
+    if [ "$added" = 0 ] && [ "$captured" = 0 ] && [ "${started:-0}" = 0 ]; then
+      [ "$code" != 0 ] || complete=1
+      break
+    fi
     translate
   done
   # One run with no input on a blank card: a game left at its title plays its attract demo, whose vector programs the pressed run
@@ -371,8 +398,9 @@ EOF
   echo "[port] idle run for the attract demo's vector programs"
   rm -f "$game/explore_idle.ps2"
   PS2_GPU_LOW_POWER=1 PS2_VU0_RECORD="$game/vu0" PS2_VU_RECORD="$game/vu1" "$native/ps2run" "$elf" --disc "$iso" --memcard "$game/explore_idle.ps2" \
-    "${wide[@]}" "${patches[@]}" --frames 1800 > "$game/explore_idle.log" 2>&1 || echo "[port] idle run exited with code $? (log: games/$name/explore_idle.log)"
+    "${wide[@]}" "${patches[@]}" --frames 1800 > "$game/explore_idle.log" 2>&1 || { echo "[port] idle run exited with code $? (log: games/$name/explore_idle.log)"; complete=0; }
   rm -f "$game/explore_idle.ps2"
+  [ "$complete" = 0 ] || explore_key > "$explored"
   echo "frames of the last run are in games/$name/shots, its log in games/$name/explore.log"
 else
   echo "skipped"

@@ -50,6 +50,15 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
   timed before the change and the 13 slowest again after it: at most 17 ms over half a second, but for one hiccup of 18.4 in Detonating Rose that
   did not come back from a save state. Held at 60 fps, both scenes average 57 to 60. They leave little to spare on an RX 5600 XT, so a slower card
   will drop below 60 fps in them; ambient occlusion and the texture filter are the settings that cost most there.
+  2027-01-01, same settings, window of 1691 x 951: the present (effects and SSAA's reduction) took 2.3 to 2.9 ms a frame, now 1.3 to 1.4; the field
+  6.48 -> 5.35 ms, the pillars 15.3 -> 13.9 (three runs each, in turn). Ambient occlusion's two wide rings read a small copy of the depth, one
+  value per 4 x 4 (at 3x and 4x; `small_depth` in blit.wgsl), and the reduction reads each source pixel once. The game's own picture is
+  byte-identical. In the window the shading differs by 0.006 to 0.11 of 255 levels on average, 28 at most in a few pixels; with ambient occlusion off by
+  1 at most, in 0.03 % of the pixels. With TAA the small differences add up (0.25 on average, 53 at most); side by side they look the same.
+  Tried without gain: the card's own triangle hardware (PS2_GPU_HW=1: field 10.0 ms, pillars 21.6), and skipping layers that a later solid
+  one hides (5 % at the very best; the game draws everything with alpha test and blending, so what is solid is not known).
+  The quick compile of code that hardly runs (`port/legaia2.cold`), with the processor as the limit (no scaling, effects off), ten runs each:
+  the field 2.65 -> 2.69 ms a frame, the command screen of a fight 2.57 -> 2.58. None of this was tried on Windows yet.
 - One cycle per instruction timing; DMA/VU/GS take no game time.
 - Integer upscaling only (see B1).
 

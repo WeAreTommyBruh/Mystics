@@ -26,6 +26,11 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
 - Hyper Arts with big light effects slow down much less with the usual renderer. On an RX 5600 XT at 4x with SSAA, the 8x texture filter,
   Smooth motion, ambient occlusion and real-time lighting, the light pillars of Lang's Roaring Fang now take about 15 ms a frame and Avalon's
   Nothingness 13.5. They took 20 and 22, too long for 60 fps. Fights and walking around are faster too. The picture is the same.
+- Ambient occlusion and SSAA cost about half as much with the usual renderer. With the settings above, walking around went from 154 to 187 fps
+  without a speed limit, and the light pillars from 15.3 to 13.9 ms a frame. The soft shadows differ by amounts too small to see.
+- Building takes about a third less time: 340 s in place of 531 for a full compile on a Ryzen 5 3400G. Code that hardly runs is compiled quickly,
+  `PS2_JOBS` now follows the processor and the memory, and a build whose translated game code did not change skips the test runs that
+  look for unknown code (about 70 s). The game's speed changes by 1.5 % at most.
 
 ### Fixed
 - With Party switching on and Party size 1 or 2, the reserve members joined the fight as extra fighters. The results screen then showed blank

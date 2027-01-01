@@ -178,6 +178,10 @@ pairs now turn by a per-pixel angle (interleaved gradient noise), 6 directions p
 the same pixels now get a soft contact shadow. `PS2_PRESENT_DUMP=<folder>` with `PS2_GPU_PROFILE` in a window saves each profiled
 picture as the window gets it (`present_<frame>.ppm`), which is how the copy was found.
 
+Speed (2027-01-01): at 3x and 4x the two wide rings read a small copy of the depth, the first pixel of every 4 x 4, which the display step
+writes behind the full one (`small_depth_fits` in `gpu.cpp`, `small_depth` in `blit.wgsl`). Read from the full depth, their points lay so far
+apart that nearly every read missed the chip's first cache. The Fast renderer still reads the full depth.
+
 Status: TESTED 2026-12-10 in a Linux window (commits f1ed86d, 61bb968, 7f793c8). Cost at 1080p unlimited: about 118 -> 89 frames/s with
 both on. Not yet checked together with Smooth motion, and the owner's report of something appearing 2-5 s after entering an area was not
 reproduced.

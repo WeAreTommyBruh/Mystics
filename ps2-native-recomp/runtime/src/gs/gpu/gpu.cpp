@@ -143,6 +143,12 @@ std::uint32_t field_base(std::uint32_t field) { return g_copy_words + (field & 1
 // the two fields, by the same display step, in the same layout, into one of two slots. kNoDepth: none this picture.
 std::uint32_t depth_base(std::uint32_t slot) { return g_copy_words + (2u + (slot & 1u)) * g_field_words; }
 constexpr std::uint32_t kNoDepth = 0xFFFFFFFFu;
+// Ambient occlusion's small copy of the depth (one word for every square of 4 x 4) goes behind the full one in the same slot. False when the
+// picture leaves no room for it there; the effect then reads the full depth only.
+bool small_depth_fits(std::uint32_t width, std::uint32_t height) {
+    const std::uint64_t squares = static_cast<std::uint64_t>((width * g_scale + 3) / 4) * ((height * g_scale + 3) / 4);
+    return squares * 17 <= g_field_words;
+}
 // A double-buffered game draws the next frame while the screen shows the last one, and both share one depth buffer: at a present
 // the depth is the newer frame's, a frame ahead of the picture (Legaia 2's battles: shading a frame off, doubled in motion).
 // So each present keeps the depth under the frame it was drawn for, and a picture is shaded with the depth kept for its own buffer.
@@ -7930,7 +7936,7 @@ std::uint32_t capture_depth(const DisplaySource &src, std::uint32_t effects) {
         const bool shown_buffer = drawn == src.fbp || drawn == shown_before;
         const std::uint32_t marks = shown_buffer ? drawn : src.fbp;
         const std::uint32_t at = push_params({d.fbp, d.fbw, d.psm, d.dbx, d.dby, d.width, d.height, d.halved ? 1u : 0u, depth_base(slot), 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
-                                              1u, marks, src.fbw, src.psm});
+                                              small_depth_fits(d.width, d.height) ? 2u : 1u, marks, src.fbw, src.psm});
         push_display(d, depth_base(slot), at);
         g_depth_slots[slot].fbp = shown_buffer ? drawn : kNoDepth;
         // The picture's own depth when a slot holds it (kept at an earlier present); else this one, as before (one buffer, or 3D drawn
@@ -8019,7 +8025,7 @@ bool present(const DisplaySource &src) {
     float vw = 0.0f, vh = 0.0f;
     drawn_size(vw, vh);
     const std::uint32_t blit[12] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options(),
-                                    depth, effects, zpsm, src.halved ? 1u : 0u};
+                                    depth, effects | (effects && small_depth_fits(src.width, src.height) ? 16u : 0u), zpsm, src.halved ? 1u : 0u};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;

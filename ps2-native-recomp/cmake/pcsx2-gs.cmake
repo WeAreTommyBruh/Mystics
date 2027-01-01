@@ -180,6 +180,16 @@ else()
     target_sources(ps2pcsx2gs PRIVATE ${GSP_ISA_SOURCES})
 endif()
 
+# Nearly every file here starts with the same headers, 3 to 4 s of each compile: they are read once. Not with ccache, which cannot keep a file
+# compiled that way without special settings. PS2_PCH=OFF turns it off.
+option(PS2_PCH "PCSX2 graphics: read the common headers once (precompiled header)" ON)
+if(PS2_PCH AND NOT CMAKE_CXX_COMPILER_LAUNCHER AND NOT WIN32)
+    target_precompile_headers(ps2pcsx2gs PRIVATE "${GSP}/pcsx2/PrecompiledHeader.h" "${GSP}/common/Console.h" "${GSP}/common/StringUtil.h" "${GSP}/common/FileSystem.h"
+        "${GSP}/common/Path.h" "${GSP}/pcsx2/Config.h" "${GSP}/pcsx2/GS/GS.h" "${GSP}/pcsx2/GS/GSState.h" "${GSP}/pcsx2/GS/Renderers/Common/GSDevice.h")
+    # (WindowInfo.cpp is compiled without X11_API and WAYLAND_API, so the headers are not the same there)
+    set_source_files_properties("${GSP}/common/WindowInfo.cpp" "${GSP}/3rdparty/fmt/src/format.cc" "${GSP_SHADER_CPP}" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+endif()
+
 if(WIN32)
     file(GLOB GSP_DX "${GSP}/pcsx2/GS/Renderers/DX1[12]/*.cpp")
     set_source_files_properties(${GSP_DX} PROPERTIES COMPILE_OPTIONS "-include;${GSP_SHIM}/include/mingw_extra.h")

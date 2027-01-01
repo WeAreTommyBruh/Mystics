@@ -30,6 +30,14 @@ This builds everything and installs `./Legaia2` in this folder. The disc image i
 Close the game first (`pgrep -af '(^|/)Legaia2( |$)'` finds it; `pgrep -x` and the script's own check miss it). The log is
 `analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
 
+What keeps the build short:
+- `port/legaia2.cold` names the translated files that hardly run; they are compiled with `-O1` and without the counts from play
+  (`cmake/cold.cmake`; `-DPS2_COLD_CODE=OFF` turns it off). `port/make-profile.sh` makes the list anew together with the counts.
+- The test runs that look for unknown game code (step 4, "exploring", about 70 s) are skipped when the translation is the one they last
+  found nothing new in. `PS2_EXPLORE=1` runs them all the same.
+- The Fast renderer uses precompiled headers on Linux (`-DPS2_PCH=OFF` turns them off).
+- `PS2_JOBS` is the number of files compiled at a time. Without it: one per processor thread, at most one per GB of memory.
+
 For a quick build while working, without installing (`ps2-native-recomp/build/native-legaia2/ps2run`):
 
 ```bash
@@ -119,7 +127,8 @@ print(';'.join([poke(0x3147C8, boss, -1, -1, -1), poke(0x314808, *party), poke(0
   Compare such a run only with another that loads a `gs.wgsl` file: with one, batches are split up differently.
 - `PS2_PRESENT_DUMP=FOLDER` with `PS2_GPU_PROFILE` writes the pictures as the window gets them, effects included; `--frames-dir` has only the
   game's own picture. Compare both when `blit.wgsl` or an effect changes.
-- Tried without gain: 4 x 4 squares for decoded textures, a trimmed program for plain 3D batches, `RADV_PERFTEST=cswave32`. Code added to the
+- Tried without gain: 4 x 4 squares for decoded textures, a trimmed program for plain 3D batches, `RADV_PERFTEST=cswave32`,
+  the card's own triangle hardware (`PS2_GPU_HW=1`, much slower), skipping layers that a later one hides. Code added to the
   general draw program slows down all it draws, even where that code never runs.
 
 **After installing,** check that the player's settings and saves are unchanged (`sha256sum` of the `.ini` files and `userdata/saves/`, before and after).
@@ -143,8 +152,9 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 
 ## Where the work stands (2027-01-01)
 
-- The newest release is v0.2.0 (2026-12-29). Everything after it is on `dev-build`, pushed, and installed on this PC. The last code change is
-  `ae1b6b3`.
+- The newest release is v0.2.0 (2026-12-29). Everything after it is on `dev-build`, pushed, and installed on this PC.
+- Done on 2027-01-01: ambient occlusion and SSAA in the usual renderer at about half the cost (`blit.wgsl`, `small_depth`), and a faster build
+  (see "Build"). `ae1b6b3` is the last code before it.
 - Fixed on 2026-12-31: reserves with Party size 1 or 2; Hyper Arts slowing down in the usual renderer, in two rounds; and the game staying as a
   process after its window was closed (`LogTee::stop` in `host/main.cpp` waited until every program started by the game had closed the log
   pipe; tested on Linux with a stand-in `curl` that leaves a program behind).
@@ -155,7 +165,7 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 - No requested work is unfinished.
 
 **Not tested**
-- Everything since 0.2.0 on Windows. The code of 2026-12-31 has not even been compiled for it: do that (`./build.sh --windows`) before the next
+- Everything since 0.2.0 on Windows. The code of 2026-12-31 and 2027-01-01 (build changes too) has not even been compiled for it: do that (`./build.sh --windows`) before the next
   release. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.
 - Smooth motion on a real 120 Hz screen.

@@ -13,7 +13,7 @@ struct Blit {
     out_height: u32,
     options: u32,
     depth: u32,    // where the game's depth buffer under this picture is in `pixels` (0xFFFFFFFF: none)
-    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting, bit 3 temporal AA
+    effects: u32,  // ps2::video_effects: bit 0 ambient occlusion, bit 1 depth of field, bit 2 real-time lighting, bit 3 temporal AA, bit 4 the small depth
     zpsm: u32,     // the depth buffer's format (0x30 32-bit, 0x31 24-bit, 0x32 and 0x3A 16-bit)
     halved: u32,   // 1: the game drew half the lines and the picture holds each one twice (rows 2n and 2n + 1)
 }
@@ -319,6 +319,18 @@ fn smooth_at(p: vec2<f32>) -> vec3<f32> {
     return mix(top, bottom, f.y);
 }
 
+// One source pixel, the two fields averaged when they are blended.
+fn source_color(x: i32, y: i32) -> vec3<f32> {
+    var c = texel(blit.current, x, y).rgb;
+    if (blit.blend != 0u) { c = (c + texel(blit.previous, x, y).rgb) * 0.5; }
+    return c;
+}
+
+// What a plain smooth blend at position p (0 to below 3) takes of the source pixels 0 to 3.
+fn tent4(p: f32) -> vec4<f32> {
+    return max(vec4<f32>(0.0), 1.0 - abs(vec4<f32>(0.0, 1.0, 2.0, 3.0) - p));
+}
+
 // A picture bigger than the window (an upscaled one in a smaller window): the looks above enlarge, and reading a few source pixels
 // per screen pixel skips the rest, which put jagged steps along thin edges such as text. Here every screen pixel is the average of
 // the source area it covers (2 to 6 smooth reads each way), the clean reduction that supersampling is for.
@@ -327,6 +339,24 @@ fn reduced_scene(uv: vec2<f32>) -> vec3<f32> {
     let footprint = size / vec2<f32>(f32(blit.out_width), f32(blit.out_height));
     let n = vec2<i32>(clamp(ceil(footprint) + 1.0, vec2<f32>(2.0), vec2<f32>(6.0)));
     let centre = uv * size - 0.5;
+    let low = centre + (0.5 / vec2<f32>(n) - 0.5) * footprint;  // the first of the smooth reads
+    if (all(footprint * (1.0 - 1.0 / vec2<f32>(n)) <= vec2<f32>(2.0))) {
+        // The reads then share at most 4 x 4 source pixels, so each pixel is read once and weighted by all of them together (4x in a 1080p
+        // window: 16 reads in place of 36).
+        let origin = floor(low);
+        var wx = vec4<f32>(0.0);
+        var wy = vec4<f32>(0.0);
+        for (var i = 0; i < n.x; i = i + 1) { wx += tent4(low.x + f32(i) * footprint.x / f32(n.x) - origin.x); }
+        for (var j = 0; j < n.y; j = j + 1) { wy += tent4(low.y + f32(j) * footprint.y / f32(n.y) - origin.y); }
+        var sum = vec3<f32>(0.0);
+        for (var j = 0; j < 4; j = j + 1) {
+            if (wy[j] == 0.0) { continue; }
+            let y = i32(origin.y) + j;
+            let x = i32(origin.x);
+            sum += wy[j] * (wx.x * source_color(x, y) + wx.y * source_color(x + 1, y) + wx.z * source_color(x + 2, y) + wx.w * source_color(x + 3, y));
+        }
+        return sum / f32(n.x * n.y);
+    }
     var sum = vec3<f32>(0.0);
     for (var j = 0; j < n.y; j = j + 1) {
         for (var i = 0; i < n.x; i = i + 1) {
@@ -464,6 +494,16 @@ fn log_depth(x: i32, y: i32) -> f32 {
     return bitcast<f32>(pixels[blit.depth + (cy / 4u) * ((blit.width + 3u) & 0xFFFFFFFCu) * 4u + (cx / 4u) * 16u + (cy % 4u) * 4u + cx % 4u]);
 }
 
+// The small copy of the depth, which follows the full one: the first pixel of every square of 4 x 4, row by row (effects bit 4: it is there).
+fn small_size() -> vec2<i32> {
+    return (vec2<i32>(i32(blit.width), i32(blit.height)) + 3) / 4;
+}
+
+fn small_depth(at: vec2<i32>, size: vec2<i32>) -> f32 {
+    let p = vec2<u32>(clamp(at, vec2<i32>(0), size - 1));
+    return bitcast<f32>(pixels[blit.depth + u32(size.x * size.y) * 16u + p.y * u32(size.x) + p.x]);
+}
+
 // One step of the stored depth at log depth d, in log2: far away the value is small and one step is a large ratio (Legaia 2's battle
 // backdrops sit at a few hundred of the 24-bit range), so the stairs of a smooth far surface look like creases.
 fn depth_unit(d: f32) -> f32 {
@@ -529,6 +569,12 @@ fn directional_lighting(uv: vec2<f32>) -> f32 {
 // (a plane, however sloped, has them average to its own depth). Pairs at three distances and four directions; a pair much nearer
 // is another object in front, not a crease (a character standing before the ground): past 0.05 (log2 of depth) it does not count,
 // which keeps the shade at its feet but not in a ring around it. Returns the darkening factor (1: open).
+//
+// The pairs of the two wide rings lie up to 94 pixels away at 4x, in another direction for every pixel: read from the full depth, they went
+// past the chip's first cache nearly every time, and that was most of the whole present. They read the small copy, where the same ring is 16
+// times smaller. Their offsets are whole steps of it, so the two of a pair stay opposite each other, and they are compared with the small
+// copy's own depth here when that is the same surface: a slope still cancels out. At 1x and 2x a step would be too coarse for the rings.
+const AO_TURN = vec2<f32>(0.8660254, 0.5);  // 30 degrees, from one direction to the next
 fn ambient(uv: vec2<f32>) -> f32 {
     let p = source_pixel(uv);
     let dc = log_depth(p.x, p.y);
@@ -542,17 +588,37 @@ fn ambient(uv: vec2<f32>) -> f32 {
     let noise = fract(52.9829189 * fract(0.06711056 * f32(p.x) + 0.00583715 * f32(p.y)));
     let spin = noise * 0.523599;  // up to one step between directions (pi / 6)
     let reach = 0.75 + 0.5 * fract(noise * 7.31);
+    let small = (blit.effects & 16u) != 0u && unit >= 3.5;
+    let size = small_size();
+    let own = p / 4;
+    var wide_center = dc;
+    if (small) {
+        let d = small_depth(own, size);
+        if (abs(d - dc) < 0.005) { wide_center = d; }
+    }
     var occlusion = 0.0;
     for (var ring = 1u; ring <= 3u; ring = ring + 1u) {
         let r = unit * f32(ring * ring + 1u) * 1.5 * reach;  // about 3, 7.5, 15 picture lines at 360
+        let wide = small && ring != 1u;
+        let center = select(dc, wide_center, wide);
+        let first = spin + f32(ring) * 0.33 * 0.523599;
+        var turn = vec2<f32>(cos(first), sin(first));
         for (var k = 0u; k < 6u; k = k + 1u) {
-            let angle = spin + (f32(k) + f32(ring) * 0.33) * 0.523599;
-            let o = vec2<i32>(vec2<f32>(cos(angle), sin(angle)) * r);
-            let da = log_depth(p.x + o.x, p.y + o.y);
-            let db = log_depth(p.x - o.x, p.y - o.y);
+            var da: f32;
+            var db: f32;
+            if (wide) {
+                let o = vec2<i32>(round(turn * r * 0.25));
+                da = small_depth(own + o, size);
+                db = small_depth(own - o, size);
+            } else {
+                let o = vec2<i32>(turn * r);
+                da = log_depth(p.x + o.x, p.y + o.y);
+                db = log_depth(p.x - o.x, p.y - o.y);
+            }
+            turn = vec2<f32>(turn.x * AO_TURN.x - turn.y * AO_TURN.y, turn.y * AO_TURN.x + turn.x * AO_TURN.y);
             if (depth_masked(da) || depth_masked(db)) { continue; }
-            let crease = (da + db) * 0.5 - dc - stairs;  // > 0: the pair stands in front of this pixel
-            let near = max(da, db) - dc;
+            let crease = (da + db) * 0.5 - center - stairs;  // > 0: the pair stands in front of this pixel
+            let near = max(da, db) - center;
             // a crease must be clearly deeper than the low plants and ground detail the forests lay a little above the ground: shallower bumps
             // left dark blotches over open ground (Hunter's Wood, 2026-12-16)
             occlusion += smoothstep(0.005, 0.03, crease) * (1.0 - smoothstep(0.02, 0.05, near));

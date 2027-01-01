@@ -134,6 +134,16 @@ tuned_flags() {  # $1 = compiler
 }
 tuned=$(tuned_flags "${CXX:-clang++}")
 [ -n "$tuned" ] && echo "== tuned build (port/legaia2.profdata.xz; PS2_TUNED=0 builds without it)" || echo "== plain build (this compiler does not take port/legaia2.profdata.xz)"
+# port/legaia2.cold: the translated files that hardly run, compiled quickly (cmake/cold.cmake). Made with the counts above.
+case "$ROOT" in *[[:space:]]*) ;; *) export PS2_COLD_UNITS="$ROOT/port/legaia2.cold" ;; esac
+# As many files at a time as the processor has threads, at most one for each GB of memory. PS2_JOBS=<number> sets it.
+if [ -z "${PS2_JOBS:-}" ]; then
+  PS2_JOBS=$(nproc 2> /dev/null || echo "${NUMBER_OF_PROCESSORS:-6}")
+  memory_gb=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo 2> /dev/null || true)
+  case "$PS2_JOBS" in ''|*[!0-9]*|0) PS2_JOBS=6 ;; esac
+  [ -z "$memory_gb" ] || [ "$memory_gb" -lt 1 ] || [ "$PS2_JOBS" -le "$memory_gb" ] || PS2_JOBS=$memory_gb
+fi
+export PS2_JOBS
 echo "== translating and compiling the game from your disc (10 to 30 minutes; log: analysis/port-latest.log)"
 progress 0.05 "Translating and compiling the game from your disc (10 to 30 minutes)"
 # --prepare: the port step's own stage lines become progress lines, so the launcher's bar moves during its 10 to 30 minutes
@@ -158,7 +168,7 @@ port_progress() {
     esac
   done
 }
-( cd "$R" && CXXFLAGS="${CXXFLAGS:-}${tuned:+ $tuned}" PS2_JOBS="${PS2_JOBS:-6}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
+( cd "$R" && CXXFLAGS="${CXXFLAGS:-}${tuned:+ $tuned}" bash scripts/port.sh legaia2 "$ISO" --native-only --toggles "$ROOT/port/legaia2.toggles" "${opts[@]}" ) 2>&1 \
   | port_progress | tee "$ROOT/analysis/port-latest.log"
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 
@@ -175,12 +185,12 @@ if [ $cross = 1 ]; then
     # the Linux build's settings (env.sh) must not leak into a Windows build: no Linux SDL2, no host compiler
     env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u LDFLAGS -u CPPFLAGS -u CMAKE_PREFIX_PATH \
       cmake -S "$R" -B "$out" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$R/cmake/mingw-cross.cmake" -DPS2_MINGW_ROOT="$R/third_party/llvm-mingw" \
-      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=$flags" -DPS2_GENERATED="$R/generated/legaia2" \
+      -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS=$flags" -DPS2_GENERATED="$R/generated/legaia2" -DPS2_COLD_UNITS="${PS2_COLD_UNITS:-}" \
       -DPS2_WGPU_DIR="$R/third_party/wgpu-native-win" -DCMAKE_PREFIX_PATH="$R/third_party/sdl2" > "$out.cmake.log" 2>&1 \
       || { tail -20 "$out.cmake.log"; echo "cmake failed (log: $out.cmake.log)" >&2; exit 1; }
     echo "$flags" > "$out/.flags"
   fi
-  env -u CC -u CXX ninja -C "$out" -j"${PS2_JOBS:-6}" ps2run > "$out.ninja.log" 2>&1 \
+  env -u CC -u CXX ninja -C "$out" -j"$PS2_JOBS" ps2run > "$out.ninja.log" 2>&1 \
     || { tail -30 "$out.ninja.log"; echo "the Windows build failed (log: $out.ninja.log)" >&2; exit 1; }
 fi
 

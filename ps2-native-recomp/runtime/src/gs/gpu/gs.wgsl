@@ -658,6 +658,14 @@ fn display(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
         c = bitcast<u32>(select(-64.0, log2(z), z > 0.0));
         at = prm(8u) + (gid.y / 4u) * ((w + 3u) & 0xFFFFFFFCu) * 4u + (gid.x / 4u) * 16u + (gid.y % 4u) * 4u + gid.x % 4u;
+        // The first pixel of every square also goes to a small copy behind the full one (small_depth in blit.wgsl), when there is room (prm 19 is 2)
+        if (prm(19u) == 2u && ((gid.x | gid.y) & 3u) == 0u) {
+            let across = (w + 3u) / 4u;
+            let small = prm(8u) + across * ((h + 3u) / 4u) * 16u + (gid.y / 4u) * across + gid.x / 4u;
+            if (small < arrayLength(&scratch)) {
+                scratch[small] = c;
+            }
+        }
     }
     // DISPLAY allows pictures up to 2048 x 2048, more than a field's area of `scratch` holds: never write past its end
     if (at < arrayLength(&scratch)) {

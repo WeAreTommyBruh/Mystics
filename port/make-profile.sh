@@ -43,4 +43,6 @@ for gs in pcsx2 ""; do
 done
 "$merge" merge --sparse -o "$work/legaia2.profdata" "$work"/counts/*.profraw
 xz -9e -c "$work/legaia2.profdata" > "$ROOT/port/legaia2.profdata.xz"
+python3 "$ROOT/port/make-cold.py" "$work/legaia2.profdata" "$R/generated/legaia2" "$merge" > "$work/legaia2.cold"  # the files that hardly run
+mv "$work/legaia2.cold" "$ROOT/port/legaia2.cold"
 ls -l "$ROOT/port/legaia2.profdata.xz"
