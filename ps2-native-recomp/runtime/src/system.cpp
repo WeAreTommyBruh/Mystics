@@ -22,6 +22,7 @@
 #include "kernel.hpp"
 #include "load_stats.hpp"
 #include "ps2/generated.hpp"
+#include "ps2/legaia.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/hide_home.hpp"
 #include "ps2/os.hpp"
@@ -286,12 +287,13 @@ void run_test_calls() {
 // once setup is done so the HUD and turns use its places only. swap_battle_place exchanges place `place` with unit 3: the unit bytes, the
 // actor pointer, the stat block (the results read block i and list[i]), the list words and where the two actors stand.
 namespace party_switch {
-constexpr std::uint32_t kUnits = 0x49F018, kUnitSize = 0x1560, kActors = 0x325240, kBlocks = 0x417528, kBlockSize = 0xB0;
-constexpr std::uint32_t kList = 0x314808, kListCopy = 0x40CD48, kOrder = 0x3FDC9C, kPartyCount = 0x49F084, kSwitch = 0x10024, kFieldState = 0x49E8A4;
+using legaia::Address;  // by their USA addresses
+constexpr Address kUnits{0x49F018}, kActors{0x325240}, kBlocks{0x417528}, kList{0x314808}, kListCopy{0x40CD48}, kOrder{0x3FDC9C}, kPartyCount{0x49F084}, kFieldState{0x49E8A4};
+constexpr std::uint32_t kUnitSize = 0x1560, kBlockSize = 0xB0, kSwitch = 0x10024;
 // The battle's current help line (gp-0xEB4, rewritten every frame): "SELECT PARTY ACTION" only while the round's party menu is up
-constexpr std::uint32_t kBanner = 0x4A43BC, kPartyMenuText = 0x42D280;
+constexpr Address kBanner{0x4A43BC}, kPartyMenuText{0x42D280};
 constexpr std::uint32_t kUnitSlot = 0x1440, kUnitBlock = 0x1444, kUnitActor = 0x12C0, kUnitFlags = 0x12D0, kEmptyFlags = 0x0401E000, kActorPlace = 0xAE;
-constexpr std::uint32_t kMystics = 0x419CF8;  // per place: the index of its Mystic among the loaded ones, -1 none (0x26B6C4)
+constexpr Address kMystics{0x419CF8};  // per place: the index of its Mystic among the loaded ones, -1 none (0x26B6C4)
 
 std::uint32_t rd(std::uint32_t a) { std::uint32_t v; std::memcpy(&v, PS2_RAM + a, 4); return v; }
 void wr(std::uint32_t a, std::uint32_t v) { std::memcpy(PS2_RAM + a, &v, 4); }
@@ -383,7 +385,7 @@ void keep_reserve_hidden() {
 // While the party menu is up the game already reads the first attacker's motions (0x129858) and keeps the place they are for in gp-0xFCC.
 // After a switch in that place they are still the member's who went out, and the one coming in was drawn with them: a scrambled model.
 // Its own routine forgets them (the place back to -1, what was read or queued dropped), and it reads the right ones.
-constexpr std::uint32_t kGp = 0x4A5270, kReadAheadPlace = kGp - 0xFCC, kForgetReadAhead = 0x12AB60;
+constexpr Address kGp{0x4A5270}, kReadAheadPlace{0x4A5270 - 0xFCC}, kForgetReadAhead{0x12AB60};
 
 bool swap_battle_place(std::uint32_t place, int which) {
     if (place > 2 || which < 0 || which > 1 || !in_battle() || !party_menu_up()) return false;
@@ -872,7 +874,7 @@ std::vector<std::uint64_t> g_wide_original;      // per line of wide_patches: th
 bool g_wide_held = false;  // 16:9 was taken away for it
 void hold_4_3_on_flat_screens(bool asked) {
     if (asked) g_wide_held = false;  // the player's choice made just now is what counts
-    const bool slot = ld32(0x49E8A4) == 25 && ld32(0x49E964) == 0x16BEA8;
+    const bool slot = ld32(legaia::Address{0x49E8A4}) == 25 && ld32(legaia::Address{0x49E964}) == legaia::Address{0x16BEA8};
     if (slot && g_options.widescreen) g_options.widescreen = false, g_wide_held = true;
     else if (!slot && g_wide_held) g_options.widescreen = true, g_wide_held = false;
 }
@@ -1204,9 +1206,9 @@ PartySwitchView party_switch_view() {
         const std::int32_t c = i < 4 || v.loaded[1] ? static_cast<std::int32_t>(rd(kList + 4 * i)) : -1;
         m.character = c;
         if (c < 0 || c > 15) continue;
-        const std::uint32_t rec = 0x3FDCA8 + static_cast<std::uint32_t>(c) * 0x1D8 + 0x1AC;
+        const std::uint32_t rec = legaia::Address{0x3FDCA8} + static_cast<std::uint32_t>(c) * 0x1D8 + 0x1AC;
         for (int k = 0; k < 15 && PS2_RAM[rec + k] >= 0x20 && PS2_RAM[rec + k] < 0x7F; ++k) m.name += static_cast<char>(PS2_RAM[rec + k]);
-        const std::uint32_t t = 0x3FB7B0 + static_cast<std::uint32_t>(c) * 0x48;  // the character's table (max HP/MP; HP/MP outside battle)
+        const std::uint32_t t = legaia::Address{0x3FB7B0} + static_cast<std::uint32_t>(c) * 0x48;  // the character's table (max HP/MP; HP/MP outside battle)
         const auto h = [&](std::uint32_t a) { return static_cast<int>(PS2_RAM[a] | PS2_RAM[a + 1] << 8); };
         m.hp_max = h(t + 0x20), m.hp = h(t + 0x22), m.mp_max = h(t + 0x24), m.mp = h(t + 0x26);
         if (v.battle && units && (i < 3 || v.loaded[i - 3])) {  // in battle the unit has the live numbers

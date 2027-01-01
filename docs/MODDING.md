@@ -2,7 +2,7 @@
 
 A Mystics mod is a folder. It can replace any of the game's files (models, maps, sounds, music, voices, text and data tables), replace textures with PNGs, change gameplay settings, and write game data to emulated EE RAM. Mods are read when the game starts. They never change your disc image, your settings or your saves on disk: turn a mod off, restart, and the game is as it was.
 
-Each player builds Mystics from their own USA disc image (SLUS-20414), and mods are made for that disc.
+Each player builds Mystics from their own disc image, and a mod is made for one version of the game: USA (SLUS-20414) or PAL (SLES-50891).
 
 - [Install, enable and order mods](#install-enable-and-order-mods)
 - [The Mods page](#the-mods-page)
@@ -110,7 +110,7 @@ random_encounters = off
 | `author` | Shown on the mod's page. |
 | `version` | Numbers with dots, like `1.2.0`. Other mods can require a version or newer. |
 | `description` | One or two sentences. The Mods page's help line shows the first 50 or so letters, and the mod's page shows all of it. |
-| `game` | The disc's serial: `SLUS-20414`. A mod for another game is marked incompatible. |
+| `game` | The disc's serial: `SLUS-20414` (USA, also when the line is missing) or `SLES-50891` (PAL). Mods with only textures and settings work in both versions. One with patches or game files works only in its own and is marked incompatible in the other. |
 | `mystics_min`, `mystics_max` | The oldest and newest Mystics version the mod works with, like `0.1.7`. Builds between releases (no version tag) accept every range. |
 | `requires` | Mods that must be installed and enabled, separated by commas, each optionally with `>= version`. |
 | `conflicts` | Mods that must not load together with this one, separated by commas. |
@@ -262,5 +262,5 @@ Share only what you made and have the right to share. Leave out the game disc, g
 - New content (new maps, characters or items) is possible only by replacing existing files and data, since the game's index of files and its tables have a fixed set of entries.
 - Only the files in the game's packed file system (what `tools/legaia2_files.py list` shows) can be replaced. The boot program is translated into native code at build time, so its code cannot be modded; its data in RAM can be patched.
 - Texture replacements need a GPU renderer.
-- RAM patches write fixed addresses for the USA disc. They are not checked against what the game is doing.
+- RAM patches write fixed addresses, which differ between the USA and the PAL disc (GAME_PATCHES.md, "The PAL version"). They are not checked against what the game is doing.
 - A save state holds whatever game data was in memory when it was made. Files the game loads after the state is loaded come from the mods enabled now. Start from a memory card save to test a mod's files cleanly.

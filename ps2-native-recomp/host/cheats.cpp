@@ -1,5 +1,6 @@
 #include "cheats.hpp"
 
+#include "ps2/legaia.hpp"
 #include "ps2/system.hpp"
 
 #include <algorithm>
@@ -10,33 +11,39 @@
 namespace cheats {
 namespace {
 
-// --- Legaia 2 (SLUS-20414): where things are in EE RAM (GAME_PATCHES.md G11) ---
-constexpr std::uint32_t kGp = 0x4A5270;           // the game's gp, for its own routines
-constexpr std::uint32_t kFieldState = 0x49E8A4;   // gp-0x69CC: the field's state; 0xF walking about, 0xE (re)load the area
-constexpr std::uint32_t kAreaPath = 0x4222A8;     // the area file the field loads ("data/field/aa_pam/<area>.pam", lower case)
-constexpr std::uint32_t kLoadFlags = 0x4A3FDC;    // gp-0x1294: bit 0x40 is set by the game's area loader (0x2A24A0) before it loads
-constexpr std::uint32_t kMapIndex = 0x5F6E9C;     // the map of the area: an index into the area file's ARF list
-constexpr std::uint32_t kLoadCamera = 0x41ECA4;   // three floats the debug MAP CHANGE sets (0, -2000, 0) before a load
-constexpr std::uint32_t kAreaArchive = 0x41C750;  // the loaded area file in RAM ("EV" archive; its ARF chunk lists the maps)
-constexpr std::uint32_t kStats = 0x3FB7B0, kStatsStride = 0x48;  // per character: +0x20 max HP, +0x22 HP, +0x24 max MP, +0x26 MP, +0x28.. stats
-constexpr std::uint32_t kNames = 0x3FDE54, kNamesStride = 0x1D8;  // the party records' names (standalone.ini party_names)
-constexpr std::uint32_t kGame = 0x3FC3B8;          // +0 money; +0x174 the item slots' ids (1200 halfwords), +0xAD4 their counts (bytes)
-constexpr std::uint32_t kItemIds = kGame + 0x174, kItemCounts = kGame + 0xAD4, kItemSlots = 1200;
-constexpr std::uint32_t kItemTable = 0x3E13D0, kItemTableEntries = 29;  // {records, extra, first id, last id}, 12 bytes each
-constexpr std::uint32_t kAddItem = 0x254D00;       // the game's AddItem(id): one more of an item (99 at most), the menu's order rebuilt
+using ps2::legaia::Address;
+
+// --- Legaia 2: where things are in EE RAM (GAME_PATCHES.md G11), by their USA addresses (ps2/legaia.hpp has the PAL program's) ---
+constexpr Address kGp{0x4A5270};           // the game's gp, for its own routines
+constexpr Address kFieldState{0x49E8A4};   // gp-0x69CC: the field's state; 0xF walking about, 0xE (re)load the area
+constexpr Address kAreaPath{0x4222A8};     // the area file the field loads ("data/field/aa_pam/<area>.pam", lower case)
+constexpr Address kLoadFlags{0x4A3FDC};    // gp-0x1294: bit 0x40 is set by the game's area loader (0x2A24A0) before it loads
+constexpr Address kMapIndex{0x5F6E9C};     // the map of the area: an index into the area file's ARF list
+constexpr Address kLoadCamera{0x41ECA4};   // three floats the debug MAP CHANGE sets (0, -2000, 0) before a load
+constexpr Address kAreaArchive{0x41C750};  // the loaded area file in RAM ("EV" archive; its ARF chunk lists the maps)
+constexpr Address kStats{0x3FB7B0};
+constexpr std::uint32_t kStatsStride = 0x48;  // per character: +0x20 max HP, +0x22 HP, +0x24 max MP, +0x26 MP, +0x28.. stats
+constexpr Address kNames{0x3FDE54};
+constexpr std::uint32_t kNamesStride = 0x1D8;  // the party records' names (standalone.ini party_names)
+constexpr Address kGame{0x3FC3B8};          // +0 money; +0x174 the item slots' ids (1200 halfwords), +0xAD4 their counts (bytes)
+constexpr Address kItemIds{0x3FC3B8 + 0x174}, kItemCounts{0x3FC3B8 + 0xAD4};
+constexpr std::uint32_t kItemSlots = 1200;
+constexpr Address kItemTable{0x3E13D0};
+constexpr std::uint32_t kItemTableEntries = 29;  // {records, extra, first id, last id}, 12 bytes each
+constexpr Address kAddItem{0x254D00};       // the game's AddItem(id): one more of an item (99 at most), the menu's order rebuilt
 constexpr unsigned kFieldWalking = 0xF, kFieldLoadArea = 0xE, kFieldBattle = 0xA;
 // A battle (GAME_PATCHES.md G11): the field fills these when a roaming enemy is touched, then sets kFieldState to kFieldBattle.
-constexpr std::uint32_t kEnemyList = 0x3147C8;    // four words: the enemies' monster ids (-1 for none), read by the battle's setup (0x117BC8)
-constexpr std::uint32_t kPartyList = 0x314808;    // four words: the party (the order bytes kPartyOrder as words; 0x2A4D18)
-constexpr std::uint32_t kPartyOrder = 0x3FDC9C;   // the party order (standalone.ini party_order): character numbers, -1 for none
-constexpr std::uint32_t kBattleFlags = 0x422D24;  // bit 0x200: back to the field after the battle (without it the game opens a debug program)
-constexpr std::uint32_t kFieldFlags = 0x4A4120;   // gp-0x1150: the touch sets bits 0x404
+constexpr Address kEnemyList{0x3147C8};    // four words: the enemies' monster ids (-1 for none), read by the battle's setup (0x117BC8)
+constexpr Address kPartyList{0x314808};    // four words: the party (the order bytes kPartyOrder as words; 0x2A4D18)
+constexpr Address kPartyOrder{0x3FDC9C};   // the party order (standalone.ini party_order): character numbers, -1 for none
+constexpr Address kBattleFlags{0x422D24};  // bit 0x200: back to the field after the battle (without it the game opens a debug program)
+constexpr Address kFieldFlags{0x4A4120};   // gp-0x1150: the touch sets bits 0x404
 // Cutscenes (GAME_PATCHES.md G11): the game's main loop runs "sequences" (the boot logos, the movie, the title) from a list it fills at
 // boot (0x216820). Setting kFieldState to 0 with a sequence request in kNextSequence makes the main loop leave the field and start
 // that sequence (0x216620, jump table 0x452FC0), as the boot logos' last step (0x215FC8) does to play the movie. After the movie the
 // game goes to its title screen; Start skips the movie, as at boot.
-constexpr std::uint32_t kNextSequence = 0x49EB10;   // gp-0x6760: the sequence the main loop starts next (2 the movie)
-constexpr std::uint32_t kSequenceList = 0x5E5E10;   // seven words: each sequence's first step (0x3C03F0 logos, 0x3C05B0 movie, ...)
+constexpr Address kNextSequence{0x49EB10};   // gp-0x6760: the sequence the main loop starts next (2 the movie)
+constexpr Address kSequenceList{0x5E5E10};   // seven words: each sequence's first step (0x3C03F0 logos, 0x3C05B0 movie, ...)
 constexpr unsigned kFieldSequence = 0;               // kFieldState: leave for the sequence kNextSequence asks for
 
 constexpr unsigned kMaxHp = 9999, kMaxMp = 999, kMaxStat = 999, kMaxMoney = 9999999;
@@ -256,9 +263,9 @@ constexpr int kAmounts[] = {1, 10, 99};
 struct Cutscene {
     const char *name;
     unsigned list, request;
-    std::uint32_t first_step;
+    Address first_step;
 };
-constexpr Cutscene kCutscenes[] = {{"Opening movie (MOVIE.PSS)", 1, 2, 0x3C05B0}};
+constexpr Cutscene kCutscenes[] = {{"Opening movie", 1, 2, {0x3C05B0}}};
 constexpr int kCutsceneCount = static_cast<int>(sizeof kCutscenes / sizeof kCutscenes[0]);
 
 int g_area = 0, g_map = -1, g_boss = 0, g_cutscene = 0, g_character = 0, g_group = 0, g_item = 0, g_amount = 1;
@@ -472,7 +479,8 @@ std::string play_cutscene(int index) {
 // character's party record (+0xA4 max HP, +0xA8 HP, +0xAC max MP, +0xB0 MP, +0xB4.. the stats in kStats' order from +0x28, one float
 // each), which are saved, plus battle-only bonuses (+0xF8..) that a battle's end clears, plus the equipment. A changed value moves that
 // float by as much, so the next working out gives it again; the value itself is written too, for now.
-constexpr std::uint32_t kRecords = 0x3FDCA8, kRecordStride = 0x1D8;
+constexpr Address kRecords{0x3FDCA8};
+constexpr std::uint32_t kRecordStride = 0x1D8;
 void set_stat_value(std::uint32_t offset, unsigned value) {
     const std::uint32_t base = character_base();
     const std::uint32_t float_at = kRecords + static_cast<std::uint32_t>(g_character) * kRecordStride +
@@ -516,12 +524,13 @@ void restore_party() {
 
 }  // namespace
 
-bool available(const std::string &serial) { return serial == "SLUS_204.14"; }
+bool available(const std::string &serial) { return ps2::legaia::is_usa(serial) || ps2::legaia::is_pal(serial); }
 
 // The field's own test before it reads the player's buttons (0x2BBA20-0x2BBAC8, where Circle opens the field menu): the flags word
 // gp-0x1150 must have none of 0x1, 0x4, 0x8 (its menu is open), 0x10, 0x40, 0x80 (other times the field takes no buttons). The title screen walks the
 // field too: its state word 0x422F7C is 100-102 there.
-constexpr std::uint32_t kFieldBusy = 0x1 | 0x4 | 0x8 | 0x10 | 0x40 | 0x80, kTitleState = 0x422F7C;  // (kFieldFlags: the word)
+constexpr std::uint32_t kFieldBusy = 0x1 | 0x4 | 0x8 | 0x10 | 0x40 | 0x80;  // (kFieldFlags: the word)
+constexpr Address kTitleState{0x422F7C};
 bool on_field() {
     const std::uint32_t title = read32(kTitleState);
     return game_loaded() && read32(kFieldState) == kFieldWalking && (read32(kFieldFlags) & kFieldBusy) == 0 && !(title >= 100 && title <= 102);
@@ -530,7 +539,7 @@ bool on_field() {
 bool battle_action() {
     if (!game_loaded()) return false;
     const std::uint32_t state = read32(kFieldState);
-    return (state == kFieldBattle || state == kFieldBattle + 1) && read32(0x4A3C98) == 0;
+    return (state == kFieldBattle || state == kFieldBattle + 1) && read32(Address{0x4A3C98}) == 0;
 }
 
 int skip_part() {
@@ -538,7 +547,7 @@ int skip_part() {
     const std::uint32_t state = read32(kFieldState);
     if (state != kFieldBattle && state != kFieldBattle + 1) return 1;
     // The battle's step: 2 to 9 commands are chosen, 10 and 11 one fighter's turn, 12 it is over (then 10 for the next), 14 won
-    const std::uint32_t step = read32(0x4A4388);
+    const std::uint32_t step = read32(Address{0x4A4388});
     if (step == 10 || step == 11) return 2;
     if (step == 12) return 3;
     return battle_action() ? 4 + static_cast<int>(step & 0xFFFF) : 0;

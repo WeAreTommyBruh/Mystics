@@ -21,7 +21,8 @@ It is built with [ps2-native-recomp](https://github.com/exoteric33/ps2-native-re
 
 ## What you need
 
-- Your own copy of the **USA disc** (SLUS-20414) as an `.iso` file.
+- Your own copy of the **USA disc** (SLUS-20414) as an `.iso` file. The **PAL disc** (SLES-50891) works too, in the
+  [Devbuild](#devbuild) only for now.
 - A PC with Windows or Linux and a graphics card with Vulkan or DirectX 12.
 
 No game files are included here. You build the game yourself from your disc.
@@ -46,6 +47,10 @@ sudo apt install git clang cmake ninja-build python3 gcc g++ curl p7zip-full lib
 ```bash
 ./build.sh
 ```
+
+**PAL disc** (Devbuild only): with only the PAL `.iso` in `disc`, the same build makes `Legaia2-PAL` (`Legaia2-PAL.exe` on Windows). With
+both discs there, `./build.sh` makes the USA game and `./build.sh --pal` the PAL one (Windows: `build-windows.bat --pal`). Both can stay in the
+same folder. They share settings and mods, and each has its own saves.
 
 > **Please don't share or upload the built game.** It contains the game's own code, so everyone needs to build it from their own disc.
 
@@ -126,6 +131,7 @@ The Devbuild is the newest source, from the `dev-build` branch. It gets new feat
 
 - Third person camera, Skip Arts and Xbox button icons
 - RetroAchievements and the Android version
+- The PAL version of the game (tested on Linux only)
 
 **To get it:**
 
@@ -162,7 +168,7 @@ loaded save already meets does not unlock until it happens again.
 
 ## Saves
 
-The memory card in slot 1 is `userdata/saves/legaia2.ps2`, a standard card image that PCSX2 can use too. Slot 2 has its own card,
+The memory card in slot 1 is `userdata/saves/legaia2.ps2` (`legaia2-pal.ps2` for the PAL version), a standard card image that PCSX2 can use too. Slot 2 has its own card,
 `userdata/saves/legaia2.slot2.ps2`, made blank (already formatted) the first time you start, so you can save to either slot. Each of the 12 save slots on the slot 1 card is also kept
 as a plain file in `userdata/saves/legaia2-slots/` (`slot_01.sav` to `slot_12.sav`). Edit one while the game is closed: the next
 start puts it on the card and fixes the save's checksum. `port/legaia2_save.py` imports saves from a `.ps2`, `.psu` or `.max` file and
@@ -193,7 +199,8 @@ Install `Mystics-arm64.apk`, open it and tap **Choose disc image** to pick your 
 
 ## Questions
 
-**Why the USA version?** Most of the community plays it. PAL and Japanese versions may come later.
+**Which versions of the game work?** USA and PAL. The USA version has been played much more. The PAL version runs at 50 pictures a second, as
+it did on the PS2, and its saves do not work in the USA version or the other way round. The Japanese version may come later.
 
 **Why recompile instead of emulate?** A native program is easier to mod and improve, and it can run at high frame rates.
 

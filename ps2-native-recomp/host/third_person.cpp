@@ -1,6 +1,7 @@
 #include "third_person.hpp"
 
 #include "cheats.hpp"
+#include "ps2/legaia.hpp"
 #include "ps2/system.hpp"
 
 #include <algorithm>
@@ -15,12 +16,13 @@ namespace third_person {
 namespace {
 
 // The game's memory. Lengths are the game's own (a character is about 10000 high), y points down, angles turn about y.
-constexpr std::uint32_t kGp = 0x4A5270;
-constexpr std::uint32_t kPlayerIndex = kGp - 0x14D8, kPlayerCount = kGp - 0x1314, kPlayers = 0x61CEC0, kPlayerSize = 0x70;  // [entry]: unit, [unit]: actor
+using ps2::legaia::Address;  // by their USA addresses
+constexpr Address kPlayerIndex{0x4A3D98}, kPlayerCount{0x4A3F5C}, kPlayers{0x61CEC0};  // (gp-0x14D8, gp-0x1314)
+constexpr std::uint32_t kPlayerSize = 0x70;  // [entry]: unit, [unit]: actor
 constexpr std::uint32_t kActorPosition = 0x20, kActorHeading = 0x44;
-constexpr std::uint32_t kGameView = 0x41C840;               // 4 x 4 floats, row vectors: the columns are right, down and forward
+constexpr Address kGameView{0x41C840};               // 4 x 4 floats, row vectors: the columns are right, down and forward
 constexpr std::uint32_t kOurView = 0x8000, kSwitch = 0x1001C;
-constexpr std::uint32_t kWorld = 0x41C790;                  // -> the field's collision: [0] the area, [0xC] a list of [0x10] moving things
+constexpr Address kWorld{0x41C790};                  // -> the field's collision: [0] the area, [0xC] a list of [0x10] moving things
 constexpr std::uint32_t kThingOn = 0x11C, kThingSolid = 0x11E, kThingToLocal = 0x90, kThingMesh = 0x13C;
 
 constexpr float kPi = 3.14159265f;

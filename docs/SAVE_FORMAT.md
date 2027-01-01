@@ -17,6 +17,9 @@ userdata/saves/legaia2-slots/
     slot_NN.sav.<date>_<time>.bak       a slot file's earlier contents, kept before Mystics replaced it
 ```
 
+The PAL version has its own card, `legaia2-pal.ps2`, with `legaia2-pal-slots/` and `legaia2-pal.backups/` beside it. The save data is laid out the
+same, but the game only sees saves in its own version's folder on the card.
+
 How the card and the slot files stay in step (`ps2-native-recomp/host/save_slots.cpp`):
 
 - **When the game starts**, before it reads the card, each slot file that differs from the card and is not what Mystics wrote

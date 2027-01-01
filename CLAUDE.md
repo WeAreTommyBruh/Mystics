@@ -1,13 +1,13 @@
 # Mystics: handoff for a new session
 
-Mystics is a native PC port of **Legaia 2: Duel Saga (USA, SLUS-20414)**. The game's PS2 code is translated to C++ from the player's own
+Mystics is a native PC port of **Legaia 2: Duel Saga (USA, SLUS-20414, and since 2027-01-01 PAL, SLES-50891)**. The game's PS2 code is translated to C++ from the player's own
 disc image and built with the vendored `ps2-native-recomp/`. GitHub: `WeAreTommyBruh/Mystics`, default branch `dev-build`.
 
 This file has the rules, the commands and where the work stands. Details are in the documents listed at the end.
 
 ## Rules
 
-- **No game content leaves this PC.** The built game (`Legaia2`, `Legaia2.exe`, the APK), the disc image, translated code
+- **No game content leaves this PC.** The built game (`Legaia2`, `Legaia2-PAL`, their `.exe`, the APK), the disc image, translated code
   (`ps2-native-recomp/generated/`), saves, save states and dumped textures are never committed, uploaded or put in a release.
 - **Every test run is silent.** Set `SDL_AUDIODRIVER=dummy` whenever the game or a test program starts. `PS2_NO_BEEP=1` alone is not enough.
 - **`userdata/` belongs to the player.** It holds their settings, memory cards and mods. Test in a copy (see "Test"). Their renderer
@@ -29,6 +29,11 @@ SDL_AUDIODRIVER=dummy PS2_JOBS=7 ./build.sh
 This builds everything and installs `./Legaia2` in this folder. The disc image is found in `disc/`. The first build takes 10 to 30 minutes.
 Close the game first (`pgrep -af '(^|/)Legaia2( |$)'` finds it; `pgrep -x` and the script's own check miss it). The log is
 `analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
+
+`./build.sh --pal` builds the PAL version and installs `./Legaia2-PAL` (log: `analysis/port-pal-latest.log`). It is a program of its own, with the same
+source but `port/legaia2-pal.toggles` and `port/standalone-pal.ini`. So after a change to the source build both, and a change to one `.toggles` or
+`standalone` file usually belongs in the other too. A game address in the C++ code must be a `legaia::Address` (`ps2/legaia.hpp`, by its USA
+value) with its block in that table; GAME_PATCHES.md, "The PAL version", explains it.
 
 What keeps the build short:
 - `port/legaia2.cold` names the translated files that hardly run; they are compiled with `-O1` and without the counts from play
@@ -114,6 +119,10 @@ print(';'.join([poke(0x3147C8, boss, -1, -1, -1), poke(0x314808, *party), poke(0
 ```
 
 - 171 is Avalon. The party is 0 Lang, 1 Maya, 2 Kazan, 3 Sharon, 4 Ayne. `lang.state` is at the screen where the commands of an Art are entered.
+- PAL: the same with `Legaia2-PAL`, `standalone-pal.ini`, `disc_pal` in the settings and the card `legaia2-pal.ps2` (the game sees only saves in the folder
+  `BESLES-50891`, and only when every page's ECC is right). In `fight.py` the addresses are 0x314CC8, 0x314D08, 0x425514, 0x4A6B40 and 0x4A12A4. The title menu comes
+  later: `400:start 640:start 930:cross 1060:cross 1180:cross 1300:cross 1420:cross 1600:up 1640:cross 2870:cross 3050:cross`, walking from 3300 on.
+- Write only the pictures you need (`--frame-every 100000` with `--frame-at`): `/tmp` holds 11 GB and fills up quickly.
 - An Art is its directions from frame 5510 on, one every 12 frames, then Cross three times, 25 frames apart. Lang's Roaring Fang (the
   heaviest Art found, at frames 5835 to 5895) is `5510:up 5522:right 5534:left 5546:up 5568:cross 5593:cross 5618:cross`. Avalon may answer
   with Nothingness, as heavy. Whether he does can change between builds, so save a state just before a scene that is to be compared.
@@ -153,6 +162,7 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 ## Where the work stands (2027-01-01)
 
 - The newest release is v0.2.0 (2026-12-29). Everything after it is on `dev-build`, pushed, and installed on this PC.
+- The PAL version works since 2027-01-01 (PROGRESS.md has what was tested). Both versions are installed on this PC from the same source.
 - Done on 2027-01-01: ambient occlusion and SSAA in the usual renderer at about half the cost (`blit.wgsl`, `small_depth`), and a faster build
   (see "Build"). `ae1b6b3` is the last code before it.
 - Fixed on 2026-12-31: reserves with Party size 1 or 2; Hyper Arts slowing down in the usual renderer, in two rounds; and the game staying as a
@@ -165,6 +175,7 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 - No requested work is unfinished.
 
 **Not tested**
+- The PAL version: a playthrough, Windows, the slot machine, Japanese voices, freecam, achievements, and a real PAL save.
 - Everything since 0.2.0 on Windows. The code of 2026-12-31 and 2027-01-01 (build changes too) has not even been compiled for it: do that (`./build.sh --windows`) before the next
   release. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.

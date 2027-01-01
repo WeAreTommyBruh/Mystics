@@ -3,6 +3,7 @@
 #include "settings.hpp"
 #include "undub.hpp"
 
+#include "ps2/legaia.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
@@ -22,7 +23,6 @@ namespace mods {
 
 namespace {
 
-constexpr const char *kGame = "SLUS-20414";
 constexpr std::size_t kMostGameFiles = 4096;  // per mod: a mod is a folder of edits, not a second disc
 
 fs::path g_root;
@@ -198,7 +198,13 @@ Mod read_mod(const fs::path &dir, const std::string &id) {
             }
         }
     if (!m.has_patches && !m.has_textures && !m.files && m.settings.empty()) fail(Mod::invalid, "nothing in it: no textures, patches, files or settings");
-    if (!m.game.empty() && serial_key(m.game) != serial_key(kGame)) fail(Mod::incompatible, "made for " + m.game + ", not " + kGame);
+    // A mod that names no game is for the USA version. Textures and settings fit both versions; addresses and game files only their own.
+    const bool pal = ps2::legaia::is_pal(pcsettings::standalone().serial);
+    const std::string usa = "SLUS-20414", eu = "SLES-50891", made_for = m.game.empty() ? usa : m.game, game = pal ? eu : usa;
+    if (serial_key(made_for) != serial_key(game)) {
+        if (serial_key(made_for) != serial_key(pal ? usa : eu)) fail(Mod::incompatible, "made for " + made_for + ", not " + game);
+        else if (m.has_patches || m.files) fail(Mod::incompatible, std::string("its ") + (m.has_patches ? "patches" : "game files") + " are for " + made_for + ", not " + game);
+    }
     const std::string me = mystics_version();
     if (!me.empty() && !m.min_mystics.empty() && compare_versions(me, m.min_mystics) < 0) fail(Mod::incompatible, "needs Mystics " + m.min_mystics + " or newer");
     if (!me.empty() && !m.max_mystics.empty() && compare_versions(me, m.max_mystics) > 0) fail(Mod::incompatible, "made for Mystics up to " + m.max_mystics);

@@ -9,6 +9,7 @@
 #include <future>
 #endif
 
+#include "ps2/legaia.hpp"
 #include "ps2/system.hpp"
 
 #ifdef _WIN32
@@ -1079,7 +1080,8 @@ struct FreeCam {
     float yaw = 0, pitch = 0;
     float pivot = 0;  // look around: how far ahead of the camera the view turns around (the player, about the camera struct's distance at 0x41C890)
 } g_free;
-constexpr std::uint32_t kViewAddress = 0x41C840, kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
+constexpr ps2::legaia::Address kViewAddress{0x41C840};
+constexpr std::uint32_t kFreeViewAddress = 0x8000, kFreeFlagAddress = 0x1001C;
 
 void freecam_matrix(float out[16], const float view[16]) {
     const float cy = std::cos(g_free.yaw), sy = std::sin(g_free.yaw), cp = std::cos(g_free.pitch), sp = std::sin(g_free.pitch);
@@ -1120,7 +1122,7 @@ void freecam_set(int mode) {
     third_person::hold(mode != 0);
     if (mode == 1) {
         float distance = 0;
-        g_free.pivot = ps2::read_ee(0x41C890, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
+        g_free.pivot = ps2::read_ee(ps2::legaia::Address{0x41C890}, &distance, sizeof distance) && distance > 1000.0f && distance < 1.0e6f ? distance : 100000.0f;
     }
     if (!mode) {
         ps2::write_ee_later(kFreeFlagAddress, {0, 0});

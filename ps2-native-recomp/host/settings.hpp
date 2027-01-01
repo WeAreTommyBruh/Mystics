@@ -8,6 +8,7 @@
 //     title = Legaia 2: Duel Saga          the window's title
 //     serial = SLUS_204.14                 the BOOT2 program a disc image must name to be taken
 //     aspect_flag = 10000                  --aspect-flag (hex): the game's widescreen patches switch on it
+//     disc_key = disc_pal                  the settings.ini line with the disc image, when two versions of a game share the folder (disc)
 //     memcard = legaia2.ps2                the memory card's file name in saves/
 //     render_lines = 224                   the lines the game draws a frame (448 by default); a game that draws 224-line fields
 //                                          (shown line-doubled) gets twice the inner resolution for the same screen
@@ -56,6 +57,7 @@ const char *pad_button_name(int slot);  // "Cross", "L1"
 struct Settings {
     bool dev_updates = false;
     std::string disc;        // the disc image last used
+    std::string other_disc;  // the other version's (USA and PAL share settings.ini, each with a line of its own: disc, disc_pal)
 #ifdef __ANDROID__
     // a phone: the console's own resolution (index 0 is "Native" there, scale_for) and exactly 16:9, the least work for a weak GPU
     int resolution = 0;
@@ -115,6 +117,7 @@ struct Standalone {
     bool on = false;   // a standalone.ini was found and the program was started without a program or --disc of its own
     bool dev = false;  // --dev: the developer's quick menu, keys and title
     std::string title, serial, memcard = "memcard.ps2";
+    std::string disc_key = "disc";  // disc_key: the name of the settings.ini line with this version's disc image
     std::string undub_serial;  // undub: the Japanese disc's serial, for Settings > Gameplay > Voices
     unsigned aspect_flag = 0;
     unsigned gameplay_flags = 0;

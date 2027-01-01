@@ -4,6 +4,29 @@ Every change to the game's own code or data is listed here with its address, ori
 Patches to EE code are applied to the ELF *before* translation (`port.sh --pnach`), because translated code
 cannot be changed by writing to memory at run time.
 
+The addresses below are those of the USA program. The next section says how the PAL one differs.
+
+## The PAL version (SLES-50891)
+
+The PAL program is the USA one built again: the same code and data, moved a little, with other numbers for 50 pictures a second and a last
+drawing step for European TVs. It is translated on its own, because translated code has fixed addresses: one program per version,
+`Legaia2` and `Legaia2-PAL`.
+
+- **Code patches:** `port/legaia2-pal.toggles` has the same lines as `port/legaia2.toggles`, moved. Each was placed by lining up the two programs
+  instruction by instruction, and the code around every line is the same in both.
+- **Memory:** `ps2/legaia.hpp` (`legaia::Address`) holds USA addresses and gives the right one for the program that runs. Data moved in blocks, by
+  0x500 to 0x2A20 bytes; an address outside the listed blocks gives 0, so nothing is read or written by guess. gp is `0x4A7C70` (USA
+  `0x4A5270`). A new feature that uses an address needs its block in that table.
+- **Launch settings:** `port/standalone-pal.ini`, as `port/standalone.ini` with the PAL addresses.
+- **The full picture (code toggles, always on):** the PAL game draws the same 640 x 224 picture as the USA one. Then a draw list at `0x314C48` shrinks it
+  to 512 x 256 with a black frame of one pixel, which drops columns and shows lines twice unevenly. 39 lines in the toggles undo that: the list ends
+  where it starts, the screen is set to 640 x 224 again, and the effects that read the previous picture read it 640 wide. So every screen
+  position in this file (W3, W4, T1, the CONFIG row) is the same for both versions. The switch halfword `0x10010` is never written. The
+  movie has its own display setup and is left as it is: 640 x 512, with the disc's own narrow black edges.
+- **Speed:** 50 pictures a second. The game's counters and cutscenes are timed for that, so it is not raised to 60.
+
+TESTED on 2027-01-01 (Linux): see PROGRESS.md.
+
 ## W1. 16:9 widescreen (Hor+)
 
 Source: PCSX2 community patch `SLUS-20414_F2EEC598.pnach`, section `[Widescreen 16:9]` (stored in `patches/`).

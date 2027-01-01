@@ -10,7 +10,7 @@
 
 namespace cheats {
 
-// Is this game's debug page (standalone.ini serial SLUS_204.14)
+// Is this game's debug page (standalone.ini serial SLUS_204.14, or SLES_508.91 for PAL)
 bool available(const std::string &serial);
 
 struct Row {

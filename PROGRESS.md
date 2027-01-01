@@ -162,3 +162,10 @@ with portable `git am`-able patches against the upstream commit it was vendored 
 - 2026-11-29 FSR / FXAA / SSAA: blit.wgsl compiled and run in a window (village, 1x inner resolution, 960x720): with Sharp the new shader
   gives the same pixels as before (PS2_BLIT_CHECK: 0 of 691,200 differ); FSR draws slanted edges as smooth lines where Sharp shows
   steps. SSAA: standalone start at 1280x720 uses inner scale 3 without it and 4 with it. Not yet tried by a player in a window.
+- 2027-01-01 PAL version (SLES-50891), `./build.sh --pal` on Linux, pictures looked at with both renderers: boot logos, movie (played in part,
+  skipped with Start), title, new game up to Nohl, load, world map and a field with the third person camera, field menu with CONFIG's Settings row,
+  saving over a slot (slot files follow), a fight against Avalon from the field and from Debug & cheats, Roaring Fang with its effects, Party
+  size 1, Party switching, Always escape, EXP 1x and 3x (2,185 and 6,555), results screen. 50 fps at normal speed; without a limit as fast
+  as USA (187 and 128 fps in two scenes). USA afterwards: 532 renderer tests good, 39 pictures byte-identical to the build before.
+  Not tested: a real playthrough, sound by ear, the slot machine (its code was compared), Japanese voices, freecam, achievements, Windows, a player's own PAL save
+  (the test card was a USA card with the PAL folder name).

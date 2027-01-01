@@ -1,14 +1,14 @@
-Legaia 2: Duel Saga - native PC version (USA, SLUS-20414)
-==========================================================
+Legaia 2: Duel Saga - native PC version (USA, SLUS-20414, and PAL, SLES-50891)
+==============================================================================
 
 A native PC program made from your own copy of the PlayStation 2 game by static
 recompilation (PS2-Native-Recomp). It contains no game data: you need your own disc.
 
 Starting
 --------
-1. Make a disc image (.iso) of your own Legaia 2: Duel Saga (USA) disc.
+1. Make a disc image (.iso) of your own Legaia 2: Duel Saga disc (USA, or PAL for Legaia2-PAL).
 2. Put it in the disc/ folder next to this program (or drop it onto the program once).
-3. Start Legaia2. The game starts directly at its own boot screens.
+3. Start Legaia2 (Legaia2-PAL for the PAL version). The game starts directly at its own boot screens.
 
 Settings (SETTINGS on the title screen, or Settings at the bottom of the game's CONFIG page)
 ------------------------------------------------------------------

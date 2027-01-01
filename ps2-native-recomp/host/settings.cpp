@@ -40,6 +40,9 @@ std::string menu_size_text(double size) {
 namespace {
 
 Standalone g_standalone;
+#ifndef PS2_STANDALONE_INI
+#define PS2_STANDALONE_INI "standalone.ini"  // CMakeLists.txt names another one for Legaia 2's PAL program
+#endif
 Settings g_settings;
 std::vector<std::string> g_args;
 std::vector<char *> g_argv;
@@ -158,7 +161,8 @@ std::string find_disc() {
 void load_settings() {
     for (const auto &[name, value] : read_ini(ps2::os::path(g_standalone.settings_path))) {
         const int number = std::atoi(value.c_str());
-        if (name == "disc") g_settings.disc = value;
+        if (name == g_standalone.disc_key) g_settings.disc = value;
+        else if (name == "disc" || name == "disc_pal") g_settings.other_disc = value;
         else if (name == "resolution") {
             for (int i = 0; i < kResolutionCount; ++i)
                 if (value == std::to_string(kResolutions[i].width) + "x" + std::to_string(kResolutions[i].height)) g_settings.resolution = i;
@@ -334,7 +338,7 @@ bool save() {
     const Settings &s = g_settings;
     std::ostringstream text;
     text << "# " << g_standalone.title << " settings, written by the game's settings menu (F1, or Select + Start on a controller)\n"
-         << "disc = " << s.disc << "\n"
+         << g_standalone.disc_key << " = " << s.disc << "\n"
          << "resolution = " << kResolutions[s.resolution].width << "x" << kResolutions[s.resolution].height << "\n"
          << "aspect = " << (!s.widescreen ? "4:3" : s.fill ? "fill" : s.ultrawide ? "21:9" : "16:9") << "\n"
          << "display = " << display_mode_name(s.display) << "\n"
@@ -369,6 +373,7 @@ bool save() {
          << "volume = " << s.volume << "\n"
          << "renderer = " << renderer_word(s.renderer) << "\n"
          << "anti_blur = " << (s.anti_blur ? "on" : "off") << "\n";
+    if (!s.other_disc.empty()) text << (g_standalone.disc_key == "disc" ? "disc_pal" : "disc") << " = " << s.other_disc << "\n";
     text << "pad_buttons = ";
     for (int i = 0; i < 8; ++i) text << (i ? "," : "") << s.pad_map[static_cast<std::size_t>(i)];
     text << "\n";
@@ -457,7 +462,7 @@ bool prepare(int &argc, char **&argv) {
     if (base.empty()) return true;
     const fs::path base_dir = ps2::os::path(base);
     std::error_code error;
-    if (!fs::is_regular_file(base_dir / "standalone.ini", error)) return true;
+    if (!fs::is_regular_file(base_dir / PS2_STANDALONE_INI, error)) return true;
     // a developer's start (an ELF of its own, a --disc) is left alone
     std::vector<std::string> passed;
     std::string dropped;
@@ -475,9 +480,10 @@ bool prepare(int &argc, char **&argv) {
         }
         else passed.push_back(a);
     }
-    for (const auto &[name, value] : read_ini(base_dir / "standalone.ini")) {
+    for (const auto &[name, value] : read_ini(base_dir / PS2_STANDALONE_INI)) {
         if (name == "title") g_standalone.title = value;
         else if (name == "serial") g_standalone.serial = value;
+        else if (name == "disc_key" && value == "disc_pal") g_standalone.disc_key = value;
         else if (name == "source_tag") g_standalone.source_tag = value;
         else if (name == "source_commit") g_standalone.source_commit = value;
         else if (name == "aspect_flag") g_standalone.aspect_flag = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
@@ -540,7 +546,7 @@ bool prepare(int &argc, char **&argv) {
         else if (name == "render_lines") g_standalone.render_lines = std::clamp(std::atoi(value.c_str()), 112, 1024);
     }
     if (g_standalone.title.empty()) g_standalone.title = "PS2 game";
-    if (g_standalone.serial.empty()) return fail("standalone.ini names no serial: the program does not know which game it is.");
+    if (g_standalone.serial.empty()) return fail(PS2_STANDALONE_INI " names no serial: the program does not know which game it is.");
     g_standalone.on = true;
     g_standalone.base_dir = ps2::os::utf8(base_dir.lexically_normal());
     fs::path user = base_dir / "userdata";

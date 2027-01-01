@@ -1,6 +1,7 @@
 #include "undub.hpp"
 
 #include "ps2/disc.hpp"
+#include "ps2/legaia.hpp"
 #include "ps2/memory.hpp"
 #include "ps2/system.hpp"
 #include "ps2/os.hpp"
@@ -223,7 +224,7 @@ struct Keeper {
 Keeper g_keeper;
 
 void fix_ram() {
-    constexpr std::uint32_t kUsual = 0x588880;
+    const std::uint32_t kUsual = ps2::legaia::Address{0x588880};
     const Keeper &k = g_keeper;
     std::uint8_t *const ram = ps2::g_ram;
     const std::size_t need = k.rows_at + k.rows.size();

@@ -3,6 +3,7 @@
 #include "ps2/disc.hpp"
 #include "ps2/disc_bundle.hpp"
 #include "ps2/hide_home.hpp"
+#include "ps2/legaia.hpp"
 #include "ps2/os.hpp"
 #include "ps2/system.hpp"
 #include "ps2/video.hpp"
@@ -1020,6 +1021,7 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "[elf] read %s from disc (%zu bytes)\n", program.c_str(), disc_elf.size());
     }
     ps2::g_options.program_path = program_location;
+    ps2::legaia::g_pal = ps2::legaia::is_pal(disc_serial(program_location));  // where Legaia 2's things are in memory
 
     // The image can be on another drive, and a portable runner need not be in the build tree. --game-dir names the folder
     // port.sh made independently of both paths. Otherwise keep looking around the ELF, then beside the image, as before.

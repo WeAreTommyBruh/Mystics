@@ -75,11 +75,14 @@ __pycache__/
 !/disc/PUT_YOUR_ISO_HERE.txt
 /Legaia2
 /Legaia2.exe
+/Legaia2-PAL
+/Legaia2-PAL.exe
 /libSDL2-2.0.so.0
 /libshaderc_shared.so.1
 /SDL2.dll
 /dxcompiler.dll
 /dxil.dll
 /standalone.ini
+/standalone-pal.ini
 /LICENSES/
 /userdata/

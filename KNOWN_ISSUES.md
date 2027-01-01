@@ -15,6 +15,14 @@ SDL2 development files are not installed system-wide; `build.sh` builds SDL2 2.3
 The inherited toolchain (`CC`/`CXX`/`LDFLAGS` from retcomm cmake-clang) points at a sysroot with GCC 12's
 libstdc++, which lacks `<format>`; `env.sh` overrides it.
 
+## The PAL version (Devbuild)
+- Tested on Linux only, in short scenes (PROGRESS.md, 2027-01-01). Nobody has played it through. Not tested: the slot machine, Japanese voices,
+  freecam, achievements, and a save made by a real PAL game.
+- It runs at 50 pictures a second. On a 60 Hz screen some pictures stay twice as long as others, so movement is a little less even than in the USA
+  version.
+- Saves, save states, and mods with patches or game files work only in the version they were made for.
+- The Android version is made from the USA disc only.
+
 ## Limitations inherited from PS2-Native-Recomp
 - Since v0.1.0 the framework also has a faster renderer made from PCSX2's (Renderer = Fast in the settings, or `PS2_GS=pcsx2`; without the
   shaderc library, Debian's `libshaderc1`, it does not start and the usual one draws). In the Avalon battle at 4x it ran at about 189 to 208

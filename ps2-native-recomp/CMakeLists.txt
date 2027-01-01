@@ -932,6 +932,11 @@ endif()
 
 if(PS2_GENERATED)
     file(GLOB PS2_UNITS CONFIGURE_DEPENDS "${PS2_GENERATED}/*.cpp")
+    # Legaia 2's PAL program reads standalone-pal.ini, so that it can be in one folder with the USA one (host/settings.cpp)
+    get_filename_component(PS2_GAME_NAME "${PS2_GENERATED}" NAME)
+    if(PS2_GAME_NAME STREQUAL "legaia2-pal")
+        set_property(SOURCE host/settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS PS2_STANDALONE_INI="standalone-pal.ini")
+    endif()
     # units that hardly run are compiled quickly; before lowopt, whose flags then win
     ps2_cold_units("${PS2_GENERATED}" PS2_UNITS)
     add_library(ps2game STATIC ${PS2_UNITS})
