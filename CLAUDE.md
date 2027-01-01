@@ -11,7 +11,7 @@ This file has the rules, the commands and where the work stands. Details are in 
   (`ps2-native-recomp/generated/`), saves, save states and dumped textures are never committed, uploaded or put in a release.
 - **Every test run is silent.** Set `SDL_AUDIODRIVER=dummy` whenever the game or a test program starts. `PS2_NO_BEEP=1` alone is not enough.
 - **`userdata/` belongs to the player.** It holds their settings, memory cards and mods. Test in a copy (see "Test"). Their renderer
-  setting (`renderer = vulkan`) stays as it is.
+  setting (`renderer = vulkan`) stays as it is. Never start `./Legaia2` in this folder: it uses `userdata/`, with sound.
 - **Commit and push only when asked.** Work goes to `dev-build`. A release is always a separate request, and the owner reads its
   description and tests it before it goes public.
 - **Commits** use the author shown by `git log -1`. This checkout has no git identity, so pass it with `git -c user.name=... -c user.email=...`.
@@ -27,7 +27,8 @@ SDL_AUDIODRIVER=dummy PS2_JOBS=7 ./build.sh
 ```
 
 This builds everything and installs `./Legaia2` in this folder. The disc image is found in `disc/`. The first build takes 10 to 30 minutes.
-Close the game first (`pgrep -af '(^|/)Legaia2( |$)'` finds it; `pgrep -x` and the script's own check miss it). The log is `analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
+Close the game first (`pgrep -af '(^|/)Legaia2( |$)'` finds it; `pgrep -x` and the script's own check miss it). The log is
+`analysis/port-latest.log`. `--windows` also cross-builds `Legaia2.exe`.
 
 For a quick build while working, without installing (`ps2-native-recomp/build/native-legaia2/ps2run`):
 
@@ -65,17 +66,61 @@ done; wait
 
 ```bash
 ./Legaia2 --press 640:start --press 700:cross --press 760:cross --press 900:cross --save-state 3000:game.state --frames 3005
-./Legaia2 --load-state game.state --frames-dir pics --frame-at 3100 --frames 3105
+mkdir -p pics; ./Legaia2 --load-state game.state --frames-dir pics --frame-at 3100 --frames 3105
 PS2_SPEED_LOG=1 timeout 12 ./Legaia2 --load-state game.state --frames 999999 2>&1 | grep '\[speed\]'
 ```
 
-- The first line starts a new game and saves a state in the opening. The second writes pictures (`.ppm`). The third prints the speed.
+- The first line starts a new game and saves a state in the opening. The second writes pictures (`.ppm`, 14 MB each at 4x; also one every
+  60 frames). If the folder does not exist it writes none, without an error. The third prints the speed.
 - For a change that should not alter the picture, compare the old and new program byte for byte from the same state, in several scenes.
-- For speed, set `vsync = off` in the copy's settings (with it on, the game stays near 60 fps). Use the same settings and scene, and run old and new in turn several times. Effects, the scene and other programs change
-  the result a lot, and single runs can be far off.
+- For speed, copy the player's settings as they are now (they change them, and effects cost a lot) and set only `vsync = off` (with it on, the
+  game stays near 60 fps). Run old and new in turn several times from one save state: single runs can be far off. Also time the cheap
+  settings (`texture_filter = 0`, effects off): a change that helps at high settings can cost there.
+- Do not measure, or start many test runs, while the player is playing anything: it spoils both.
 - Set `native_loading = off` when two runs must be exactly alike.
-- No save states are kept. The battle, world map, field and village states used until 2026-12-30 were in `/tmp` and are gone. A state may
-  only load in builds close to the one that made it, so make new ones when needed, and keep them out of git.
+- No save states are kept: `/tmp` is emptied at every restart. A state may only load in builds close to the one that made it, so make new
+  ones when needed, and keep them out of git.
+
+**A fight with any character against any boss** (tried on 2027-01-01). Also copy `userdata/saves/` (without the `.lock` files) into the test
+folder, point `disc` in its settings to its own `.iso` link, and set `party_size = 1`, `display = windowed` and `native_loading = off`. The
+first run loads the player's save and walks about; the second starts the fight by writing to the game's memory (addresses from
+`host/cheats.cpp`):
+
+```bash
+P=(); for p in 400:start 640:start 700:down 760:cross 900:cross 1020:cross 1140:cross 1260:cross 1500:up 1560:cross 2790:cross 2970:cross; do P+=(--press $p); done
+./Legaia2 "${P[@]}" --save-state 4900:field.state --frames 4905
+PS2_POKE="$(python3 fight.py 171 0,-1,-1,-1)" ./Legaia2 --rtc 1000000000 --load-state field.state --press 5400:cross --press 5430:cross --save-state 5500:lang.state --frames 5503
+```
+
+with this `fight.py` in the test folder:
+
+```python
+import struct, sys
+boss, party = int(sys.argv[1]), [int(x) for x in sys.argv[2].split(',')]
+ram = open('field.state', 'rb').read()[0x5C4:]
+word = lambda a: struct.unpack_from('<I', ram, a)[0]
+assert word(0x49E8A4) == 0xF, 'not walking about'
+poke = lambda a, *v: f'4950:{a:x}:' + struct.pack(f'<{len(v)}i', *v).hex()
+print(';'.join([poke(0x3147C8, boss, -1, -1, -1), poke(0x314808, *party), poke(0x422D24, word(0x422D24) | 0x200),
+                poke(0x4A4120, word(0x4A4120) | 0x404), poke(0x49E8A4, 0xA)]))
+```
+
+- 171 is Avalon. The party is 0 Lang, 1 Maya, 2 Kazan, 3 Sharon, 4 Ayne. `lang.state` is at the screen where the commands of an Art are entered.
+- An Art is its directions from frame 5510 on, one every 12 frames, then Cross three times, 25 frames apart. Lang's Roaring Fang (the
+  heaviest Art found, at frames 5835 to 5895) is `5510:up 5522:right 5534:left 5546:up 5568:cross 5593:cross 5618:cross`. Avalon may answer
+  with Nothingness, as heavy. Whether he does can change between builds, so save a state just before a scene that is to be compared.
+
+**Finding what is slow in the usual renderer** (60 fps is 16.7 ms a frame)
+
+- `PS2_FRAME_LOG=FILE` writes the time of every frame. Take the mean over a stretch: single times come in bunches.
+- `PS2_GPU_PROFILE=FROM,TO,FILE` times each piece of graphics work in those frames, and `python3 ps2-native-recomp/scripts/gpu_profile.py FILE`
+  sums it up. On the RX 5600 XT the milliseconds it prints must be multiplied by 10.
+- `PS2_GS_SHADER=FILE` with `PS2_GS_SHADER_TRUSTED=1` runs another `gs.wgsl`, and `PS2_BLIT_SHADER=FILE` another `blit.wgsl`, without a build.
+  Compare such a run only with another that loads a `gs.wgsl` file: with one, batches are split up differently.
+- `PS2_PRESENT_DUMP=FOLDER` with `PS2_GPU_PROFILE` writes the pictures as the window gets them, effects included; `--frames-dir` has only the
+  game's own picture. Compare both when `blit.wgsl` or an effect changes.
+- Tried without gain: 4 x 4 squares for decoded textures, a trimmed program for plain 3D batches, `RADV_PERFTEST=cswave32`. Code added to the
+  general draw program slows down all it draws, even where that code never runs.
 
 **After installing,** check that the player's settings and saves are unchanged (`sha256sum` of the `.ini` files and `userdata/saves/`, before and after).
 
@@ -96,19 +141,22 @@ Fast is chosen with `renderer = fast` in the settings or `PS2_GS=pcsx2`. It uses
 HD texture packs go in `userdata/textures/`, texture mods in `userdata/mods/<id>/`. For tests, `PS2_TEX_DUMP=<folder>` writes the game's
 textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 
-## Where the work stands (2026-12-31)
+## Where the work stands (2027-01-01)
 
-- The newest release is v0.2.0 (2026-12-29). `git log` shows the last code change on `dev-build`. The build installed on
-  this PC also has the fixes of 2026-12-31: reserves with Party size 1 or 2, Hyper Arts slowing down in the usual renderer (two rounds), and
-  the game staying as a process after its window was closed (`LogTee::stop` in `host/main.cpp` waited until every program started by the game
-  had closed the log pipe; tested on Linux with a stand-in `curl` that leaves a program behind).
-- Measure speed with the player's current settings (`userdata/settings.ini`): the first Hyper Art fix was timed with older ones and fell short.
+- The newest release is v0.2.0 (2026-12-29). Everything after it is on `dev-build`, pushed, and installed on this PC. The last code change is
+  `ae1b6b3`.
+- Fixed on 2026-12-31: reserves with Party size 1 or 2; Hyper Arts slowing down in the usual renderer, in two rounds; and the game staying as a
+  process after its window was closed (`LogTee::stop` in `host/main.cpp` waited until every program started by the game had closed the log
+  pipe; tested on Linux with a stand-in `curl` that leaves a program behind).
+- With the player's settings (1080p, SSAA, 8x texture filter, Smooth motion, ambient occlusion, real-time lighting) the heaviest scenes now take
+  13 to 15 ms a frame on the RX 5600 XT, so there is little to spare. The numbers are in `KNOWN_ISSUES.md`.
 - Since 0.2.0: the Fast renderer with FXAA, TAA, FSR, Smooth motion, ambient occlusion, depth of field, real-time lighting, HD textures and
   widescreen menus; big HD packs and FSR's streaks fixed in the usual renderer; the slot machine shown in 4:3; a faster build.
 - No requested work is unfinished.
 
 **Not tested**
-- Everything since 0.2.0 on Windows, the shutdown fix included (its Windows part has not been compiled). Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
+- Everything since 0.2.0 on Windows. The code of 2026-12-31 has not even been compiled for it: do that (`./build.sh --windows`) before the next
+  release. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.
 - Smooth motion on a real 120 Hz screen.
 - Story battles with Party size 1 or 2 and Party switching on.
