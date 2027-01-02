@@ -232,6 +232,12 @@ world map, in a snow field and at the Yuno river (W9); in battle (0.016) the see
 painter shades the scene behind them. The distance depth of field looks at is found once for a picture (`PASS_focus`), not by every pixel,
 and what is seen through a command panel is not blurred. Test: `ps2pcsx2menutest vulkan effects`.
 
+Ghost of the field in the movie (2027-01-02): the movie draws no 3D, but uses frame buffer `0x0` as the field does (its other one is `0xA00` in the PAL
+version). Started from the field (G11), the depth slot still kept for `0x0` could stay, and every other movie picture was shaded with the field's depth. It
+depended on which of the field's buffers was drawn last and which slot it had, so about one start in four showed it. `make_setup` now counts the 3D
+drawings; after two changes of the buffer shown without one, `capture_depth` drops both slots and the effects rest until 3D is drawn again. The Fast
+renderer starts every picture afresh and never had this.
+
 ## W8. Real-time lighting (runtime display option, no change to the game's code)
 
 Settings > Graphics > Real-time lighting (settings.ini `real_time_lighting`, off by default, applies live; `ps2::set_video_effects` bit 2).

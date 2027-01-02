@@ -42,6 +42,8 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   three. A member you switch in stays in the party after the battle.
 - The game could stay in memory after you closed it, with the memory cards locked, so the next start had no saves. It happened when a program
   the game had started was still running. It no longer waits for that program.
+- With ambient occlusion, depth of field or real-time lighting on and the usual renderer, the opening movie could show a faint ghost of the place you
+  played it from (trees, people) when started from Debug & cheats. The effects now leave the movie alone.
 - The Phorchoon slot machine was out of shape in widescreen, with the coin count outside its box. It is now shown in 4:3, and widescreen
   comes back when you leave it.
 - With Anti-blur on (the default), FSR left fine horizontal streaks and small steps on slanted edges and soft ground. It now enlarges the

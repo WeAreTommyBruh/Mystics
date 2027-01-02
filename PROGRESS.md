@@ -177,3 +177,7 @@ with portable `git am`-able patches against the upstream commit it was vendored 
   A USA card with the PAL folder name shows the same play times in both. The USA version is unchanged: a field scene and one of two battle runs were the same as
   the old program's, byte for byte, pictures and sound (the other battle differs by chance, old against old too). The Fast renderer's 532 tests pass. Not tested: the race's clock, the slot
   machine, later story scenes, Japanese voices with PAL, Windows, and the voices by ear.
+- 2027-01-02 The field's ghost in the movie (GAME_PATCHES.md W7), on Linux, usual renderer with ambient occlusion and real-time lighting. Movie started from Hunter's Wood
+  with the debug page's memory writes: before, every other picture differed from the one without effects, in the USA and the PAL version; now all 20
+  compared are the same, from four start frames (USA). Field, field menu, the start of an Avalon fight (with depth of field too) and the title's demo after the movie: the same
+  pictures as before the change. The Fast renderer leaves the movie alone already; its 532 tests pass. Not tested: Windows.

@@ -162,6 +162,15 @@ std::uint32_t g_shown_before = kNoDepth;  // the frame buffer the last present s
 // copies it to the one shown, so the frame shown is not compared with the one drawn into.
 std::atomic<std::uint32_t> g_depth_zbp{kNoDepth}, g_depth_zpsm{0};
 std::atomic<std::uint32_t> g_depth_fbp{kNoDepth};  // the frame buffer those 3D drawings went to
+// Pictures without 3D (a film, a full-screen menu) must not get the depth of the scene before them: Legaia 2's film, started from the field, uses one of
+// the field's two frame buffers again, and the slot kept for it shaded every other picture with the trees and people of the field. So
+// the 3D drawings are counted, and after two changes of the buffer shown without one both buffers hold something else: the slots are dropped.
+std::atomic<std::uint32_t> g_depth_drawings{0};
+struct DepthAge {
+    std::uint32_t drawings = 0;    // g_depth_drawings at the last present
+    bool drawn = false;            // 3D since the buffer shown last changed
+    std::uint32_t changes = 0;     // changes of the buffer without 3D, up to 2
+} g_depth_age;
 
 bool g_timestamps = false;
 std::uint32_t g_vendor_id = 0;  // PCI vendor id of the chosen adapter (0x8086 Intel), 0 when unknown
@@ -4973,6 +4982,7 @@ std::uint32_t make_setup(const State &st, std::uint64_t attr, bool depth_effects
         g_depth_zbp.store((static_cast<std::uint32_t>(c.zbuf) & 0x1FFu) * 32u, std::memory_order_relaxed);
         g_depth_zpsm.store(zpsm, std::memory_order_relaxed);
         g_depth_fbp.store((static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u, std::memory_order_relaxed);
+        g_depth_drawings.fetch_add(1, std::memory_order_relaxed);
     }
     w[0] = flags;
     w[1] = (static_cast<std::uint32_t>(c.frame) & 0x1FFu) * 32u;
@@ -7922,7 +7932,16 @@ std::uint32_t capture_depth(const DisplaySource &src, std::uint32_t effects) {
     if (!effects) g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};
     const std::uint32_t shown_before = g_shown_before;
     g_shown_before = src.fbp;
-    if (effects && zbp != kNoDepth) {
+    DepthAge &age = g_depth_age;
+    const std::uint32_t drawings = g_depth_drawings.load(std::memory_order_relaxed);
+    age.drawn |= drawings != age.drawings;
+    age.drawings = drawings;
+    if (src.fbp != shown_before) {
+        age.changes = age.drawn ? 0u : std::min(age.changes + 1u, 2u);
+        age.drawn = false;
+    }
+    if (age.changes == 2u) g_depth_slots[0] = g_depth_slots[1] = DepthSlot{};
+    else if (effects && zbp != kNoDepth) {
         // The frame the depth was drawn with: its slot, else the slot not holding the picture shown.
         const std::uint32_t drawn = g_depth_fbp.load(std::memory_order_relaxed);
         const std::uint32_t slot = g_depth_slots[1].fbp == drawn ? 1u : g_depth_slots[0].fbp == drawn ? 0u : g_depth_slots[0].fbp == src.fbp ? 1u : 0u;
