@@ -129,6 +129,10 @@ struct Standalone {
     unsigned party_order_address = 0;
     // order_help: where the host keeps the ORDER menu's help line and the halfword that switches the game over to it (G9)
     unsigned order_help_address = 0, order_help_flag = 0;
+    // pal_fields = 60: the PAL game runs at 59.94 pictures a second but for its film (ps2::Options::pal_at_60)
+    bool pal_at_60 = false;
+    // keep_words = ADDRESS:VALUE ... (hex): words of EE RAM written at every vertical blank (the numbers in the game's data that go with pal_fields)
+    std::vector<std::pair<unsigned, unsigned>> keep_words;
     std::vector<std::uint64_t> rainbow_palettes;  // rainbow_palettes: hashes of the palettes Rainbow Lang tints (ps2/video.hpp)
     unsigned scene_party_from = 0, scene_party_to = 0;  // the battle party list and the copy the battle scenes read (GAME_PATCHES.md G9)
     int render_lines = 448;

@@ -1752,7 +1752,7 @@ std::uint32_t interpolation_steps() {
     // PS2_SMOOTH_STEPS=<1 to 3>: as if the screen were that much faster, to test without one (a real 60 Hz window then slows the game down)
     static const int forced = [] { const char *n = std::getenv("PS2_SMOOTH_STEPS"); return n ? std::clamp(std::atoi(n), 0, 3) : 0; }();
     if (forced) return static_cast<std::uint32_t>(forced);
-    const double game = ps2::g_options.pal ? 50.0 : 59.94;
+    const double game = ps2::fields_50() ? 50.0 : 59.94;
     return static_cast<std::uint32_t>(std::clamp(static_cast<int>(screen_hz() / game + 0.1) - 1, 0, 3));
 }
 
@@ -4510,7 +4510,7 @@ private:
         ++frames_;
         const double now = seconds(), took = now - since_;
         if (took < 0.2) return;
-        const double rate = frames_ / took, wanted = (ps2::g_options.pal ? 50.0 : 60.0) * speed_;
+        const double rate = frames_ / took, wanted = (ps2::fields_50() ? 50.0 : 60.0) * speed_;
         since_ = now, frames_ = 0;
         if (took > 1.0) { judging_ = false; good_since_ = now; return; }  // a load or an open menu, not a slow scene
         if (judging_) {  // the level went up one measure ago
@@ -4643,7 +4643,7 @@ void pace() {
     if (no_limit()) return;
     if (const int speed = current_speed(); speed > 1) {
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
-        const auto period = static_cast<std::uint64_t>(frequency / ((ps2::g_options.pal ? 50.0 : 60.0) * speed));
+        const auto period = static_cast<std::uint64_t>(frequency / ((ps2::fields_50() ? 50.0 : 60.0) * speed));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         g_fast_next += period;
         if (now >= g_fast_next + period) g_fast_next = now;
@@ -4665,7 +4665,7 @@ void pace() {
         const double started = audio_seconds();
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);
-        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
+        const auto period = static_cast<std::uint64_t>(frequency / (ps2::fields_50() ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
         if (g_last && now < g_last + 2 * period) {
@@ -4700,7 +4700,7 @@ void pace() {
         return;
     }
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-    const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
+    const std::uint64_t period = ps2::fields_50() ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
     const std::uint64_t now = SDL_GetPerformanceCounter();
     if (g_last && now - g_last < period) {
         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));

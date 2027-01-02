@@ -1,5 +1,7 @@
 #include "undub.hpp"
 
+#include "palvoice.hpp"
+
 #include "ps2/disc.hpp"
 #include "ps2/legaia.hpp"
 #include "ps2/memory.hpp"
@@ -26,6 +28,9 @@
 // battle shouts (se_sp01), each character's battle sound bank (snd_at) and the story scenes' voices (evena). When the game reads FS.DIR
 // this gives it one in which each English file of those folders points past the end of the US disc instead, at the size of its
 // Japanese file, and the reads there come from the Japanese image. Nothing of the Japanese disc is copied: the player's own image is read.
+//
+// The PAL version at 60 pictures a second needs some of its voice files with the USA version's times (host/palvoice.hpp). They go the same way: the
+// USA disc's files when the player has that disc too, else the PAL disc's own, made over as the game reads them.
 //
 // FS.DIR: a 16-byte header, a table of 4-byte file types, then 16-byte rows: name (4 bytes), type, 0, size in sectors (16 bits), sector
 // from the start of FS.BIN (32 bits), name (4 more bytes). A folder's row (type 0) is followed by its rows; its size field counts them.
@@ -123,13 +128,15 @@ struct Image {
     }
 };
 
-// Where a replaced file's sectors come from: the Japanese image, a mod's file, or another of the game's own files (an alias)
+// Where a replaced file's sectors come from: the Japanese image, a mod's file, another of the game's own files (an alias), the USA image, or the PAL
+// disc's own file with its sounds moved
 struct Source {
-    enum Kind { japanese, file, game } kind = japanese;
-    std::uint32_t sector = 0;  // japanese, game: the first sector of the file there
+    enum Kind { japanese, file, game, usa, moved } kind = japanese;
+    std::uint32_t sector = 0;  // all but file: the first sector of the file there
     std::string path;          // file
     std::uint64_t bytes = 0;   // file: its size
     std::string mod;           // file, game: the mod's id (messages)
+    std::uint32_t sectors = 0, usa_sectors = 0;  // moved: the size on the PAL disc and the USA one's
 };
 
 struct Span {
@@ -139,6 +146,8 @@ struct Span {
 
 struct State {
     Image image;  // the Japanese image (Japanese voices), or none
+    Image usa;    // the USA image (the PAL version's voices at 60 pictures a second), or none
+    std::vector<std::pair<std::size_t, std::unique_ptr<palvoice::Retimed>>> moved;  // the files being made over, by their source: the last ones read
     std::mutex lock;
     std::uint32_t dir_sector = 0;
     std::vector<std::uint8_t> dir;  // FS.DIR's sectors as the game gets them
@@ -158,6 +167,18 @@ bool read_source(State &s, std::size_t index, std::uint64_t at, std::uint32_t co
     switch (src.kind) {
     case Source::japanese: return s.image.read(src.sector + at, count, out);
     case Source::game: return ps2::disc::read(static_cast<std::uint32_t>(src.sector + at), count, out);
+    case Source::usa: return s.usa.read(src.sector + at, count, out);
+    case Source::moved: {
+        auto it = std::find_if(s.moved.begin(), s.moved.end(), [&](const auto &m) { return m.first == index; });
+        if (it == s.moved.end()) {
+            if (s.moved.size() >= 4) s.moved.erase(s.moved.begin());
+            const auto read = [first = src.sector](std::uint32_t sector, std::uint32_t n, std::uint8_t *to) { return ps2::disc::read(first + sector, n, to); };
+            s.moved.emplace_back(index, std::make_unique<palvoice::Retimed>(read, src.sectors, src.usa_sectors));
+            it = std::prev(s.moved.end());
+        }
+        it->second->sectors(static_cast<std::uint32_t>(at), count, out);
+        return true;
+    }
     case Source::file: {
         if (s.open_source != index) {
             if (s.open_file) std::fclose(s.open_file);
@@ -202,7 +223,7 @@ bool patch(std::uint32_t sector, std::uint32_t count, std::uint8_t *out) {
         served |= ok;
         japanese |= ok && s.sources[it->source].kind == Source::japanese;
         static int said_mod = 0;
-        if (ok && s.sources[it->source].kind != Source::japanese && said_mod < 20 && from == it->from) {
+        if (ok && !s.sources[it->source].mod.empty() && said_mod < 20 && from == it->from) {
             ++said_mod;
             std::fprintf(stderr, "[mods] the game reads a file of %s (%u sectors)\n", s.sources[it->source].mod.c_str(), it->count);
         }
@@ -237,8 +258,7 @@ void fix_ram() {
     if (!at) return;  // not loaded yet: the game reads it from the disc (patch)
     if (std::memcmp(at + k.rows_at, k.rows.data(), k.rows.size()) == 0) return;
     std::memcpy(at + k.rows_at, k.rows.data(), k.rows.size());
-    std::fprintf(stderr, "[undub] the loaded state's voice files are now this run's (%s, index at 0x%X)\n", g_state ? "Japanese" : "English",
-                 static_cast<unsigned>(at - ram));
+    std::fprintf(stderr, "[undub] the loaded state's voice files are now this run's (index at 0x%X)\n", static_cast<unsigned>(at - ram));
 }
 
 }  // namespace
@@ -288,7 +308,7 @@ std::map<std::string, std::vector<std::size_t>> file_rows(Index &index) {
 
 }  // namespace
 
-bool start(const std::string &japanese_iso) {
+bool start(const std::string &japanese_iso, bool usa_times, const std::string &usa_iso) {
     // the US index: what the voice rows are without the Japanese voices
     const auto us_dir = ps2::disc::find("FS.DIR"), us_bin = ps2::disc::find("FS.BIN");
     if (!us_dir || !us_bin || us_dir->size > (1u << 20) || us_dir->size < 16) return false;  // not Legaia 2
@@ -309,7 +329,7 @@ bool start(const std::string &japanese_iso) {
         ps2::on_state_loaded(fix_ram);
     };
     keep_rows();
-    if (japanese_iso.empty() && g_files.empty()) return false;
+    if (japanese_iso.empty() && g_files.empty() && !usa_times) return false;
     const std::vector<std::uint8_t> original = us->bytes;  // the disc's own rows: what an alias points at, whatever is replaced
 
     auto state = std::make_unique<State>();
@@ -323,6 +343,41 @@ bool start(const std::string &japanese_iso) {
         put32(us->row(row) + 8, next - us_bin->sector);
         next += count;
     };
+    // the PAL version's voices at 60 pictures a second
+    std::size_t timed = 0;
+    if (usa_times) {
+        std::optional<Index> other;
+        std::uint32_t other_bin = 0;
+        if (!usa_iso.empty()) [&] {
+            state->usa.file = ps2::os::open(usa_iso, "rb");
+            if (!state->usa.file) return;
+            const auto dir = state->usa.find("FS.DIR"), bin = state->usa.find("FS.BIN");
+            if (!dir || !bin || dir->second > (1u << 20)) return;
+            std::vector<std::uint8_t> raw((dir->second + kSector - 1) / kSector * kSector);
+            if (!state->usa.read(dir->first, static_cast<std::uint32_t>(raw.size() / kSector), raw.data())) return;
+            raw.resize(dir->second);
+            other = parse(raw);
+            other_bin = bin->first;
+        }();
+        std::map<std::string, std::vector<std::size_t>> theirs;
+        if (other) theirs = file_rows(*other);
+        for (const auto &[name, rows] : file_rows(*us)) {
+            const std::size_t slash = name.find('/');
+            const std::uint32_t size = palvoice::usa_sectors(std::string_view(name).substr(0, slash), std::string_view(name).substr(slash + 1));
+            if (!size) continue;
+            const auto match = theirs.find(name);
+            for (const std::size_t row : rows) {
+                const std::uint32_t sector = u32(us->row(row) + 8), sectors = u16(us->row(row) + 6);
+                if (match != theirs.end() && u16(other->row(match->second.front()) + 6) == size)
+                    serve(row, size, Source{Source::usa, other_bin + u32(other->row(match->second.front()) + 8), {}, 0, {}});
+                else
+                    serve(row, size, Source{Source::moved, us_bin->sector + sector, {}, 0, {}, sectors, size});
+                ++timed;
+            }
+        }
+        std::fprintf(stderr, "[voices] %zu of the PAL version's voice files have the USA version's times, %s\n", timed,
+                     other ? ("from " + usa_iso).c_str() : "made from the PAL disc's own (no USA disc found)");
+    }
     bool japanese = false;
     if (!japanese_iso.empty()) [&] {
         auto fail = [&](const char *why) {
@@ -406,7 +461,7 @@ bool start(const std::string &japanese_iso) {
         }
         if (modded) std::fprintf(stderr, "[mods] %zu game files replaced by mods\n", modded);
     }
-    if (!japanese && !modded) return false;
+    if (!japanese && !modded && !timed) return false;
 
     keep_rows();  // this run's rows
     scramble(us->bytes);

@@ -71,6 +71,7 @@ namespace ps2 {
 
 Cpu g_cpu;
 Options g_options;
+std::atomic<bool> g_pal_runs_at_60{false};
 
 bool frame_capture_requested(std::uint64_t frame) {
     if (g_options.frame_every && frame % g_options.frame_every == 0) return true;
@@ -503,7 +504,7 @@ void refill(Cpu &c) {
 // 24,600,576 cycles. At 60 the pictures ran 0.1 % ahead of the sound the SPU2 makes at 48000 Hz of IOP time, and a film whose
 // pictures a game counts in fields drifted against its own sound stream by about a millisecond a second.
 std::uint64_t frame_cycles(std::uint64_t field) {
-    if (g_options.pal) return kEeClock / 50u;
+    if (fields_50()) return kEeClock / 50u;
     constexpr std::uint64_t num = kEeClock * 1001u, den = 60000u;
     const std::uint64_t phase = field % 5u;  // num * 5 / den is whole, so the pattern repeats every five fields
     return (phase + 1u) * num / den - phase * num / den;
@@ -1074,6 +1075,10 @@ void vblank() {
     iop::sio2::flush_cards();
     if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
     if (!g_options.frames_dir.empty() && frame_capture_requested(g_frames)) dump_frame();
+    if (g_options.pal_at_60 && !g_options.rate_forced) {  // the lines of the picture on screen: DH + 1 of the display's second circuit
+        const std::uint32_t lines = (static_cast<std::uint32_t>(gs::display_regs().display[1] >> 44) & 0x7FFu) + 1u;
+        g_pal_runs_at_60.store(lines <= 480u, std::memory_order_relaxed);
+    }
     hw::vblank_start();
     iop::vblank(true);
     schedule(hw::kEventVblankEnd + 100, now() + hblank_cycles() * 22u, [] { iop::vblank(false); });
@@ -1134,7 +1139,7 @@ std::uint64_t rtc_seconds() {
 }
 
 // A line: 625 lines in two PAL fields, 525 in two NTSC ones (15,734 lines a second, the field rate above times 262.5)
-std::uint64_t hblank_cycles() { return g_options.pal ? kEeClock * 2u / (50u * 625u) : kEeClock * 1001u * 2u / (60000u * 525u); }
+std::uint64_t hblank_cycles() { return fields_50() ? kEeClock * 2u / (50u * 625u) : kEeClock * 1001u * 2u / (60000u * 525u); }
 
 void set_budget(Cpu &c, std::int64_t cycles) {
     ++g_slices;

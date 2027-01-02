@@ -8,7 +8,7 @@ The addresses below are those of the USA program. The next section says how the 
 
 ## The PAL version (SLES-50891)
 
-The PAL program is the USA one built again: the same code and data, moved a little, with other numbers for 50 pictures a second and a last
+The PAL program is the USA one built again: the same code and data, moved a little, with other numbers for 50 pictures a second (set back to 60, see "Speed") and a last
 drawing step for European TVs. It is translated on its own, because translated code has fixed addresses: one program per version,
 `Legaia2` and `Legaia2-PAL`.
 
@@ -23,7 +23,21 @@ drawing step for European TVs. It is translated on its own, because translated c
   where it starts, the screen is set to 640 x 224 again, and the effects that read the previous picture read it 640 wide. So every screen
   position in this file (W3, W4, T1, the CONFIG row) is the same for both versions. The switch halfword `0x10010` is never written. The
   movie has its own display setup and is left as it is: 640 x 512, with the disc's own narrow black edges.
-- **Speed:** 50 pictures a second. The game's counters and cutscenes are timed for that, so it is not raised to 60.
+- **Speed:** 60 pictures a second (59.94), as the USA version. In both programs every movement and every step of a scene is counted in pictures, with
+  the same numbers, so at 50 the PAL game simply runs at 5/6 of the speed. Only these things had been changed for 50, and they are set back:
+  - `pal_fields = 60` in `standalone-pal.ini` makes the console send 59.94 fields a second with the USA version's number of lines (`ps2::fields_50()`).
+    The program's video mode stays PAL.
+  - The block "60 pictures a second" at the end of `port/legaia2-pal.toggles`: 36 code words with the USA version's numbers, among them the change
+    from pictures to hours, minutes and seconds (play time) and the race clock's hundredths.
+  - `keep_words`: 26 words of data (turning speeds, and how long notices and menu parts move, fade and stay), and a table of 60 bytes at `0x7F00` (unused
+    low memory) for the race clock. The host writes them at every vertical blank.
+  - **The film** has 25 pictures a second and its own sound, so it keeps 50 fields. The rule: more than 480 lines on the screen (`DISPLAY2`) means the film.
+  - **The voices:** 455 files on the PAL disc (`evena`, `sesp01` and some of `voicar01`) have the same lines as on the USA disc at the same pitch, but each
+    starts 1.2 times as late, to fit 50. With the USA disc's `.iso` also in `disc/`, those files are read from it. Without it, `host/palvoice.cpp` makes them
+    over while the game reads them: quiet spots get shorter, and long loud stretches play up to about 25 % faster at the same pitch. Against the real USA
+    files (90 tried) half of the scenes are within 0.1 s and 90 % within 0.32 s, the worst 1.2 s off. `PS2_USA_VOICES` chooses: an `.iso`, `own` (from the PAL disc) or
+    `off` (as they are). A few recordings that differ in the PAL version stay as they are.
+  - `--pal` still forces 50.
 
 TESTED on 2027-01-01 (Linux): see PROGRESS.md.
 

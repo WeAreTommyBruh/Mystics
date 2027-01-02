@@ -127,10 +127,9 @@ bool has_serial(const fs::path &image, const std::string &serial) {
 bool is_the_game(const fs::path &image) { return has_serial(image, g_standalone.serial); }
 
 // the Japanese disc for Settings > Gameplay > Voices (standalone.ini undub): the one the settings name, else one in disc/ or the program's folder
-std::string find_japanese_disc() {
-    const std::string &serial = g_standalone.undub_serial;
+std::string find_other_disc(const std::string &serial, const std::string &remembered) {
     if (serial.empty()) return {};
-    if (!g_settings.japanese_disc.empty() && has_serial(ps2::os::path(g_settings.japanese_disc), serial)) return g_settings.japanese_disc;
+    if (!remembered.empty() && has_serial(ps2::os::path(remembered), serial)) return remembered;
     std::error_code error;
     for (const fs::path dir : {ps2::os::path(g_standalone.base_dir) / "disc", ps2::os::path(g_standalone.base_dir)}) {
         if (!fs::is_directory(dir, error)) continue;
@@ -523,6 +522,16 @@ bool prepare(int &argc, char **&argv) {
             }
         }
         else if (name == "party_order") g_standalone.party_order_address = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 16));
+        else if (name == "pal_fields") g_standalone.pal_at_60 = value == "60";
+        else if (name == "keep_words") {
+            std::istringstream words(value);
+            for (std::string word; words >> word;) {
+                const std::size_t colon = word.find(':');
+                if (colon == std::string::npos) continue;
+                g_standalone.keep_words.emplace_back(static_cast<unsigned>(std::strtoul(word.c_str(), nullptr, 16)),
+                                                     static_cast<unsigned>(std::strtoul(word.c_str() + colon + 1, nullptr, 16)));
+            }
+        }
         else if (name == "order_help") {
             char *rest = nullptr;
             g_standalone.order_help_address = static_cast<unsigned>(std::strtoul(value.c_str(), &rest, 16));
@@ -621,6 +630,9 @@ bool prepare(int &argc, char **&argv) {
     ps2::set_party_switch(s.party_switch);
     ps2::set_rainbow_palettes(g_standalone.rainbow_palettes.data(), g_standalone.rainbow_palettes.size());
     ps2::set_rainbow(s.rainbow_lang && !g_standalone.rainbow_palettes.empty());
+    ps2::g_options.pal_at_60 = g_standalone.pal_at_60;
+    for (const auto &[address, value] : g_standalone.keep_words)
+        ps2::keep_ee(address, {static_cast<std::uint8_t>(value), static_cast<std::uint8_t>(value >> 8), static_cast<std::uint8_t>(value >> 16), static_cast<std::uint8_t>(value >> 24)});
     if (g_standalone.order_help_address && g_standalone.order_help_flag) {  // the ORDER menu's help line warns about the Lang setting (G9)
         static const std::string kOrderHelp = "Change party order (Lang: experimental)";
         std::vector<std::uint8_t> text(kOrderHelp.begin(), kOrderHelp.end());
@@ -630,9 +642,12 @@ bool prepare(int &argc, char **&argv) {
         ps2::keep_ee(g_standalone.order_help_flag, {1, 0});
     }
     // the Japanese voices (Settings > Gameplay > Voices): host/main.cpp gives the Japanese disc to host/undub.cpp once the disc is open
-    g_settings.japanese_disc = find_japanese_disc();
+    g_settings.japanese_disc = find_other_disc(g_standalone.undub_serial, g_settings.japanese_disc);
     g_settings.japanese_voices_now = s.japanese_voices && !g_settings.japanese_disc.empty();
     if (g_settings.japanese_voices_now && ps2::os::env("PS2_UNDUB").empty()) ps2::os::set_env("PS2_UNDUB", g_settings.japanese_disc);
+    // the PAL version at 60 pictures a second takes its voices from the USA disc, when there is one (host/palvoice.hpp)
+    if (g_standalone.pal_at_60 && ps2::os::env("PS2_USA_VOICES").empty())
+        if (const std::string usa = find_other_disc("SLUS_204.14", g_settings.other_disc); !usa.empty()) ps2::os::set_env("PS2_USA_VOICES", usa);
     g_settings.hd_textures_now = s.hd_textures;
     if (s.hd_textures && ps2::os::env("PS2_TEX_OVERRIDES").empty() && ps2::os::env("PS2_TEX_OVERRIDE_DIR").empty()) {
         const fs::path textures = user / "textures";

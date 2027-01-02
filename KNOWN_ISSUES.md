@@ -18,8 +18,10 @@ libstdc++, which lacks `<format>`; `env.sh` overrides it.
 ## The PAL version (Devbuild)
 - Tested on Linux only, in short scenes (PROGRESS.md, 2027-01-01). Nobody has played it through. Not tested: the slot machine, Japanese voices,
   freecam, achievements, and a save made by a real PAL game.
-- It runs at 50 pictures a second. On a 60 Hz screen some pictures stay twice as long as others, so movement is a little less even than in the USA
-  version.
+- It runs at 60 pictures a second with the USA version's speed, except the film, which has 25 pictures a second and stays at 50 fields. Not tested at 60: the
+  race's clock, and most story scenes.
+- Its voices are timed for 50. With the USA disc's `.iso` also in `disc`, the right ones come from there. Without it they are fitted while playing: most lines
+  come within a third of a second of the USA version, a few up to about a second off, and some are spoken a little faster. Nobody has listened to them yet.
 - Saves, save states, and mods with patches or game files work only in the version they were made for.
 - The Android version is made from the USA disc only.
 

@@ -109,3 +109,46 @@
 001005A8 356B88C0 00010010 0
 001005C0 35AD8700 00010010 0
 001005C8 35AD98C0 00010010 0
+# 60 pictures a second (GAME_PATCHES.md, "The PAL version"). The PAL game moves everything the same step per picture as the US one, so at 50 pictures
+# it plays at 5/6 of the speed. Only the numbers below count in seconds and were changed for 50. They are always on (0x10010 stays 0) and take the
+# US numbers back; the ones in the game's data are in standalone-pal.ini (keep_words), which also sets the rate (pal_fields).
+00109AC0 2404003C 00010010 0  # 00109A80  addiu a0,zero,50 -> addiu a0,zero,60
+00163DBC 2408003C 00010010 0  # 00163D2C  addiu t0,zero,50 -> addiu t0,zero,60
+0016DFDC 2843003D 00010010 0  # 0016DF4C  slti v1,v0,51 -> slti v1,v0,61
+0016E140 2843003D 00010010 0  # 0016E0B0  slti v1,v0,51 -> slti v1,v0,61
+00171F08 2402012C 00010010 0  # 00171E78  addiu v0,zero,250 -> addiu v0,zero,300
+00171F6C 2402012C 00010010 0  # 00171EDC  addiu v0,zero,250 -> addiu v0,zero,300
+00172674 2402003C 00010010 0  # 001725E4  addiu v0,zero,50 -> addiu v0,zero,60
+00172678 2463003B 00010010 0  # 001725E8  addiu v1,v1,49 -> addiu v1,v1,59
+00173C00 2404003C 00010010 0  # 00173B70  addiu a0,zero,50 -> addiu a0,zero,60
+0017428C 240204B0 00010010 0  # 001741FC  addiu v0,zero,1000 -> addiu v0,zero,1200
+001745CC 240200B4 00010010 0  # 0017453C  addiu v0,zero,150 -> addiu v0,zero,180
+001746FC 240A003E 00010010 0  # 0017466C  addiu t2,zero,52 -> addiu t2,zero,62
+00174720 240A007A 00010010 0  # 00174690  addiu t2,zero,102 -> addiu t2,zero,122
+00175EB4 240304B0 00010010 0  # 00175E24  addiu v1,zero,1000 -> addiu v1,zero,1200
+001761FC 2402003C 00010010 0  # 0017616C  addiu v0,zero,50 -> addiu v0,zero,60
+0017691C 240704B0 00010010 0  # 0017688C  addiu a3,zero,1000 -> addiu a3,zero,1200
+00176AE8 28420258 00010010 0  # 00176A58  slti v0,v0,500 -> slti v0,v0,600
+0017804C 24090078 00010010 0  # 00177FBC  addiu t1,zero,100 -> addiu t1,zero,120
+00178360 2402012C 00010010 0  # 001782D0  addiu v0,zero,250 -> addiu v0,zero,300
+001787B0 24030029 00010010 0  # 00178720  addiu v1,zero,34 -> addiu v1,zero,41
+001789C8 2402003C 00010010 0  # 00178938  addiu v0,zero,50 -> addiu v0,zero,60
+001789CC 2529003B 00010010 0  # 0017893C  addiu t1,t1,49 -> addiu t1,t1,59
+0020A4DC 2404003C 00010010 0  # 0020AA14  addiu a0,zero,50 -> addiu a0,zero,60
+0025DEDC 24020014 00010010 0  # 0025E24C  addiu v0,zero,16 -> addiu v0,zero,20
+0025DF34 24020014 00010010 0  # 0025E2A4  addiu v0,zero,16 -> addiu v0,zero,20
+0025DF70 24020014 00010010 0  # 0025E2E0  addiu v0,zero,16 -> addiu v0,zero,20
+0025EE3C 2403012C 00010010 0  # 0025F1AC  addiu v1,zero,250 -> addiu v1,zero,300
+0025F2B4 2882005A 00010010 0  # 0025F624  slti v0,a0,75 -> slti v0,a0,90
+0025F3B0 2882001E 00010010 0  # 0025F720  slti v0,a0,25 -> slti v0,a0,30
+0025F3BC 2403001E 00010010 0  # 0025F72C  addiu v1,zero,25 -> addiu v1,zero,30
+0025F3C0 24020078 00010010 0  # 0025F730  addiu v0,zero,100 -> addiu v0,zero,120
+0025FA40 24030079 00010010 0  # 0025FDB0  addiu v1,zero,101 -> addiu v1,zero,121
+00294C14 24020708 00010010 0  # 00294F84  addiu v0,zero,1500 -> addiu v0,zero,1800
+# Pictures as minutes and seconds: 3000 and 50 to 3600 and 60
+00115FC4 2402003C 00010010 0  # 00115F34
+00115FC8 24050E10 00010010 0  # 00115F38
+# Pictures as seconds and hundredths (the race against the clock): the rest was doubled, which fits 50. At 60 it is * 100 / 60, read from a
+# table of 60 bytes at 0x7F00 (keep_words): sll a0,a0,1 -> lbu a0,0x7f00(a0)
+002B93C0 2402003C 00010010 0  # 002B94E8
+002B93E0 90847F00 00010010 0  # 002B9510

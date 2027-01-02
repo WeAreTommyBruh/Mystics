@@ -3704,7 +3704,7 @@ std::uint64_t read_privileged(std::uint32_t address) {
     if (gif::path1_live() && ((address & 0x1FFFu) == 0x1000 || (address & 0x1FFFu) == 0x1080)) gif::deliver_path1_live();
     switch (address & 0x1FFFu) {
     case 0x1000:
-        if (g_offered) g_field_read_early = now() - g_vblank_at < hblank_cycles() * (g_options.pal ? 6u : 7u) / 2u;
+        if (g_offered) g_field_read_early = now() - g_vblank_at < hblank_cycles() * (fields_50() ? 6u : 7u) / 2u;
         return g_csr | (g_odd_field ? 0x2000u : 0u);
     case 0x1010: return g_imr;
     case 0x1040: return g_busdir;

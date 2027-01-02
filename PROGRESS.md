@@ -169,3 +169,11 @@ with portable `git am`-able patches against the upstream commit it was vendored 
   as USA (187 and 128 fps in two scenes). USA afterwards: 532 renderer tests good, 39 pictures byte-identical to the build before.
   Not tested: a real playthrough, sound by ear, the slot machine (its code was compared), Japanese voices, freecam, achievements, Windows, a player's own PAL save
   (the test card was a USA card with the PAL folder name).
+- 2027-01-02 PAL version at 60 pictures a second, on Linux. Speed: the same as the USA version's in the title, the field and the demo
+  scenes (both read 60.4 in the speed log), 50 in the film, and 60 again after it was
+  skipped. New game to the first room, compared with the USA version (one picture in 100, 38 in all): every one from the opening on came at the same distance of
+  72 pictures (the start menus differ), apart from a dark one where the scene changes, and the sound kept its distance too, with the USA disc's voices and with the
+  ones made from the PAL disc. Avalon battle with Roaring Fang: picture for picture as the USA version in one run; in the other he answered with another move.
+  A USA card with the PAL folder name shows the same play times in both. The USA version is unchanged: a field scene and one of two battle runs were the same as
+  the old program's, byte for byte, pictures and sound (the other battle differs by chance, old against old too). The Fast renderer's 532 tests pass. Not tested: the race's clock, the slot
+  machine, later story scenes, Japanese voices with PAL, Windows, and the voices by ear.

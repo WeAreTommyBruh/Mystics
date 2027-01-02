@@ -1004,7 +1004,10 @@ int main(int argc, char **argv) {
         }
         // PS2_UNDUB=<Japanese disc image>: Legaia 2's Japanese voices (Settings > Gameplay > Voices sets it, host/undub.cpp). Without it
         // the English voice rows are still kept right in a loaded state
-        undub::start(ps2::os::env("PS2_UNDUB"));
+        // PS2_USA_VOICES=<USA disc image>: where the PAL version at 60 pictures a second takes its voices from; "own": made from the PAL disc's; "off": as
+        // they are
+        const std::string usa_voices = ps2::os::env("PS2_USA_VOICES");
+        undub::start(ps2::os::env("PS2_UNDUB"), ps2::g_options.pal_at_60 && usa_voices != "off", usa_voices == "own" ? "" : usa_voices);
         std::string why;
         if (!ps2::disc::read_boot_elf(program, disc_elf, why)) {
             std::fprintf(stderr, "[elf] %s\n", why.c_str());

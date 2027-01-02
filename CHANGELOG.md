@@ -19,7 +19,7 @@ In the `dev-build` branch, not in a release yet. See [Devbuild](README.md#devbui
   where it uses Direct3D 11, only the others work. On Linux it needs the package `libshaderc1`. Tested on Linux only.
 - **The PAL version of the game.** Put your PAL disc (SLES-50891) in `disc` and build: you get `Legaia2-PAL`, next to the USA game if you
   have both (`./build.sh --pal`). Settings, both renderers, widescreen, the third person camera, Party switching, the gameplay options and Debug & cheats work
-  in it. It keeps its 50 pictures a second and has its own memory card. The PAL disc's blurry, slightly shrunk picture with a thin black frame is
+  in it. It runs at 60 pictures a second with the USA version's speed (the PS2 game ran at 50; only the film still does). It has its own memory card. The PAL disc's blurry, slightly shrunk picture with a thin black frame is
   gone: it is as sharp as the USA one. The title screen now shows USA or PAL under the version. Tested on Linux only, in short scenes, not in a whole playthrough. Android is still USA only.
 
 ### Faster

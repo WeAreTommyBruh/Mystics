@@ -159,10 +159,11 @@ Fast is chosen with `renderer = fast` in the settings or `PS2_GS=pcsx2`. It uses
 HD texture packs go in `userdata/textures/`, texture mods in `userdata/mods/<id>/`. For tests, `PS2_TEX_DUMP=<folder>` writes the game's
 textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 
-## Where the work stands (2027-01-01)
+## Where the work stands (2027-01-02)
 
 - The newest release is v0.2.0 (2026-12-29). Everything after it is on `dev-build`, pushed, and installed on this PC.
-- The PAL version works since 2027-01-01 (PROGRESS.md has what was tested). Both versions are installed on this PC from the same source.
+- The PAL version works since 2027-01-01 and runs at 60 pictures a second with the USA version's timing since 2027-01-02 (GAME_PATCHES.md, "Speed"; PROGRESS.md has what
+  was tested). `keep_words` and the last block of `legaia2-pal.toggles` belong to it, and `host/palvoice.cpp` for the voices. Both versions are installed on this PC from the same source.
 - Done on 2027-01-01: ambient occlusion and SSAA in the usual renderer at about half the cost (`blit.wgsl`, `small_depth`), and a faster build
   (see "Build"). `ae1b6b3` is the last code before it.
 - Fixed on 2026-12-31: reserves with Party size 1 or 2; Hyper Arts slowing down in the usual renderer, in two rounds; and the game staying as a
@@ -175,8 +176,8 @@ textures (usual renderer only) and `PS2_TEX_OVERRIDES=<folder>` loads a pack.
 - No requested work is unfinished.
 
 **Not tested**
-- The PAL version: a playthrough, Windows, the slot machine, Japanese voices, freecam, achievements, and a real PAL save.
-- Everything since 0.2.0 on Windows. The code of 2026-12-31 and 2027-01-01 (build changes too) has not even been compiled for it: do that (`./build.sh --windows`) before the next
+- The PAL version: a playthrough, Windows, the slot machine, the race's clock at 60, its voices by ear, Japanese voices, freecam, achievements, and a real PAL save.
+- Everything since 0.2.0 on Windows. The code of 2026-12-31 to 2027-01-02 (build changes too) has not even been compiled for it: do that (`./build.sh --windows`) before the next
   release. Fast's TAA, FSR, Smooth motion and three lighting effects do not work with Direct3D there.
 - A real downloaded HD texture pack, and a graphics card that really runs out of memory.
 - Smooth motion on a real 120 Hz screen.

@@ -199,8 +199,8 @@ Install `Mystics-arm64.apk`, open it and tap **Choose disc image** to pick your 
 
 ## Questions
 
-**Which versions of the game work?** USA and PAL. The USA version has been played much more. The PAL version runs at 50 pictures a second, as
-it did on the PS2, and its saves do not work in the USA version or the other way round. The Japanese version may come later.
+**Which versions of the game work?** USA and PAL. The USA version has been played much more. The PAL version runs at 60 pictures a second
+with the same speed as the USA one (on the PS2 it ran at 50), and its saves do not work in the USA version or the other way round. The Japanese version may come later.
 
 **Why recompile instead of emulate?** A native program is easier to mod and improve, and it can run at high frame rates.
 

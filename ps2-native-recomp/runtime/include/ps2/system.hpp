@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include "cpu.hpp"
 
 #include <cstdint>
@@ -55,6 +56,9 @@ struct Options {
     bool widescreen_built = false;
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
+    // A PAL game that is to run at the NTSC rate (Legaia 2's PAL version with the US timing put back, GAME_PATCHES.md): its pictures come 59.94
+    // times a second in place of 50. A picture of more than 480 lines is the exception: no NTSC screen shows one, so it is a film made for 50
+    bool pal_at_60 = false;
     std::uint64_t max_frames = 0;
     std::string misses_path;
     std::string disc_path;
@@ -108,6 +112,9 @@ struct Options {
 };
 
 extern Options g_options;
+extern std::atomic<bool> g_pal_runs_at_60;  // pal_at_60 and no film on: the emulation thread sets it at the vertical blank
+// Are there 50 fields a second (true) or 59.94? Not the same as g_options.pal, which says what the picture looks like
+inline bool fields_50() { return g_options.pal && !g_pal_runs_at_60.load(std::memory_order_relaxed); }
 
 // Write the gameplay toggle halfwords at vertical blank, starting at a word-aligned EE RAM address: no random encounters, always
 // escape, EXP multiplier on (anything other than 1x) and the multiplier in tenths.
